@@ -61,7 +61,7 @@ void HybridInput::update(const plat::InputState& in, const TargetSet& targets, C
     if (L && (in.pressed & ~BTN_L)) lChord_ = true;
     if (in.released & BTN_L) {
         if (lDown_ && !lChord_) {
-            dpadMode_ = DpadMode((int(dpadMode_) + 1) % 4);
+            dpadMode_ = DpadMode((int(dpadMode_) + 1) % (systemsMode_ ? 4 : 3));
             lockKind_ = TargetKind::None;
             lockId_ = -1;
         }

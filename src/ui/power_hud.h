@@ -1,5 +1,6 @@
-// Reactor + system power bars (bottom-left), PSP-native layout. Each system column is a
-// UI target (kind System) so the cursor / D-pad can pick it and Triangle/Square change power.
+// Reactor + system power bars (bottom-left), PSP-native layout. Systems are powered through
+// their rooms (hover room + Triangle/Square) or Select-held shortcuts; the hovered room's
+// column is highlighted. Optional setting: columns are also targets (kind System).
 #pragma once
 #include "game/ship_state.h"
 #include "gfx/debug_text.h"

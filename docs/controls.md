@@ -8,10 +8,10 @@ Implementation: `src/ui/hybrid_input.cpp` → `ui::Cmd` commands (game logic nev
 |---|---|
 | Nub | Free cursor |
 | D-pad | Jump cursor to the next target of the current D-pad mode (Rooms / Doors / Crew) in that direction |
-| L (tap alone) | Cycle D-pad mode: Rooms → Doors → Crew → Systems (power bars). Current mode is always shown in a badge top-right; on change a toast appears and every target of the new kind flashes for ~1 s |
+| L (tap alone) | Cycle D-pad mode: Rooms → Doors → Crew (→ Systems when Menu → Select power bars is On; Off by default). Current mode is always shown in a badge top-right; on change a toast appears and every target of the new kind flashes for ~1 s |
 | ✕ | On a room: move selected crew there, or (nothing selected) select crew in that room, repeated ✕ cycles. On crew: select. On door: open/close. Nothing hovered: deselect |
 | ○ | Cancel / deselect |
-| △ / □ | Power + / − on hovered system (room or power bar) |
+| △ / □ | Power + / − on the hovered room's system (its power-bar column is highlighted) |
 | Start | Pause |
 | Select (tap) | Menu (resume, controls page, settings) |
 
@@ -53,5 +53,6 @@ Start + Select = quit (dev builds).
 - Context hint bar at the bottom shows the actions available right now with button icons; holding a modifier
   shows that layer. Toggle in Menu → Hint bar.
 - Menu → Controls lists every mapping with icons.
+- Menu → Select power bars (default Off): power-bar columns become targets (cursor + D-pad Systems mode).
 - Menu → Cursor speed: slow / normal / fast (1.5 / 2.5 / 4 px per frame at full tilt). Saved to `settings.ini`.
 - Button icons are original pixel art generated in code (`src/gfx/button_icons.cpp`).

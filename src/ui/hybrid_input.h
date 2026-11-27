@@ -45,8 +45,13 @@ public:
     int hovered() const { return hover_; }  // index into targets, -1 none
     void setCursor(float x, float y) { cx_ = x; cy_ = y; }
     void setCursorSpeed(float pxPerFrame) { speed_ = pxPerFrame; }
-    // What the D-pad jumps between. L tap (press+release alone) cycles Rooms -> Doors -> Crew -> Systems.
+    // What the D-pad jumps between. L tap (press+release alone) cycles Rooms -> Doors -> Crew (-> Systems if enabled).
     enum class DpadMode : uint8_t { Rooms, Doors, Crew, Systems };
+    // Systems mode (power-bar columns) is only in the cycle when enabled in settings.
+    void setSystemsMode(bool on) {
+        systemsMode_ = on;
+        if (!on && dpadMode_ == DpadMode::Systems) dpadMode_ = DpadMode::Rooms;
+    }
     DpadMode dpadMode() const { return dpadMode_; }
     static const char* dpadModeName(DpadMode m) {
         return m == DpadMode::Rooms ? "Rooms" : m == DpadMode::Doors ? "Doors" : m == DpadMode::Crew ? "Crew" : "Systems";
@@ -64,6 +69,7 @@ private:
     int lockId_ = -1;
     DpadMode dpadMode_ = DpadMode::Rooms;
     bool lDown_ = false, lChord_ = false;
+    bool systemsMode_ = false;
     float speed_ = 2.5f;
 };
 

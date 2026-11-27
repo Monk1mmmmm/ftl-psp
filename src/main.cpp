@@ -288,11 +288,12 @@ struct ShipViewer {
             return;
         }
         input.setCursorSpeed(settings ? settings->cursorPxPerFrame() : 2.5f);
+        input.setSystemsMode(settings && settings->selectPowerBars);
         computeView();
         targets.clear();
         if (ok) {
             ship.addTargets(view, sim, targets);
-            power.addTargets(targets);
+            if (settings && settings->selectPowerBars) power.addTargets(targets);
         }
         cmds.clear();
         input.update(in, targets, cmds);
@@ -315,7 +316,7 @@ struct ShipViewer {
         ship.setShieldAlpha(sh && sh->power >= 2 ? 0.55f + 0.1f * sinf(t * 3) : 0);
     }
 
-    static constexpr int kMenuItems = 6;
+    static constexpr int kMenuItems = 7;
 
     void updateMenu() {
         using namespace plat;
@@ -346,8 +347,14 @@ struct ShipViewer {
                     settings->save();
                 }
                 break;
-            case 4: if (act) { wantMode = 1; menuOpen = false; } break;
-            case 5: if (act) { wantMode = 2; menuOpen = false; } break;
+            case 4:
+                if (dir || act) {
+                    settings->selectPowerBars = !settings->selectPowerBars;
+                    settings->save();
+                }
+                break;
+            case 5: if (act) { wantMode = 1; menuOpen = false; } break;
+            case 6: if (act) { wantMode = 2; menuOpen = false; } break;
         }
     }
 
@@ -393,8 +400,9 @@ struct ShipViewer {
         snprintf(items[1], 48, "Controls");
         snprintf(items[2], 48, "Cursor speed: %s", kSpeed[settings->cursorSpeed]);
         snprintf(items[3], 48, "Hint bar: %s", settings->showHints ? "On" : "Off");
-        snprintf(items[4], 48, "Dev: texture viewer");
-        snprintf(items[5], 48, "Dev: font viewer");
+        snprintf(items[4], 48, "Select power bars: %s", settings->selectPowerBars ? "On" : "Off");
+        snprintf(items[5], 48, "Dev: texture viewer");
+        snprintf(items[6], 48, "Dev: font viewer");
         int y = 60;
         font->draw(160, 30, "MENU", hi);
         for (int i = 0; i < kMenuItems; ++i) {
@@ -410,7 +418,8 @@ struct ShipViewer {
             "#BASIC",
             "{NUB} Move cursor",
             "{DPAD} Jump cursor between rooms / doors / crew",
-            "{L} (tap) Switch D-pad between rooms, doors, crew, systems",
+            "{L} (tap) Switch D-pad between rooms, doors, crew",
+            "    (+ power bars if Menu > Select power bars is on)",
             "{X} Select crew / move crew to room / open-close door",
             "{O} Cancel, deselect",
             "{TRI} {SQ} Power +/- on hovered system",
@@ -491,7 +500,10 @@ struct ShipViewer {
         if (ok) {
             ship.draw(view, batch, sim);
             int h = input.hovered();
-            int hs = h >= 0 && targets.items[h].kind == ui::TargetKind::System ? targets.items[h].sysId : -1;
+            int hs = h >= 0 && (targets.items[h].kind == ui::TargetKind::Room ||
+                                targets.items[h].kind == ui::TargetKind::System)
+                         ? targets.items[h].sysId
+                         : -1;
             power.draw(sim, cache, batch, hs);
         }
         batch.flush();
