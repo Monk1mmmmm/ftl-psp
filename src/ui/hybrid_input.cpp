@@ -27,8 +27,10 @@ int TargetSet::hit(float px, float py) const {
 int HybridInput::snap(const TargetSet& t, int dx, int dy) const {
     // D-pad moves between targets of ONE kind (current DpadMode) so it's predictable.
     // Nearest center in a cone around the pressed direction; score = along + 2x perpendicular.
-    const TargetKind want = dpadMode_ == DpadMode::Rooms ? TargetKind::Room
-                          : dpadMode_ == DpadMode::Doors ? TargetKind::Door : TargetKind::Crew;
+    const TargetKind want = dpadMode_ == DpadMode::Rooms   ? TargetKind::Room
+                          : dpadMode_ == DpadMode::Doors   ? TargetKind::Door
+                          : dpadMode_ == DpadMode::Crew    ? TargetKind::Crew
+                                                           : TargetKind::System;
     int best = -1;
     float bestScore = 1e9f;
     for (int i = 0; i < t.count; ++i) {
@@ -59,7 +61,7 @@ void HybridInput::update(const plat::InputState& in, const TargetSet& targets, C
     if (L && (in.pressed & ~BTN_L)) lChord_ = true;
     if (in.released & BTN_L) {
         if (lDown_ && !lChord_) {
-            dpadMode_ = DpadMode((int(dpadMode_) + 1) % 3);
+            dpadMode_ = DpadMode((int(dpadMode_) + 1) % 4);
             lockKind_ = TargetKind::None;
             lockId_ = -1;
         }

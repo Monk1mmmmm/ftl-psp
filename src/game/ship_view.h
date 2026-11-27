@@ -7,6 +7,7 @@
 #include "data/anims.h"
 #include "data/blueprints.h"
 #include "data/ship_layout.h"
+#include "game/ship_state.h"
 #include "gfx/debug_text.h"
 #include "gfx/texture_cache.h"
 #include "ui/hybrid_input.h"
@@ -22,38 +23,30 @@ struct View {
     float sy(float wy) const { return oy + wy * scale; }
 };
 
-struct CrewDraw {
-    std::string race;
-    int room;
-    int slot;
-};
-
 class ShipView {
 public:
     bool load(const core::Pak& pak, const data::AnimDb& anims, const data::Blueprints& bps, const data::ShipBlueprint& bp,
               gfx::TextureCache& tc);
 
     // Debug/visual state until the sim drives these.
-    void setAllDoors(bool open);
-    void toggleDoor(int i);
     void setShieldAlpha(float a) { shieldAlpha_ = a; }  // 0 hidden
-    // Placeholder crew relocation (no pathing yet): put crew i on a free tile of room.
-    bool moveCrew(int i, int roomId);
-    void tick(float dt);  // door animation
+    void tick(float dt, const Ship& ship);  // door animation follows ship state
 
-    // UI hooks.
-    void addTargets(const View& v, ui::TargetSet& ts) const;
-    int crewCount() const { return int(crew_.size()); }
+    // UI hooks (selection is view state, not sim state).
+    void addTargets(const View& v, const Ship& ship, ui::TargetSet& ts) const;
     void setSelected(int crew, bool sel) {
-        if (crew >= 0 && crew < int(crew_.size())) crew_[crew].selected = sel;
+        if (crew < 0) return;
+        if (crew >= int(selected_.size())) selected_.resize(size_t(crew) + 1, false);
+        selected_[crew] = sel;
     }
-    bool selected(int crew) const { return crew >= 0 && crew < int(crew_.size()) && crew_[crew].selected; }
+    bool selected(int crew) const { return crew >= 0 && crew < int(selected_.size()) && selected_[crew]; }
+    void clearSelection() { selected_.assign(selected_.size(), false); }
     void setHoverRoom(int roomId) { hoverRoom_ = roomId; }
     void setHoverDoor(int door) { hoverDoor_ = door; }
-    int crewRoom(int crew) const { return crew >= 0 && crew < int(crew_.size()) ? crew_[crew].room : -1; }
+
 
     // Ship-local world origin is the layout grid origin minus offsets (see docs/formats/ship-layout.md).
-    void draw(const View& v, gfx::QuadBatch& qb, float timeSec) const;
+    void draw(const View& v, gfx::QuadBatch& qb, const Ship& ship) const;
 
     // World-space bounding box of hull image (for framing).
     void bounds(float& x0, float& y0, float& x1, float& y1) const;
@@ -67,15 +60,16 @@ private:
         const gfx::Texture* icon = nullptr;
         data::SystemId sys = data::SYS_NONE;
     };
-    struct CrewGfx {
+    struct AnimRef {
         const gfx::Texture* tex = nullptr;
-        int cols = 1, rows = 1;
-        int animX = 0, animY = 0, animLen = 1;
-        float animTime = 1;
-        float wx = 0, wy = 0;  // world center
-        int room = -1;
-        bool selected = false;
+        int cols = 1, rows = 1, x = 0, y = 0, len = 1;
+        float time = 1;
     };
+    struct RaceGfx {
+        std::string name;
+        AnimRef anim[2][4];  // [walk, type][Facing]
+    };
+    const RaceGfx* race(const std::string& name) const;
 
     struct WeaponGfx {
         const gfx::Texture* tex = nullptr;
@@ -96,12 +90,14 @@ private:
     const gfx::Texture* doorSheet_ = nullptr;
     const gfx::Texture* shields_ = nullptr;
     std::vector<WeaponGfx> weapons_;
-    std::vector<float> doorT_;     // per door, 0 closed .. 1 open
-    std::vector<bool> doorWant_;   // target state
+    std::vector<float> doorT_;     // per door, 0 closed .. 1 open (animated toward ship state)
     float shieldAlpha_ = 0.0f;
     int hoverRoom_ = -1, hoverDoor_ = -1;
     std::vector<RoomGfx> roomGfx_;  // parallel to layout_.rooms
-    std::vector<CrewGfx> crew_;
+    mutable std::vector<RaceGfx> races_;  // lazily filled; vector growth is fine, only used during draw
+    const data::AnimDb* anims_ = nullptr;
+    gfx::TextureCache* tc_ = nullptr;
+    std::vector<bool> selected_;
 };
 
 }  // namespace game

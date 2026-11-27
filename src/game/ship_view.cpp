@@ -22,15 +22,12 @@ const uint32_t kWall = rgba(0, 0, 0);
 // (e.g. bomblauncher_1_strip17.png is 50 px tall, sheet says fh=52): clamp to >= 1.
 int gridCount(int total, int frame) { return frame > 0 && total >= frame ? total / frame : 1; }
 
-// Preferred crew placement order: manned stations first.
-const data::SystemId kCrewOrder[] = {data::SYS_PILOT, data::SYS_ENGINES, data::SYS_WEAPONS, data::SYS_SHIELDS};
 }  // namespace
 
 bool ShipView::load(const core::Pak& pak, const data::AnimDb& anims, const data::Blueprints& bps,
                     const data::ShipBlueprint& bp, gfx::TextureCache& tc) {
     bp_ = &bp;
     roomGfx_.clear();
-    crew_.clear();
     weapons_.clear();
     if (!data::loadShipLayout(pak, bp.layout.c_str(), layout_)) return false;
 
@@ -80,102 +77,59 @@ bool ShipView::load(const core::Pak& pak, const data::AnimDb& anims, const data:
         }
     }
 
-    // Crew placement (placeholder rule, see docs/mechanics/ship-rendering.md): the first crew members man
-    // pilot/engines/weapons/shields at their station slot facing the console; the rest stand in other rooms.
-    auto makeCrew = [&](const std::string& race, const char* action, char dir, float wx, float wy, int roomId) {
-        static const char* kDirName[] = {"down", "up", "left", "right"};
-        int di = dir == 'u' ? 1 : dir == 'l' ? 2 : dir == 'r' ? 3 : 0;
-        char an[64];
-        snprintf(an, sizeof an, "%s_%s_%s", race.c_str(), action, kDirName[di]);
-        const data::Anim* a = anims.anim(an);
-        if (!a) {
-            snprintf(an, sizeof an, "%s_walk_%s", race.c_str(), kDirName[di]);
-            a = anims.anim(an);
-        }
-        if (!a) a = anims.anim("human_walk_down");
-        const data::AnimSheet* sh = a ? anims.sheet(a->sheet.c_str()) : nullptr;
-        const gfx::Texture* t = sh ? tc.get(sh->path.c_str()) : nullptr;
-        if (!t) return;
-        CrewGfx g;
-        g.tex = t;
-        g.cols = gridCount(t->origW, sh->fw);
-        g.rows = gridCount(t->origH, sh->fh);
-        g.animX = a->x;
-        g.animY = a->y;
-        g.animLen = strcmp(action, "type") == 0 ? a->length : 1;  // idle walkers hold frame 0
-        g.animTime = a->time;
-        g.wx = wx;
-        g.wy = wy;
-        g.room = roomId;
-        crew_.push_back(g);
-    };
-    auto tileCenter = [&](const data::Room* r, int slot, float& wx, float& wy) {
-        int tx = r->x + slot % r->w, ty = r->y + slot / r->w;
-        wx = gridX() + (tx + 0.5f) * data::kTile;
-        wy = gridY() + (ty + 0.5f) * data::kTile;
-    };
-    std::vector<int> used(layout_.roomCount, 0);
-    size_t c = 0;
-    for (data::SystemId sid : kCrewOrder) {
-        if (c >= bp.crewClasses.size()) break;
-        const data::ShipSystemDef* s = bp.system(sid);
-        const data::Room* r = s && s->start ? layout_.room(s->room) : nullptr;
-        if (!r) continue;
-        int slot = s->slot >= 0 && s->slot < r->w * r->h ? s->slot : 0;
-        float wx, wy;
-        tileCenter(r, slot, wx, wy);
-        makeCrew(bp.crewClasses[c++], "type", s->slotDir ? s->slotDir : 'd', wx, wy, r->id);
-        used[r - layout_.rooms] = r->w * r->h;  // keep station rooms to one crew for now
-    }
-    for (int i = 0; c < bp.crewClasses.size() && i < layout_.roomCount; ++i) {
-        const data::Room* r = &layout_.rooms[i];
-        if (used[i] >= r->w * r->h) continue;
-        float wx, wy;
-        tileCenter(r, used[i]++, wx, wy);
-        makeCrew(bp.crewClasses[c++], "walk", 'd', wx, wy, r->id);
-    }
+    // Crew art per race: walk + type anims for all four facings.
+    races_.clear();
+    anims_ = &anims;
+    tc_ = &tc;
     doorT_.assign(layout_.doorCount, 0.0f);
-    doorWant_.assign(layout_.doorCount, false);
+    selected_.clear();
     hoverRoom_ = -1;
-    plat::log("ship %s: %d rooms, %d doors, %u crew, tex %u KB", bp.name.c_str(), layout_.roomCount, layout_.doorCount,
-              unsigned(crew_.size()), unsigned(tc.bytes() / 1024));
+    hoverDoor_ = -1;
+    plat::log("ship %s: %d rooms, %d doors, tex %u KB", bp.name.c_str(), layout_.roomCount, layout_.doorCount,
+              unsigned(tc.bytes() / 1024));
     return true;
 }
 
-void ShipView::setAllDoors(bool open) {
-    for (size_t i = 0; i < doorWant_.size(); ++i) doorWant_[i] = open;
+const ShipView::RaceGfx* ShipView::race(const std::string& name) const {
+    for (const RaceGfx& r : races_)
+        if (r.name == name) return &r;
+    RaceGfx g;
+    g.name = name;
+    static const char* kAct[2] = {"walk", "type"};
+    for (int act = 0; act < 2; ++act)
+        for (int f = 0; f < 4; ++f) {
+            char an[64];
+            snprintf(an, sizeof an, "%s_%s_%s", name.c_str(), kAct[act], facingName(Facing(f)));
+            const data::Anim* a = anims_->anim(an);
+            if (!a) {
+                snprintf(an, sizeof an, "human_%s_%s", kAct[act], facingName(Facing(f)));
+                a = anims_->anim(an);
+            }
+            if (!a) continue;
+            const data::AnimSheet* sh = anims_->sheet(a->sheet.c_str());
+            const gfx::Texture* t = sh ? tc_->get(sh->path.c_str()) : nullptr;
+            if (!t) continue;
+            AnimRef& r = g.anim[act][f];
+            r.tex = t;
+            r.cols = gridCount(t->origW, sh->fw);
+            r.rows = gridCount(t->origH, sh->fh);
+            r.x = a->x;
+            r.y = a->y;
+            r.len = a->length > 0 ? a->length : 1;
+            r.time = a->time > 0 ? a->time : 1.0f;
+        }
+    races_.push_back(g);
+    return &races_.back();
 }
 
-void ShipView::toggleDoor(int i) {
-    if (i >= 0 && i < int(doorWant_.size())) doorWant_[i] = !doorWant_[i];
-}
-
-void ShipView::tick(float dt) {
+void ShipView::tick(float dt, const Ship& ship) {
     for (size_t i = 0; i < doorT_.size(); ++i) {
-        float d = (doorWant_[i] ? 1.0f : -1.0f) * dt * 4.0f;  // ~0.25 s (UNVERIFIED)
+        float d = (ship.doorOpen(int(i)) ? 1.0f : -1.0f) * dt * 4.0f;  // ~0.25 s (UNVERIFIED)
         doorT_[i] = fminf(1.0f, fmaxf(0.0f, doorT_[i] + d));
     }
 }
 
-bool ShipView::moveCrew(int i, int roomId) {
-    const data::Room* r = layout_.room(roomId);
-    if (!r || i < 0 || i >= int(crew_.size())) return false;
-    for (int slot = 0; slot < r->w * r->h; ++slot) {
-        float wx = gridX() + (r->x + slot % r->w + 0.5f) * data::kTile;
-        float wy = gridY() + (r->y + slot / r->w + 0.5f) * data::kTile;
-        bool taken = false;
-        for (size_t j = 0; j < crew_.size(); ++j)
-            if (int(j) != i && crew_[j].wx == wx && crew_[j].wy == wy) taken = true;
-        if (taken) continue;
-        crew_[i].wx = wx;
-        crew_[i].wy = wy;
-        crew_[i].room = roomId;
-        return true;
-    }
-    return false;  // room full
-}
-
-void ShipView::addTargets(const View& v, ui::TargetSet& ts) const {
+void ShipView::addTargets(const View& v, const Ship& ship, ui::TargetSet& ts) const {
     const float gx = gridX(), gy = gridY(), T = data::kTile * v.scale;
     for (int i = 0; i < layout_.roomCount; ++i) {
         const data::Room& r = layout_.rooms[i];
@@ -202,14 +156,14 @@ void ShipView::addTargets(const View& v, ui::TargetSet& ts) const {
         t.priority = 1;
         ts.add(t);
     }
-    for (int i = 0; i < int(crew_.size()); ++i) {
-        const CrewGfx& c = crew_[i];
+    for (int i = 0; i < ship.crewCount(); ++i) {
+        const Crew& c = ship.crew(i);
         ui::Target t;
         t.kind = ui::TargetKind::Crew;
         t.id = i;
         float sz = T * 0.7f;
-        t.x = v.sx(c.wx) - sz / 2;
-        t.y = v.sy(c.wy) - sz / 2;
+        t.x = v.sx(gx + c.x) - sz / 2;
+        t.y = v.sy(gy + c.y) - sz / 2;
         t.w = t.h = sz;
         t.priority = 2;
         ts.add(t);
@@ -260,7 +214,7 @@ void ShipView::drawWeapons(const View& v) const {
     }
 }
 
-void ShipView::draw(const View& v, gfx::QuadBatch& qb, float timeSec) const {
+void ShipView::draw(const View& v, gfx::QuadBatch& qb, const Ship& ship) const {
     const float gx = gridX(), gy = gridY();
     drawTex(hull_, v, gx + layout_.imgX, gy + layout_.imgY);
     // Deployed (powered) state, drawn over the hull. Unpowered weapons retract along `slide`
@@ -364,32 +318,30 @@ void ShipView::draw(const View& v, gfx::QuadBatch& qb, float timeSec) const {
         plat::drawSprites(ic->handle, &sp, 1, false);
     }
 
-    // Crew (walk-down anim cycling in place for now).
-    for (const CrewGfx& c : crew_) {
-        int frame = c.animLen > 0 ? int(timeSec / c.animTime * c.animLen) % c.animLen : 0;
-        // Anim desc y counts rows from the BOTTOM of the sheet (verified against frame
-        // occupancy of people/human_base.png; see docs/formats/animations.md).
-        int col = c.animX + frame, row = c.rows - 1 - c.animY;
-        float fu = float(c.tex->w) / c.cols, fv = float(c.tex->h) / c.rows;
-        // Crew sheets are converted at 0.5 (crisp pixel art) and drawn at stored size
-        // (x2 when zoomed), centered on the tile, nearest filtering.
-        float k = v.scale >= 0.7f ? 2.0f : 1.0f;
+    // Crew: walk anim while moving, type anim while manning, walk frame 0 when idle.
+    const float k = v.scale >= 0.7f ? 2.0f : 1.0f;
+    for (int i = 0; i < ship.crewCount(); ++i) {
+        const Crew& c = ship.crew(i);
+        const RaceGfx* rg = race(c.race);
+        const AnimRef& a = rg->anim[c.manning ? 1 : 0][int(c.facing)];
+        if (!a.tex) continue;
+        int frame = (c.moving || c.manning) ? int(c.animTime / a.time * a.len) % a.len : 0;
+        // Anim desc y counts rows from the BOTTOM of the sheet (docs/formats/animations.md).
+        int col = a.x + frame, row = a.rows - 1 - a.y;
+        float fu = float(a.tex->w) / a.cols, fv = float(a.tex->h) / a.rows;
         float w = fu * k, h = fv * k;
-        plat::Sprite s{floorf(v.sx(c.wx) - w / 2 + 0.5f), floorf(v.sy(c.wy) - h / 2 + 0.5f), w, h,
-                       col * fu, row * fv, (col + 1) * fu, (row + 1) * fv, 0xFFFFFFFF};
-        plat::drawSprites(c.tex->handle, &s, 1, false);
-    }
-
-    // Selection boxes (green, like PC).
-    for (const CrewGfx& c : crew_) {
-        if (!c.selected) continue;
-        float sz = (v.scale >= 0.7f ? 2.0f : 1.0f) * float(c.tex->w) / c.cols;
-        int x = int(floorf(v.sx(c.wx) - sz / 2 + 0.5f)), y = int(floorf(v.sy(c.wy) - sz / 2 + 0.5f)), s2 = int(sz);
-        uint32_t g = rgba(60, 255, 60);
-        qb.rect(x, y, s2, 1, g);
-        qb.rect(x, y + s2 - 1, s2, 1, g);
-        qb.rect(x, y, 1, s2, g);
-        qb.rect(x + s2 - 1, y, 1, s2, g);
+        float cx = v.sx(gx + c.x), cy = v.sy(gy + c.y);
+        plat::Sprite s{floorf(cx - w / 2 + 0.5f), floorf(cy - h / 2 + 0.5f), w, h, col * fu, row * fv,
+                       (col + 1) * fu, (row + 1) * fv, 0xFFFFFFFF};
+        plat::drawSprites(a.tex->handle, &s, 1, false);
+        if (i < int(selected_.size()) && selected_[i]) {
+            int x = int(floorf(cx - w / 2 + 0.5f)), y = int(floorf(cy - h / 2 + 0.5f)), s2 = int(w);
+            uint32_t g = rgba(60, 255, 60);
+            qb.rect(x, y, s2, 1, g);
+            qb.rect(x, y + s2 - 1, s2, 1, g);
+            qb.rect(x, y, 1, s2, g);
+            qb.rect(x + s2 - 1, y, 1, s2, g);
+        }
     }
     qb.flush();
 

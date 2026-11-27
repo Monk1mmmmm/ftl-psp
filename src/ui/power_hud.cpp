@@ -1,0 +1,87 @@
+#include "ui/power_hud.h"
+
+#include <stdio.h>
+
+namespace ui {
+
+namespace {
+uint32_t rgba(int r, int g, int b, int a = 255) {
+    return uint32_t(r * a / 255) | (uint32_t(g * a / 255) << 8) | (uint32_t(b * a / 255) << 16) | (uint32_t(a) << 24);
+}
+constexpr int kBaseY = 254;   // bottom of icons (hint bar starts at 256)
+constexpr int kIcon = 16;     // icons drawn at 16 px (stored 32 px, 2:1 filtered)
+constexpr int kColW = 19;
+constexpr int kBarW = 10, kBarH = 3, kBarGap = 1;
+constexpr int kReactorX = 4;
+}  // namespace
+
+void PowerHud::layout(const game::Ship& ship) {
+    count_ = 0;
+    int x = kReactorX + 14;
+    // Main systems first, then subsystems after a gap (like PC).
+    for (int pass = 0; pass < 2; ++pass) {
+        if (pass == 1) x += 6;
+        for (const game::SystemState& s : ship.systems()) {
+            if (s.subsystem != (pass == 1)) continue;
+            cols_[count_++] = Col{s.id, x};
+            x += kColW;
+        }
+    }
+    top_ = kBaseY - kIcon - 12 * (kBarH + kBarGap);
+}
+
+void PowerHud::addTargets(TargetSet& ts) const {
+    for (int i = 0; i < count_; ++i) {
+        Target t;
+        t.kind = TargetKind::System;
+        t.id = cols_[i].id;
+        t.sysId = cols_[i].id;
+        t.x = float(cols_[i].x - 1);
+        t.y = float(top_);
+        t.w = float(kColW - 1);
+        t.h = float(kBaseY - top_);
+        t.priority = 3;
+        ts.add(t);
+    }
+}
+
+void PowerHud::draw(const game::Ship& ship, gfx::TextureCache& tc, gfx::QuadBatch& qb, int hoverSys) const {
+    const uint32_t on = rgba(110, 230, 90), off = rgba(40, 46, 52), dmg = rgba(230, 70, 60), rim = rgba(0, 0, 0, 200),
+                   sub = rgba(120, 190, 255), react = rgba(110, 230, 90), reactUsed = rgba(40, 46, 52);
+    // Reactor column: free power (lit) stacked above used (dark).
+    int free = ship.reactorFree(), maxP = ship.reactorMax();
+    for (int i = 0; i < maxP; ++i) {
+        int y = kBaseY - (i + 1) * (kBarH + kBarGap);
+        if (y < 30) break;
+        qb.rect(kReactorX - 1, y - 1, 10 + 2, kBarH + 2, rim);
+        qb.rect(kReactorX, y, 10, kBarH, i < free ? react : reactUsed);
+    }
+    // System columns.
+    for (int c = 0; c < count_; ++c) {
+        const game::SystemState* s = ship.system(cols_[c].id);
+        if (!s) continue;
+        int x = cols_[c].x;
+        if (s->id == hoverSys) qb.rect(x - 2, top_ - 2, kColW + 1, kBaseY - top_ + 4, rgba(120, 200, 255, 70));
+        for (int b = 0; b < s->capacity; ++b) {
+            int y = kBaseY - kIcon - 2 - (b + 1) * (kBarH + kBarGap);
+            uint32_t col = b >= s->capacity - s->damage ? dmg : b < s->power ? (s->subsystem ? sub : on) : off;
+            qb.rect(x + (kColW - kBarW) / 2 - 2, y - 1, kBarW + 2, kBarH + 2, rim);
+            qb.rect(x + (kColW - kBarW) / 2 - 1, y, kBarW, kBarH, col);
+        }
+    }
+    qb.flush();
+    for (int c = 0; c < count_; ++c) {
+        const game::SystemState* s = ship.system(cols_[c].id);
+        if (!s) continue;
+        char name[64];
+        const char* state = s->damage > 0 ? "red1" : s->power > 0 ? "green1" : "grey1";
+        snprintf(name, sizeof name, "img/icons/s_%s_%s.png", data::systemName(s->id), state);
+        const gfx::Texture* t = tc.get(name);
+        if (!t) continue;
+        plat::Sprite sp{float(cols_[c].x), float(kBaseY - kIcon), float(kIcon), float(kIcon), 0, 0, float(t->w),
+                        float(t->h), 0xFFFFFFFF};
+        plat::drawSprites(t->handle, &sp, 1, true);
+    }
+}
+
+}  // namespace ui

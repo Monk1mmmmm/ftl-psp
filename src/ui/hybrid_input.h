@@ -45,10 +45,12 @@ public:
     int hovered() const { return hover_; }  // index into targets, -1 none
     void setCursor(float x, float y) { cx_ = x; cy_ = y; }
     void setCursorSpeed(float pxPerFrame) { speed_ = pxPerFrame; }
-    // What the D-pad jumps between. L tap (press+release alone) cycles Rooms -> Doors -> Crew.
-    enum class DpadMode : uint8_t { Rooms, Doors, Crew };
+    // What the D-pad jumps between. L tap (press+release alone) cycles Rooms -> Doors -> Crew -> Systems.
+    enum class DpadMode : uint8_t { Rooms, Doors, Crew, Systems };
     DpadMode dpadMode() const { return dpadMode_; }
-    static const char* dpadModeName(DpadMode m) { return m == DpadMode::Rooms ? "Rooms" : m == DpadMode::Doors ? "Doors" : "Crew"; }
+    static const char* dpadModeName(DpadMode m) {
+        return m == DpadMode::Rooms ? "Rooms" : m == DpadMode::Doors ? "Doors" : m == DpadMode::Crew ? "Crew" : "Systems";
+    }
 
 private:
     int snap(const TargetSet& t, int dx, int dy) const;

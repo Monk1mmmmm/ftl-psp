@@ -29,6 +29,7 @@
 #include "gfx/texture_cache.h"
 #include "gfx/button_icons.h"
 #include "ui/hybrid_input.h"
+#include "ui/power_hud.h"
 #include "ui/settings.h"
 #include "platform/platform.h"
 
@@ -174,11 +175,13 @@ struct ShipViewer {
     data::AnimDb& anims;
     data::TextDb& text;
     gfx::TextureCache cache;
-    game::ShipView ship;
+    game::ShipView ship;  // rendering
+    game::Ship sim;       // simulation
+    ui::PowerHud power;
     gfx::QuadBatch batch;
     plat::InputState in;
     int cur = 0, loaded = -1;
-    bool ok = false, zoom = false, shieldsOn = true, paused = false;
+    bool ok = false, zoom = false, paused = false;
     float panX = 0, panY = 0;
     uint64_t loadUs = 0;
     uint32_t fps = 0;
@@ -219,34 +222,29 @@ struct ShipViewer {
                 break;
             case ui::Cmd::ToggleZoom: zoom = !zoom; break;
             case ui::Cmd::SelectCrew:
-                if (!c.b)
-                    for (int i = 0; i < ship.crewCount(); ++i) ship.setSelected(i, false);
+                if (c.a >= sim.crewCount()) break;
+                if (!c.b) ship.clearSelection();
                 ship.setSelected(c.a, true);
                 break;
             case ui::Cmd::SelectAllCrew:
-                for (int i = 0; i < ship.crewCount(); ++i) ship.setSelected(i, true);
+                for (int i = 0; i < sim.crewCount(); ++i) ship.setSelected(i, true);
                 break;
-            case ui::Cmd::Deselect:
-                for (int i = 0; i < ship.crewCount(); ++i) ship.setSelected(i, false);
-                break;
+            case ui::Cmd::Deselect: ship.clearSelection(); break;
             case ui::Cmd::MoveCrew:
-                for (int i = 0; i < ship.crewCount(); ++i)
-                    if (ship.selected(i)) ship.moveCrew(i, c.a);
-                break;
             case ui::Cmd::RoomAction: {
                 bool any = false;
-                for (int i = 0; i < ship.crewCount(); ++i) any |= ship.selected(i);
+                for (int i = 0; i < sim.crewCount(); ++i) any |= ship.selected(i);
                 if (any) {
-                    for (int i = 0; i < ship.crewCount(); ++i)
-                        if (ship.selected(i)) ship.moveCrew(i, c.a);
-                    for (int i = 0; i < ship.crewCount(); ++i) ship.setSelected(i, false);
-                } else {
+                    for (int i = 0; i < sim.crewCount(); ++i)
+                        if (ship.selected(i)) sim.moveCrew(i, c.a);
+                    ship.clearSelection();
+                } else if (c.type == ui::Cmd::RoomAction) {
                     // select next crew member in this room (cycles on repeated presses)
                     static int lastPick = -1;
-                    int n = ship.crewCount(), pick = -1;
+                    int n = sim.crewCount(), pick = -1;
                     for (int k = 1; k <= n && pick < 0; ++k) {
                         int i = (lastPick + k + n) % n;
-                        if (ship.crewRoom(i) == c.a) pick = i;
+                        if (sim.crew(i).room == c.a) pick = i;
                     }
                     if (pick >= 0) {
                         ship.setSelected(pick, true);
@@ -255,15 +253,11 @@ struct ShipViewer {
                 }
                 break;
             }
-            case ui::Cmd::ToggleDoor: ship.toggleDoor(c.a); break;
-            case ui::Cmd::OpenAllDoors: ship.setAllDoors(true); break;
-            case ui::Cmd::CloseAllDoors: ship.setAllDoors(false); break;
-            case ui::Cmd::PowerUp:
-                if (c.a == 0) shieldsOn = true;
-                break;
-            case ui::Cmd::PowerDown:
-                if (c.a == 0) shieldsOn = false;
-                break;
+            case ui::Cmd::ToggleDoor: sim.toggleDoor(c.a); break;
+            case ui::Cmd::OpenAllDoors: sim.setAllDoors(true); break;
+            case ui::Cmd::CloseAllDoors: sim.setAllDoors(false); break;
+            case ui::Cmd::PowerUp: sim.powerUp(data::SystemId(c.a)); break;
+            case ui::Cmd::PowerDown: sim.powerDown(data::SystemId(c.a)); break;
             default: break;  // other commands need the sim (M4+)
         }
     }
@@ -281,7 +275,8 @@ struct ShipViewer {
             cache.trim(8u << 20);
             uint64_t t0 = plat::timeUs();
             const data::ShipBlueprint* bp = bps.ship(bps.playerShips()[cur].c_str());
-            ok = bp && ship.load(pak, anims, bps, *bp, cache);
+            ok = bp && ship.load(pak, anims, bps, *bp, cache) && sim.init(*bp, ship.layout());
+            if (ok) power.layout(sim);
             loadUs = plat::timeUs() - t0;
             loaded = cur;
         }
@@ -292,7 +287,10 @@ struct ShipViewer {
         input.setCursorSpeed(settings ? settings->cursorPxPerFrame() : 2.5f);
         computeView();
         targets.clear();
-        if (ok) ship.addTargets(view, targets);
+        if (ok) {
+            ship.addTargets(view, sim, targets);
+            power.addTargets(targets);
+        }
         cmds.clear();
         input.update(in, targets, cmds);
         for (int i = 0; i < cmds.count; ++i) apply(cmds.items[i]);
@@ -300,11 +298,13 @@ struct ShipViewer {
         int h = input.hovered();
         ship.setHoverRoom(h >= 0 && targets.items[h].kind == ui::TargetKind::Room ? targets.items[h].id : -1);
         ship.setHoverDoor(h >= 0 && targets.items[h].kind == ui::TargetKind::Door ? targets.items[h].id : -1);
-        if (!paused) {
+        if (!paused && ok) {
             t += 1.0f / 60.0f;
-            ship.tick(1.0f / 60.0f);
+            sim.tick(1.0f / 60.0f);
+            ship.tick(1.0f / 60.0f, sim);
         }
-        ship.setShieldAlpha(shieldsOn ? 0.55f + 0.1f * sinf(t * 3) : 0);
+        const game::SystemState* sh = ok ? sim.system(data::SYS_SHIELDS) : nullptr;
+        ship.setShieldAlpha(sh && sh->power >= 2 ? 0.55f + 0.1f * sinf(t * 3) : 0);
     }
 
     static constexpr int kMenuItems = 6;
@@ -353,7 +353,7 @@ struct ShipViewer {
         if (L) { snprintf(out, n, "{X}{O}{SQ}{TRI} Crew 1-4  {DPAD} Crew 5-8  {START} All  Tap {L}: D-pad mode"); return; }
         int h = input.hovered();
         bool anySel = false;
-        for (int i = 0; i < ship.crewCount(); ++i) anySel |= ship.selected(i);
+        for (int i = 0; i < sim.crewCount(); ++i) anySel |= ship.selected(i);
         const char* tail = "  {L}{R} More  {SELECT} Menu";
         const char* mode = ui::HybridInput::dpadModeName(input.dpadMode());
         if (h < 0) { snprintf(out, n, "{NUB} Cursor  {DPAD} %s ({L} tap: switch)  {START} Pause%s", mode, tail); return; }
@@ -361,6 +361,7 @@ struct ShipViewer {
         switch (t.kind) {
             case ui::TargetKind::Crew: snprintf(out, n, "{X} Select crew  {O} Deselect  {DPAD} %s%s", mode, tail); return;
             case ui::TargetKind::Door: snprintf(out, n, "{X} Open/close door  {DPAD} %s%s", mode, tail); return;
+            case ui::TargetKind::System: snprintf(out, n, "{TRI} Power +  {SQ} Power -  {DPAD} %s%s", mode, tail); return;
             case ui::TargetKind::Room:
                 if (anySel) snprintf(out, n, "{X} Move crew here  {O} Deselect%s", tail);
                 else if (t.sysId >= 0) snprintf(out, n, "{X} Select crew in room  {TRI}{SQ} Power +/-%s", tail);
@@ -401,7 +402,7 @@ struct ShipViewer {
             "#BASIC",
             "{NUB} Move cursor",
             "{DPAD} Jump cursor between rooms / doors / crew",
-            "{L} (tap) Switch D-pad between rooms, doors, crew",
+            "{L} (tap) Switch D-pad between rooms, doors, crew, systems",
             "{X} Select crew / move crew to room / open-close door",
             "{O} Cancel, deselect",
             "{TRI} {SQ} Power +/- on hovered system",
@@ -442,7 +443,12 @@ struct ShipViewer {
     void draw() {
         plat::beginFrame(rgba(8, 10, 20));
         batch.clear();
-        if (ok) ship.draw(view, batch, t);
+        if (ok) {
+            ship.draw(view, batch, sim);
+            int h = input.hovered();
+            int hs = h >= 0 && targets.items[h].kind == ui::TargetKind::System ? targets.items[h].sysId : -1;
+            power.draw(sim, cache, batch, hs);
+        }
         batch.flush();
         const uint32_t white = rgba(240, 240, 240), hi = rgba(255, 200, 60);
         batch.rect(0, 0, plat::kScreenW, 22, rgba(0, 0, 0, 180));
