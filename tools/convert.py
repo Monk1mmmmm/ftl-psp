@@ -20,6 +20,7 @@ from concurrent.futures import ProcessPoolExecutor
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+import font  # noqa: E402
 import img  # noqa: E402
 import pak  # noqa: E402
 from ftldat import FtlDat  # noqa: E402
@@ -149,7 +150,14 @@ def main(argv: list[str]) -> int:
         elif n.startswith("data/") and (n.endswith(".xml") or n.endswith(".txt")):
             w.add(n, pak.TYPE_DATA, dat.read(e), compress=True)
         elif n.startswith("fonts/") and n.endswith(".font"):
-            w.add(n, pak.TYPE_FONT, dat.read(e), compress=True)
+            try:
+                fnt, pages = font.convert_font(dat.read(e))
+            except Exception as ex:  # noqa: BLE001
+                report["errors"].append({"name": n, "error": f"{type(ex).__name__}: {ex}"})
+                continue
+            w.add(n, pak.TYPE_FONT, fnt, compress=True)
+            for i, tex in enumerate(pages):
+                w.add(f"{n}#{i}", pak.TYPE_TEX, tex, compress=True)
         else:
             report["skipped"].append(n)  # audio etc.: later milestones
 

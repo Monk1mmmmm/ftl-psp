@@ -19,6 +19,7 @@ set(GAME_SRC
   src/gfx/debug_text.cpp
   src/gfx/texture.cpp
   src/gfx/texture_cache.cpp
+  src/gfx/font.cpp
   src/data/anims.cpp
   src/data/blueprints.cpp
   src/data/ship_layout.cpp

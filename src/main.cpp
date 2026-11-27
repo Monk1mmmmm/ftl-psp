@@ -24,6 +24,7 @@
 #include "data/text_db.h"
 #include "game/ship_view.h"
 #include "gfx/debug_text.h"
+#include "gfx/font.h"
 #include "gfx/texture.h"
 #include "gfx/texture_cache.h"
 #include "platform/platform.h"
@@ -243,6 +244,49 @@ struct ShipViewer {
     }
 };
 
+// Font check screen: every converted font at 1:1 with sample strings (written here, not game text).
+struct FontViewer {
+    static constexpr int kN = 8;
+    const char* names[kN] = {"fonts/JustinFont8.font",  "fonts/JustinFont10.font", "fonts/JustinFont11Bold.font",
+                             "fonts/JustinFont12Bold.font", "fonts/HL1.font", "fonts/HL2.font",
+                             "fonts/c&cnew.font", "fonts/num_font.font"};
+    gfx::Font fonts[kN];
+    gfx::QuadBatch batch;
+    plat::InputState in;
+    int scroll = 0;
+    bool loaded = false;
+
+    void update(const core::Pak& pak) {
+        if (!loaded) {
+            for (int i = 0; i < kN; ++i) fonts[i].load(pak, names[i]);
+            loaded = true;
+        }
+        if (in.held & plat::BTN_DOWN) scroll += 2;
+        if (in.held & plat::BTN_UP) scroll -= 2;
+        if (scroll < 0) scroll = 0;
+    }
+
+    void draw() {
+        plat::beginFrame(rgba(16, 20, 28));
+        float y = 4 - scroll;
+        const uint32_t white = rgba(235, 235, 235), dim = rgba(140, 150, 165), hi = rgba(255, 200, 60);
+        for (int i = 0; i < kN; ++i) {
+            const gfx::Font& f = fonts[i];
+            if (!f.valid()) continue;
+            batch.clear();
+            gfx::debugTextf(batch, 4, int(y), dim, 1, "%s  LH %d", names[i] + 6, f.lineHeight());
+            batch.flush();
+            y += 8;
+            f.draw(4, y, "JUMP READY  SHIELDS 2/4  SCRAP 1234  FUEL 16", hi);
+            y += f.lineHeight();
+            y += f.drawWrapped(4, y, 470, "The quick brown fox jumps over the lazy dog. Pack my box with five dozen liquor jugs! 0123456789 (%) [?]", white) *
+                 f.lineHeight();
+            y += 4;
+        }
+        plat::endFrame();
+    }
+};
+
 gfx::QuadBatch g_fatalBatch;
 
 void fatalScreen(const char* msg) {
@@ -283,7 +327,8 @@ int main(int, char**) {
 
     static Viewer tv(pak);
     static ShipViewer sv(pak, bps, anims, text);
-    bool texMode = false;
+    static FontViewer fv;
+    int mode = 0;  // 0 ship, 1 textures, 2 fonts
     if (!tv.init()) plat::log("texture viewer: no textures");
 
     uint64_t fpsT0 = plat::timeUs();
@@ -292,12 +337,16 @@ int main(int, char**) {
     while (!plat::shouldQuit()) {
         plat::pollInput(in);
         if ((in.held & plat::BTN_START) && (in.held & plat::BTN_SELECT)) break;
-        if (in.pressed & plat::BTN_SELECT) texMode = !texMode;
-        if (texMode) {
+        if (in.pressed & plat::BTN_SELECT) mode = (mode + 1) % 3;
+        if (mode == 1) {
             tv.in = in;
             tv.fps = fps;
             tv.update();
             tv.draw();
+        } else if (mode == 2) {
+            fv.in = in;
+            fv.update(pak);
+            fv.draw();
         } else {
             sv.in = in;
             sv.fps = fps;
