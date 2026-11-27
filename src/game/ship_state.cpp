@@ -10,6 +10,27 @@ namespace {
 constexpr float kWalkSpeed = 60.0f;
 // Door stays open this long after a crew member steps through (auto-open).
 constexpr float kDoorPassTime = 0.6f;
+
+// ---- Hazard tuning. ALL UNVERIFIED approximations (docs/mechanics/hazards.md). ----
+constexpr float kO2RefillPerBar = 1.2f;    // %/s per powered oxygen bar, every room
+constexpr float kO2Leak = 0.4f;            // %/s every room when oxygen system unpowered
+constexpr float kO2BreachDrain = 6.0f;     // %/s per breached tile
+constexpr float kO2AirlockDrain = 12.0f;   // %/s for a room with an open door to space
+constexpr float kO2DoorFlow = 0.8f;        // fraction of difference equalized per second through open doors
+constexpr float kO2FireUse = 1.5f;         // %/s per burning tile
+constexpr float kO2LaniusDrain = 1.0f;     // %/s per lanius in room
+constexpr float kSuffocateBelow = 5.0f;    // % O2
+constexpr float kSuffocateDps = 6.4f;      // crew hp/s
+constexpr float kFireDps = 5.0f;           // crew hp/s while standing in fire
+constexpr float kFireNeedsO2 = 10.0f;      // fire dies below this O2 %
+constexpr float kFireGrow = 8.0f;          // fire strength/s while it has oxygen
+constexpr float kFireStarve = 25.0f;       // strength/s lost without oxygen
+constexpr float kFireSpreadChance = 0.10f; // per burning tile per second to each neighbour
+constexpr float kFireSysDamage = 0.08f;    // system bars/s per burning tile in the room
+constexpr float kFightRate = 30.0f;        // fire strength/s removed per crew
+constexpr float kBreachRepair = 20.0f;     // breach points/s per crew
+constexpr float kSysRepair = 0.18f;        // bars/s per crew (one bar ~5.5 s)
+constexpr float kMedbayHealPerBar = 6.4f;  // hp/s per powered medbay bar
 constexpr int T = data::kTile;
 
 bool isSubsystem(data::SystemId id) {
@@ -23,6 +44,18 @@ Facing facingFromChar(char c) {
     return c == 'u' ? Facing::Up : c == 'l' ? Facing::Left : c == 'r' ? Facing::Right : Facing::Down;
 }
 }  // namespace
+
+RaceTraits raceTraits(const std::string& r) {
+    RaceTraits t;
+    if (r == "engi") t.repairMul = 2.0f;
+    else if (r == "mantis") { t.repairMul = 0.5f; t.moveMul = 1.2f; }
+    else if (r == "rock") { t.maxHp = 150; t.fireImmune = true; t.moveMul = 0.5f; }
+    else if (r == "crystal") { t.maxHp = 125; t.moveMul = 0.8f; }
+    else if (r == "energy") { t.maxHp = 70; }  // zoltan
+    else if (r == "slug") { t.maxHp = 100; }
+    else if (r == "anaerobic") { t.needsO2 = false; t.drainsO2 = true; }  // lanius
+    return t;
+}
 
 const char* facingName(Facing f) {
     static const char* n[] = {"down", "up", "left", "right"};
@@ -48,6 +81,9 @@ bool Ship::init(const data::ShipBlueprint& bp, const data::ShipLayout& layout) {
         for (int y = r.y; y < r.y + r.h; ++y)
             for (int x = r.x; x < r.x + r.w; ++x) grid_[size_t((y - gy0_) * gw_ + (x - gx0_))] = int16_t(r.id);
     }
+    tiles_.assign(grid_.size(), TileState{});
+    rooms_.assign(size_t(layout_.roomCount), RoomState{});
+    fireSpreadAcc_ = 0;
 
     for (const data::ShipSystemDef& d : bp.systems) {
         if (!d.start) continue;
@@ -86,6 +122,8 @@ bool Ship::init(const data::ShipBlueprint& bp, const data::ShipLayout& layout) {
         if (!r || next >= bp.crewClasses.size()) return;
         Crew c;
         c.race = bp.crewClasses[next++];
+        c.traits = raceTraits(c.race);
+        c.hp = c.traits.maxHp;
         c.tileX = c.destX = r->x + slot % r->w;
         c.tileY = c.destY = r->y + slot / r->w;
         c.x = (c.tileX + 0.5f) * T;
@@ -204,7 +242,10 @@ bool Ship::moveCrew(int ci, int roomId) {
     const data::Room* r = layout_.room(roomId);
     if (!r) return false;
     Crew& c = crew_[ci];
-    if (c.room == roomId && !c.moving) return true;
+    if (!c.alive) return false;
+    c.working = false;
+    c.workX = c.workY = -1;
+    if (c.room == roomId && !c.moving && c.tileX == c.destX && c.tileY == c.destY) return true;
     // Candidate slots: station slot first, then row-major.
     int slots[64], n = 0;
     const SystemState* sys = systemInRoom(roomId);
@@ -250,8 +291,13 @@ void Ship::updateManning(Crew& c) {
 void Ship::tick(float dt) {
     for (DoorState& d : doors_)
         if (d.passTimer > 0) d.passTimer -= dt;
+    tickOxygen(dt);
+    tickFire(dt);
+    tickJobs(dt);
+    tickCrewHazards(dt);
 
     for (Crew& c : crew_) {
+        if (!c.alive) continue;
         c.animTime += dt;
         if (!c.moving) continue;
         if (c.pathPos >= c.pathLen) {
@@ -270,7 +316,7 @@ void Ship::tick(float dt) {
             int d = doorBetween(c.tileX, c.tileY, nx, ny);
             if (d >= 0) doors_[d].passTimer = kDoorPassTime;
         }
-        float step = kWalkSpeed * dt;
+        float step = kWalkSpeed * c.traits.moveMul * dt;
         if (dist <= step) {
             c.x = tx;
             c.y = ty;
@@ -302,6 +348,249 @@ bool Ship::powerDown(data::SystemId id) {
         return true;
     }
     return false;
+}
+
+// ---------------------------------------------------------------------------
+// Hazards
+
+int Ship::roomIndex(int roomId) const {
+    for (int i = 0; i < layout_.roomCount; ++i)
+        if (layout_.rooms[i].id == roomId) return i;
+    return -1;
+}
+
+TileState* Ship::tileMut(int tx, int ty) {
+    int x = tx - gx0_, y = ty - gy0_;
+    if (x < 0 || y < 0 || x >= gw_ || y >= gh_ || grid_[size_t(y * gw_ + x)] < 0) return nullptr;
+    return &tiles_[size_t(y * gw_ + x)];
+}
+
+const TileState* Ship::tile(int tx, int ty) const { return const_cast<Ship*>(this)->tileMut(tx, ty); }
+
+float Ship::roomOxygen(int roomId) const {
+    int i = roomIndex(roomId);
+    return i >= 0 ? rooms_[size_t(i)].oxygen : 0.0f;
+}
+
+int Ship::livingCrew() const {
+    int n = 0;
+    for (const Crew& c : crew_) n += c.alive;
+    return n;
+}
+
+void Ship::startFire(int roomId) {
+    const data::Room* r = layout_.room(roomId);
+    if (!r) return;
+    int slot = int(rng_.below(uint32_t(r->w * r->h)));
+    if (TileState* t = tileMut(r->x + slot % r->w, r->y + slot / r->w))
+        if (t->fire <= 0) t->fire = 30;
+}
+
+void Ship::breachRoom(int roomId) {
+    const data::Room* r = layout_.room(roomId);
+    if (!r) return;
+    int slot = int(rng_.below(uint32_t(r->w * r->h)));
+    if (TileState* t = tileMut(r->x + slot % r->w, r->y + slot / r->w)) t->breach = 100;
+}
+
+void Ship::damageSystemInRoom(int roomId, int bars) {
+    for (SystemState& s : systems_) {
+        if (s.room != roomId) continue;
+        s.damage = s.damage + bars > s.capacity ? s.capacity : s.damage + bars;
+        if (s.power > s.usable()) s.power = s.usable();  // damage removes power first
+    }
+}
+
+void Ship::tickOxygen(float dt) {
+    const SystemState* o2 = system(data::SYS_OXYGEN);
+    float refill = o2 && o2->power > 0 ? kO2RefillPerBar * float(o2->power) : -kO2Leak;
+    for (int i = 0; i < layout_.roomCount; ++i) {
+        const data::Room& r = layout_.rooms[i];
+        float d = refill;
+        for (int y = r.y; y < r.y + r.h; ++y)
+            for (int x = r.x; x < r.x + r.w; ++x) {
+                const TileState* t = tileMut(x, y);
+                if (t->breach > 0) d -= kO2BreachDrain;
+                if (t->fire > 0) d -= kO2FireUse;
+            }
+        for (const Crew& c : crew_)
+            if (c.alive && c.traits.drainsO2 && c.room == r.id) d -= kO2LaniusDrain;
+        rooms_[size_t(i)].oxygen += d * dt;
+    }
+    // Doors: equalize between rooms, vent rooms open to space.
+    for (int i = 0; i < layout_.doorCount; ++i) {
+        if (!doors_[size_t(i)].open()) continue;
+        const data::Door& d = layout_.doors[i];
+        int a = roomIndex(d.roomA), b = roomIndex(d.roomB);
+        if (a >= 0 && b >= 0) {
+            float diff = rooms_[size_t(a)].oxygen - rooms_[size_t(b)].oxygen;
+            float flow = diff * fminf(1.0f, kO2DoorFlow * dt) * 0.5f;
+            rooms_[size_t(a)].oxygen -= flow;
+            rooms_[size_t(b)].oxygen += flow;
+        } else if (a >= 0 || b >= 0) {
+            rooms_[size_t(a >= 0 ? a : b)].oxygen -= kO2AirlockDrain * dt;
+        }
+    }
+    for (RoomState& r : rooms_) r.oxygen = fminf(100.0f, fmaxf(0.0f, r.oxygen));
+}
+
+void Ship::tickFire(float dt) {
+    // Growth / starvation and system damage.
+    for (int i = 0; i < layout_.roomCount; ++i) {
+        const data::Room& r = layout_.rooms[i];
+        float o2 = rooms_[size_t(i)].oxygen;
+        int burning = 0;
+        for (int y = r.y; y < r.y + r.h; ++y)
+            for (int x = r.x; x < r.x + r.w; ++x) {
+                TileState* t = tileMut(x, y);
+                if (t->fire <= 0) continue;
+                t->fire += (o2 >= kFireNeedsO2 ? kFireGrow : -kFireStarve) * dt;
+                t->fire = fminf(100.0f, t->fire);
+                if (t->fire <= 0) t->fire = 0;
+                else ++burning;
+            }
+        if (burning)
+            for (SystemState& s : systems_)
+                if (s.room == r.id && s.damage < s.capacity) {
+                    s.damageAcc += kFireSysDamage * float(burning) * dt;
+                    while (s.damageAcc >= 1.0f && s.damage < s.capacity) {
+                        s.damageAcc -= 1.0f;
+                        damageSystemInRoom(r.id, 1);
+                    }
+                }
+    }
+    // Spread, evaluated once per second for determinism and cheapness.
+    fireSpreadAcc_ += dt;
+    if (fireSpreadAcc_ < 1.0f) return;
+    fireSpreadAcc_ -= 1.0f;
+    std::vector<int> ignite;
+    for (int ty = gy0_; ty < gy0_ + gh_; ++ty)
+        for (int tx = gx0_; tx < gx0_ + gw_; ++tx) {
+            const TileState* t = tileMut(tx, ty);
+            if (!t || t->fire <= 0) continue;
+            static const int kN[4][2] = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+            for (const auto& n : kN) {
+                int nx = tx + n[0], ny = ty + n[1];
+                int nr = roomAt(nx, ny);
+                if (nr < 0) continue;
+                if (nr != roomAt(tx, ty)) {  // other room: only through an open door
+                    int d = doorBetween(tx, ty, nx, ny);
+                    if (d < 0 || !doors_[size_t(d)].open()) continue;
+                }
+                if (roomOxygen(nr) < kFireNeedsO2) continue;
+                if (rng_.below(1000) < uint32_t(kFireSpreadChance * 1000)) ignite.push_back((ny - gy0_) * gw_ + (nx - gx0_));
+            }
+        }
+    for (int idx : ignite)
+        if (tiles_[size_t(idx)].fire <= 0) tiles_[size_t(idx)].fire = 20;
+}
+
+bool Ship::walkTo(Crew& c, int tx, int ty) {
+    int sx = int(floorf(c.x / T)), sy = int(floorf(c.y / T));
+    if (roomAt(sx, sy) < 0) {
+        sx = c.tileX;
+        sy = c.tileY;
+    }
+    if (!findPath(sx, sy, tx, ty, c)) return false;
+    if (c.pathLen == 0) {
+        c.pathX[0] = int16_t(tx);
+        c.pathY[0] = int16_t(ty);
+        c.pathLen = 1;
+    }
+    c.moving = true;
+    c.manning = false;
+    return true;
+}
+
+void Ship::tickJobs(float dt) {
+    // Idle crew handle hazards in their own room: fire first, then breaches, then system
+    // repair; afterwards they walk back to their assigned tile. (FTL-like priority, UNVERIFIED)
+    for (Crew& c : crew_) {
+        if (!c.alive) continue;
+        if (c.moving && !c.working) continue;  // player-ordered walk: don't interrupt
+        const data::Room* r = layout_.room(c.room);
+        if (!r) continue;
+        // Pick job tile in room.
+        int jx = -1, jy = -1, kind = 0;  // 1 fire, 2 breach, 3 repair
+        float best = 1e9f;
+        for (int y = r->y; y < r->y + r->h; ++y)
+            for (int x = r->x; x < r->x + r->w; ++x) {
+                const TileState* t = tileMut(x, y);
+                int k = t->fire > 0 ? 1 : t->breach > 0 ? 2 : 0;
+                if (!k || (kind && k > kind)) continue;
+                float d = fabsf(float(x - c.tileX)) + fabsf(float(y - c.tileY));
+                if (!kind || k < kind || d < best) {
+                    kind = k;
+                    best = d;
+                    jx = x;
+                    jy = y;
+                }
+            }
+        SystemState* sys = nullptr;
+        for (SystemState& s : systems_)
+            if (s.room == c.room && s.damage > 0) sys = &s;
+        if (!kind && sys) {
+            kind = 3;
+            jx = c.destX;  // repair where standing (own tile in room)
+            jy = c.destY;
+            if (roomAt(jx, jy) != c.room) {
+                jx = c.tileX;
+                jy = c.tileY;
+            }
+        }
+        if (!kind) {
+            if (c.working) {  // job done: return to assigned tile
+                c.working = false;
+                c.workX = c.workY = -1;
+                if (c.tileX != c.destX || c.tileY != c.destY) walkTo(c, c.destX, c.destY);
+                else updateManning(c);
+            }
+            continue;
+        }
+        if (c.workX != jx || c.workY != jy) {
+            c.workX = jx;
+            c.workY = jy;
+            c.working = true;
+            if (c.tileX != jx || c.tileY != jy) walkTo(c, jx, jy);
+            continue;
+        }
+        if (c.moving) continue;
+        c.manning = false;
+        TileState* t = tileMut(jx, jy);
+        if (kind == 1) t->fire = fmaxf(0.0f, t->fire - kFightRate * c.traits.fireMul * dt);
+        else if (kind == 2) t->breach = fmaxf(0.0f, t->breach - kBreachRepair * c.traits.repairMul * dt);
+        else if (sys) {
+            sys->repairProgress += kSysRepair * c.traits.repairMul * dt;
+            if (sys->repairProgress >= 1.0f) {
+                sys->repairProgress = 0;
+                --sys->damage;
+            }
+        }
+    }
+}
+
+void Ship::tickCrewHazards(float dt) {
+    const SystemState* med = system(data::SYS_MEDBAY);
+    for (Crew& c : crew_) {
+        if (!c.alive) continue;
+        float o2 = roomOxygen(c.room);
+        if (c.traits.needsO2 && o2 < kSuffocateBelow) c.hp -= kSuffocateDps * dt;
+        const TileState* t = tileMut(c.tileX, c.tileY);
+        if (t && t->fire > 0 && !c.traits.fireImmune) c.hp -= kFireDps * dt;
+        if (med && med->power > 0 && c.room == med->room) c.hp += kMedbayHealPerBar * float(med->power) * dt;
+        if (c.hp > c.traits.maxHp) c.hp = c.traits.maxHp;
+        if (c.hp <= 0) {
+            c.hp = 0;
+            c.alive = false;
+            c.moving = c.working = c.manning = false;
+            c.destX = c.destY = -9999;  // free reservation
+        }
+    }
+    for (SystemState& s : systems_) {
+        s.manned = false;
+        for (const Crew& c : crew_)
+            if (c.alive && c.manning && c.room == s.room) s.manned = true;
+    }
 }
 
 void Ship::toggleDoor(int door) {

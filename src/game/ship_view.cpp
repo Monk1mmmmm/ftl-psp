@@ -122,7 +122,48 @@ const ShipView::RaceGfx* ShipView::race(const std::string& name) const {
     return &races_.back();
 }
 
+void ShipView::drawTileAnims(const View& v, const Ship& ship) const {
+    struct Fx {
+        const char* anim;
+        bool fire;
+    };
+    static const Fx kFx[2] = {{"breach", false}, {"fire_large", true}};
+    const float k = v.scale >= 0.7f ? 2.0f : 1.0f;
+    const float gx = gridX(), gy = gridY();
+    int x0, y0, x1, y1;
+    layout_.roomBounds(x0, y0, x1, y1);
+    for (const Fx& fx : kFx) {
+        const data::Anim* a = anims_->anim(fx.anim);
+        const data::AnimSheet* sh = a ? anims_->sheet(a->sheet.c_str()) : nullptr;
+        const gfx::Texture* t = sh ? tc_->get(sh->path.c_str()) : nullptr;
+        if (!t) continue;
+        int cols = gridCount(t->origW, sh->fw), rows = gridCount(t->origH, sh->fh);
+        float fu = float(t->w) / cols, fv = float(t->h) / rows;
+        int frame = int(animClock_ / (a->time > 0 ? a->time : 1.0f) * a->length) % (a->length > 0 ? a->length : 1);
+        int col = a->x + frame, row = rows - 1 - a->y;
+        plat::Sprite sp[96];
+        int n = 0;
+        for (int ty = y0; ty < y1 && n < 96; ++ty)
+            for (int tx = x0; tx < x1 && n < 96; ++tx) {
+                const TileState* ts = ship.tile(tx, ty);
+                if (!ts || (fx.fire ? ts->fire : ts->breach) <= 0) continue;
+                float cx = v.sx(gx + (tx + 0.5f) * data::kTile), cy = v.sy(gy + (ty + 0.5f) * data::kTile);
+                float w = fu * k, h = fv * k;
+                uint32_t tint = 0xFFFFFFFF;
+                if (fx.fire) {  // weak fires fade
+                    int al = 120 + int(ts->fire * 1.35f);
+                    if (al > 255) al = 255;
+                    tint = uint32_t(al) * 0x01010101u;
+                }
+                sp[n++] = plat::Sprite{floorf(cx - w / 2 + 0.5f), floorf(cy - h / 2 + 0.5f), w, h, col * fu, row * fv,
+                                       (col + 1) * fu, (row + 1) * fv, tint};
+            }
+        if (n) plat::drawSprites(t->handle, sp, n, false);
+    }
+}
+
 void ShipView::tick(float dt, const Ship& ship) {
+    animClock_ += dt;
     for (size_t i = 0; i < doorT_.size(); ++i) {
         float d = (ship.doorOpen(int(i)) ? 1.0f : -1.0f) * dt * 4.0f;  // ~0.25 s (UNVERIFIED)
         doorT_[i] = fminf(1.0f, fmaxf(0.0f, doorT_[i] + d));
@@ -158,6 +199,7 @@ void ShipView::addTargets(const View& v, const Ship& ship, ui::TargetSet& ts) co
     }
     for (int i = 0; i < ship.crewCount(); ++i) {
         const Crew& c = ship.crew(i);
+        if (!c.alive) continue;
         ui::Target t;
         t.kind = ui::TargetKind::Crew;
         t.id = i;
@@ -230,6 +272,18 @@ void ShipView::draw(const View& v, gfx::QuadBatch& qb, const Ship& ship) const {
         qb.rect(int(lroundf(x)), int(lroundf(y)), int(lroundf(r.w * T)), int(lroundf(r.h * T)), kFloor);
         for (int c = 1; c < r.w; ++c) qb.rect(int(lroundf(x + c * T)), int(lroundf(y)), 1, int(lroundf(r.h * T)), kTileLine);
         for (int c = 1; c < r.h; ++c) qb.rect(int(lroundf(x)), int(lroundf(y + c * T)), int(lroundf(r.w * T)), 1, kTileLine);
+    }
+    qb.flush();
+
+    // Low oxygen: rooms tint red as O2 drops (PC look approximated).
+    for (int i = 0; i < layout_.roomCount; ++i) {
+        const data::Room& r = layout_.rooms[i];
+        float o2 = ship.roomOxygen(r.id);
+        if (o2 >= 99.0f) continue;
+        int a = int((100.0f - o2) * 1.6f);
+        if (a > 160) a = 160;
+        float x = v.sx(gx + r.x * data::kTile), y = v.sy(gy + r.y * data::kTile);
+        qb.rect(int(lroundf(x)), int(lroundf(y)), int(lroundf(r.w * T)), int(lroundf(r.h * T)), rgba(255, 60, 60, a));
     }
     qb.flush();
 
@@ -318,14 +372,18 @@ void ShipView::draw(const View& v, gfx::QuadBatch& qb, const Ship& ship) const {
         plat::drawSprites(ic->handle, &sp, 1, false);
     }
 
+    // Breaches and fires (per tile, anims from data/animations.xml, art at native 0.5 size).
+    drawTileAnims(v, ship);
+
     // Crew: walk anim while moving, type anim while manning, walk frame 0 when idle.
     const float k = v.scale >= 0.7f ? 2.0f : 1.0f;
     for (int i = 0; i < ship.crewCount(); ++i) {
         const Crew& c = ship.crew(i);
+        if (!c.alive) continue;
         const RaceGfx* rg = race(c.race);
-        const AnimRef& a = rg->anim[c.manning ? 1 : 0][int(c.facing)];
+        const AnimRef& a = rg->anim[(c.manning || (c.working && !c.moving)) ? 1 : 0][int(c.facing)];
         if (!a.tex) continue;
-        int frame = (c.moving || c.manning) ? int(c.animTime / a.time * a.len) % a.len : 0;
+        int frame = (c.moving || c.manning || c.working) ? int(c.animTime / a.time * a.len) % a.len : 0;
         // Anim desc y counts rows from the BOTTOM of the sheet (docs/formats/animations.md).
         int col = a.x + frame, row = a.rows - 1 - a.y;
         float fu = float(a.tex->w) / a.cols, fv = float(a.tex->h) / a.rows;
@@ -334,6 +392,12 @@ void ShipView::draw(const View& v, gfx::QuadBatch& qb, const Ship& ship) const {
         plat::Sprite s{floorf(cx - w / 2 + 0.5f), floorf(cy - h / 2 + 0.5f), w, h, col * fu, row * fv,
                        (col + 1) * fu, (row + 1) * fv, 0xFFFFFFFF};
         plat::drawSprites(a.tex->handle, &s, 1, false);
+        if (c.hp < c.traits.maxHp) {  // health bar above head
+            int bw = int(w) - 2, bx = int(floorf(cx - bw / 2.0f)), by = int(floorf(cy - h / 2 - 2));
+            float f = c.hp / c.traits.maxHp;
+            qb.rect(bx - 1, by - 1, bw + 2, 3, rgba(0, 0, 0, 200));
+            qb.rect(bx, by, int(bw * f + 0.5f), 1, f > 0.5f ? rgba(90, 230, 90) : f > 0.25f ? rgba(240, 200, 60) : rgba(240, 60, 50));
+        }
         if (i < int(selected_.size()) && selected_[i]) {
             int x = int(floorf(cx - w / 2 + 0.5f)), y = int(floorf(cy - h / 2 + 0.5f)), s2 = int(w);
             uint32_t g = rgba(60, 255, 60);

@@ -1,0 +1,30 @@
+# Oxygen, fire, breaches, repair, crew health (M4 part 2)
+
+Implementation: `src/game/ship_state.cpp` (constants at top). ALL rates are UNVERIFIED approximations of
+community-documented behaviour; tune against the PC game.
+
+| Rule | Value |
+|---|---|
+| O2 refill (oxygen system powered) | +1.2 %/s per powered bar, every room |
+| O2 leak (oxygen system unpowered) | −0.4 %/s every room |
+| Breach | −6 %/s per breached tile |
+| Door open to space (airlock) | −12 %/s for that room |
+| Open door between rooms | equalize, 80 % of difference per second (split both ways) |
+| Fire O2 use | −1.5 %/s per burning tile |
+| Lanius in room | −1 %/s each |
+| Suffocation | below 5 % O2: −6.4 hp/s (races that need O2) |
+| Fire | grows +8 strength/s with O2 ≥ 10 %, dies −25/s below; new fires start at 20–30 |
+| Fire spread | once per second, 10 % per burning tile to each orthogonal neighbour (other rooms only through open doors, target needs O2 ≥ 10 %) |
+| Fire → system | 0.08 damage bars/s per burning tile in the room |
+| Fire → crew | −5 hp/s on a burning tile (rock immune) |
+| Crew jobs (auto, own room) | fire first (−30 strength/s × fireMul), breach (−20/s × repairMul, breach = 100), system repair (0.18 bars/s × repairMul) |
+| After a job | crew walks back to its assigned tile |
+| Medbay | +6.4 hp/s per powered bar for crew in the medbay room |
+| Damage | removes power above (capacity − damage) |
+
+Races (UNVERIFIED): engi repair ×2; mantis repair ×0.5, move ×1.2; rock 150 hp, fire immune, move ×0.5;
+crystal 125 hp, move ×0.8; zoltan ("energy") 70 hp; lanius ("anaerobic") no O2 needed, drains room O2.
+
+Rendering: rooms tint red as O2 drops; fire `fire_large` and breach `breach` anims per tile; crew health bar above
+the head when hurt; dead crew disappear (death anim TODO).
+Dev menu: Developer ▸ Start fire / Breach / Damage system in the last hovered room, Reset ship.

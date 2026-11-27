@@ -10,3 +10,15 @@ Newest first. Each item: commit, what to check. Copy `build/psp/EBOOT.PBP` (and 
 - ✕ or → opens a section, ○ / Select goes back one level, Start closes the whole menu.
 - Changing values persists across restarts (`settings.ini`).
 - Hovering a system room highlights only its power column (no longer a tall box).
+
+### 2. Oxygen, fire, breaches, repair, crew health (M4 part 2)
+Use Menu ▸ Developer ▸ "Start fire / Breach / Damage system in last room" (last room = last room the cursor was on),
+"Reset ship" to restore.
+- Fire: animated flames on a tile, grows, can spread to neighbour tiles; crew in that room walk to it and put it out
+  (typing animation), then walk back. Crew standing in fire lose health (bar above head).
+- Breach: hole animation; room turns red as O2 drops; crew in the room fix it.
+- Power the oxygen system down (Select+↓ repeatedly): all rooms slowly turn red; power back up: they recover.
+- Open an airlock door (door to outside) next to a room: that room loses O2 fast.
+- Damage system: its bars turn red; crew in the room repair one bar every ~5 s.
+- Medbay: hurt crew sent to medbay heal.
+- Crew dying (e.g. leave them in a breached room with O2 off): they disappear and can't be selected.

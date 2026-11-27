@@ -78,6 +78,7 @@ private:
         data::Mount mount;
     };
     void drawWeapons(const View& v) const;
+    void drawTileAnims(const View& v, const Ship& ship) const;
 
     float gridX() const { return float(layout_.xOffset * data::kTile); }
     float gridY() const { return float(layout_.yOffset * data::kTile); }
@@ -98,6 +99,7 @@ private:
     const data::AnimDb* anims_ = nullptr;
     gfx::TextureCache* tc_ = nullptr;
     std::vector<bool> selected_;
+    float animClock_ = 0;
 };
 
 }  // namespace game

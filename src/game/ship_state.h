@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "data/blueprints.h"
+#include "core/rng.h"
 #include "data/ship_layout.h"
 
 namespace game {
@@ -16,8 +17,25 @@ constexpr int kMaxPath = 64;
 
 enum class Facing : uint8_t { Down, Up, Left, Right };
 
+// Per-race traits. UNVERIFIED values (docs/mechanics/crew.md).
+struct RaceTraits {
+    float maxHp = 100;
+    float repairMul = 1;   // repair / breach-fixing speed
+    float fireMul = 1;     // fire fighting speed
+    float moveMul = 1;
+    bool fireImmune = false;
+    bool needsO2 = true;
+    bool drainsO2 = false;  // lanius
+};
+RaceTraits raceTraits(const std::string& race);
+
 struct Crew {
     std::string race;
+    RaceTraits traits;
+    float hp = 100;
+    bool alive = true;
+    bool working = false;  // fighting fire / fixing breach / repairing (plays type anim)
+    int workX = -1, workY = -1;  // tile of the current job
     float x = 0, y = 0;  // grid px, tile center when standing
     int room = -1;
     int tileX = 0, tileY = 0;  // current/last tile
@@ -37,6 +55,9 @@ struct SystemState {
     int power = 0;     // allocated bars
     int damage = 0;    // damaged bars
     bool subsystem = false;  // pilot/sensors/doors/battery: powered by own capacity, not reactor
+    float damageAcc = 0;     // fractional damage from fire, converts to whole bars
+    float repairProgress = 0;  // 0..1 toward fixing one damaged bar
+    bool manned = false;       // a crew member is at the station (bonuses applied in combat, M5)
     int stationSlot = -1;    // tile index in room for manning, -1 none
     Facing stationDir = Facing::Down;
     int usable() const { return capacity - damage; }
@@ -46,6 +67,15 @@ struct DoorState {
     bool forcedOpen = false;  // player toggled open
     float passTimer = 0;      // >0 while crew walk through (auto-open)
     bool open() const { return forcedOpen || passTimer > 0; }
+};
+
+struct TileState {
+    float fire = 0;    // fire strength 0..100 (0 = none)
+    float breach = 0;  // breach integrity left to repair 0..100 (0 = none)
+};
+
+struct RoomState {
+    float oxygen = 100;  // percent
 };
 
 class Ship {
@@ -60,6 +90,10 @@ public:
     bool powerDown(data::SystemId id);
     void toggleDoor(int door);
     void setAllDoors(bool open);
+    // Hazards (combat / events / dev menu).
+    void startFire(int roomId);    // ignites a random tile of the room
+    void breachRoom(int roomId);   // breaches a random tile of the room
+    void damageSystemInRoom(int roomId, int bars = 1);
 
     // Queries
     const data::ShipLayout& layout() const { return layout_; }
@@ -70,6 +104,9 @@ public:
     const SystemState* systemInRoom(int roomId) const;
     bool doorOpen(int door) const { return door >= 0 && door < int(doors_.size()) && doors_[door].open(); }
     int reactorMax() const { return reactorMax_; }
+    float roomOxygen(int roomId) const;
+    const TileState* tile(int tx, int ty) const;  // nullptr outside rooms
+    int livingCrew() const;
     int reactorFree() const;
 
 private:
@@ -78,6 +115,13 @@ private:
     bool tileReserved(int tx, int ty, int exceptCrew) const;
     int doorBetween(int ax, int ay, int bx, int by) const;  // door index or -1
     void updateManning(Crew& c);
+    void tickOxygen(float dt);
+    void tickFire(float dt);
+    void tickCrewHazards(float dt);
+    void tickJobs(float dt);
+    int roomIndex(int roomId) const;
+    TileState* tileMut(int tx, int ty);
+    bool walkTo(Crew& c, int tx, int ty);  // path within ship; no reservation change
 
     data::ShipLayout layout_;
     std::vector<Crew> crew_;
@@ -87,6 +131,10 @@ private:
     // tile -> room lookup over room bounds
     int gx0_ = 0, gy0_ = 0, gw_ = 0, gh_ = 0;
     std::vector<int16_t> grid_;
+    std::vector<TileState> tiles_;  // same indexing as grid_
+    std::vector<RoomState> rooms_;  // parallel to layout_.rooms
+    core::Rng rng_{0x5eed};
+    float fireSpreadAcc_ = 0;
 };
 
 const char* facingName(Facing f);  // "down","up","left","right"

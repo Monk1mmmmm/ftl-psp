@@ -206,6 +206,7 @@ struct ShipViewer {
     int wantMode = 0;  // dev: 1 textures, 2 fonts
     // D-pad mode cue: flash all targets of the new mode + toast for a moment after switching.
     int lastDpadMode = 0;
+    int lastRoom = 0;  // last hovered room (dev hazard actions)
     float modeFlash = 0;
 
     ShipViewer(core::Pak& p, data::Blueprints& b, data::AnimDb& a, data::TextDb& tx)
@@ -233,12 +234,12 @@ struct ShipViewer {
                 break;
             case ui::Cmd::ToggleZoom: zoom = !zoom; break;
             case ui::Cmd::SelectCrew:
-                if (c.a >= sim.crewCount()) break;
+                if (c.a >= sim.crewCount() || !sim.crew(c.a).alive) break;
                 if (!c.b) ship.clearSelection();
                 ship.setSelected(c.a, true);
                 break;
             case ui::Cmd::SelectAllCrew:
-                for (int i = 0; i < sim.crewCount(); ++i) ship.setSelected(i, true);
+                for (int i = 0; i < sim.crewCount(); ++i) ship.setSelected(i, sim.crew(i).alive);
                 break;
             case ui::Cmd::Deselect: ship.clearSelection(); break;
             case ui::Cmd::MoveCrew:
@@ -255,7 +256,7 @@ struct ShipViewer {
                     int n = sim.crewCount(), pick = -1;
                     for (int k = 1; k <= n && pick < 0; ++k) {
                         int i = (lastPick + k + n) % n;
-                        if (sim.crew(i).room == c.a) pick = i;
+                        if (sim.crew(i).alive && sim.crew(i).room == c.a) pick = i;
                     }
                     if (pick >= 0) {
                         ship.setSelected(pick, true);
@@ -314,6 +315,7 @@ struct ShipViewer {
         if (modeFlash > 0) modeFlash -= 1.0f / 60.0f;
         int h = input.hovered();
         ship.setHoverRoom(h >= 0 && targets.items[h].kind == ui::TargetKind::Room ? targets.items[h].id : -1);
+        if (h >= 0 && targets.items[h].kind == ui::TargetKind::Room) lastRoom = targets.items[h].id;
         ship.setHoverDoor(h >= 0 && targets.items[h].kind == ui::TargetKind::Door ? targets.items[h].id : -1);
         if (!paused && ok) {
             t += 1.0f / 60.0f;
@@ -333,6 +335,7 @@ struct ShipViewer {
     enum : int {
         kResume, kOpenSettings, kOpenHelp, kOpenDev, kOpenSettingsControls,
         kCursorSpeed, kHintBar, kPowerBars, kControlsHelp, kDevTextures, kDevFonts,
+        kDevFire, kDevBreach, kDevDamage, kDevReset,
     };
 
     int menuItems(Page p, Item* out) const {
@@ -361,6 +364,10 @@ struct ShipViewer {
                 add(Item::Sub, kControlsHelp, "Button layout");
                 break;
             case Page::Dev:
+                add(Item::Action, kDevFire, "Start fire in last room");
+                add(Item::Action, kDevBreach, "Breach last room");
+                add(Item::Action, kDevDamage, "Damage system in last room");
+                add(Item::Action, kDevReset, "Reset ship");
                 add(Item::Action, kDevTextures, "Texture viewer");
                 add(Item::Action, kDevFonts, "Font viewer");
                 break;
@@ -446,6 +453,10 @@ struct ShipViewer {
                 settings->selectPowerBars = !settings->selectPowerBars;
                 settings->save();
                 break;
+            case kDevFire: sim.startFire(lastRoom); menuOpen = false; break;
+            case kDevBreach: sim.breachRoom(lastRoom); menuOpen = false; break;
+            case kDevDamage: sim.damageSystemInRoom(lastRoom, 1); menuOpen = false; break;
+            case kDevReset: loaded = -1; menuOpen = false; break;
             case kDevTextures: wantMode = 1; menuOpen = false; break;
             case kDevFonts: wantMode = 2; menuOpen = false; break;
         }
