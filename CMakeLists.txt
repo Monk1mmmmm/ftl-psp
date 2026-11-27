@@ -14,13 +14,15 @@ add_compile_options(-Wall -Wextra
 
 set(GAME_SRC
   src/main.cpp
+  src/core/pak.cpp
   src/gfx/debug_text.cpp
+  src/gfx/texture.cpp
 )
 
 if(PSP)
   add_executable(ftlpsp ${GAME_SRC} src/platform/psp/platform_psp.cpp)
   target_include_directories(ftlpsp PRIVATE src)
-  target_link_libraries(ftlpsp PRIVATE pspgu pspge pspdisplay pspctrl psprtc pspaudio pspdebug)
+  target_link_libraries(ftlpsp PRIVATE pspgu pspge pspdisplay pspctrl psprtc pspaudio pspdebug z)
   create_pbp_file(
     TARGET ftlpsp
     TITLE "FTL PSP"
@@ -28,9 +30,10 @@ if(PSP)
   )
 else()
   find_package(SDL2 REQUIRED)
+  find_package(ZLIB REQUIRED)
   add_executable(ftlpsp_desktop ${GAME_SRC} src/platform/sdl/platform_sdl.cpp)
   target_include_directories(ftlpsp_desktop PRIVATE src)
-  target_link_libraries(ftlpsp_desktop PRIVATE SDL2::SDL2)
+  target_link_libraries(ftlpsp_desktop PRIVATE SDL2::SDL2 ZLIB::ZLIB)
 
   option(FTLPSP_ASAN "Enable AddressSanitizer/UBSan on desktop" ON)
   if(FTLPSP_ASAN)
@@ -42,4 +45,9 @@ else()
   add_executable(unit_tests tests/test_main.cpp)
   target_include_directories(unit_tests PRIVATE src)
   add_test(NAME unit_tests COMMAND unit_tests)
+
+  set(FTLPSP_PYTHON "${CMAKE_SOURCE_DIR}/bin/python" CACHE FILEPATH "Python (venv) for tool tests")
+  if(EXISTS "${FTLPSP_PYTHON}")
+    add_test(NAME converter_tests COMMAND "${FTLPSP_PYTHON}" -I "${CMAKE_SOURCE_DIR}/tests/test_img.py")
+  endif()
 endif()

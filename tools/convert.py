@@ -1,0 +1,174 @@
+#!/usr/bin/env python3
+"""Convert the user's own FTL `ftl.dat` into FTLPSP.PAK for the PSP build.
+
+Usage:
+  convert.py --ftl-dat <path/to/ftl.dat> --out out/FTLPSP.PAK [--jobs N] [--preview DIR] [--only GLOB]
+
+Nothing from the game is bundled with this tool; everything comes from the
+user's installed copy at conversion time.
+"""
+from __future__ import annotations
+
+import argparse
+import fnmatch
+import json
+import os
+import re
+import sys
+import time
+from concurrent.futures import ProcessPoolExecutor
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import img  # noqa: E402
+import pak  # noqa: E402
+from ftldat import FtlDat  # noqa: E402
+
+BASE_SCALE = 0.375  # 1280x720 -> 480x270
+
+# Paths excluded from the pack (English-only, no touch UI).
+EXCLUDE = [
+    "img/loc-*",
+    "img/ipad/*",
+    "data/text-*.xml",
+    "fonts/ja/*",
+    "fonts/zh-Hans/*",
+]
+# Per-path scale overrides, first match wins. (Filled as UI work decides.)
+SCALE_OVERRIDES: list[tuple[str, float]] = []
+
+_worker_dat: FtlDat | None = None
+
+
+def _excluded(name: str) -> bool:
+    return any(fnmatch.fnmatch(name, p) for p in EXCLUDE)
+
+
+def _scale_for(name: str) -> float:
+    for pat, s in SCALE_OVERRIDES:
+        if fnmatch.fnmatch(name, pat):
+            return s
+    return BASE_SCALE
+
+
+def load_anim_grids(dat: FtlDat) -> dict[str, tuple[int, int]]:
+    """Map 'img/<path>' -> (frameW, frameH) from animSheet declarations."""
+    grids: dict[str, tuple[int, int]] = {}
+    rx = re.compile(r'<animSheet\b([^>]*)>\s*([^<]+?)\s*</animSheet>')
+    for xml in ("data/animations.xml", "data/dlcAnimations.xml"):
+        if xml not in dat.by_name:
+            continue
+        text = dat.read(xml).decode("utf-8", "replace")
+        for attrs, path in rx.findall(text):
+            fw = re.search(r'\bfw="(\d+)"', attrs)
+            fh = re.search(r'\bfh="(\d+)"', attrs)
+            if fw and fh:
+                grids["img/" + path] = (int(fw.group(1)), int(fh.group(1)))
+    return grids
+
+
+def _init_worker(dat_path: str) -> None:
+    global _worker_dat
+    _worker_dat = FtlDat(dat_path)
+
+
+def _convert_image(job: tuple[str, float, tuple[int, int] | None, str | None]):
+    name, scale, grid, preview_dir = job
+    try:
+        im = img.load_rgba(_worker_dat.read(name))
+        ow, oh = im.size
+        px = img.scale_image(im, scale, grid)
+        h, w = px.shape[:2]
+        if w > img.MAX_TEX or h > img.MAX_TEX:
+            # Too big even after scaling: shrink to fit (records warning).
+            fit = min(img.MAX_TEX / ow, img.MAX_TEX / oh) * 0.999
+            px = img.scale_image(im, fit, grid)
+            warn = f"shrunk to fit 512 (scale {fit:.3f})"
+        else:
+            warn = None
+        payload, info = img.encode_texture(px, (ow, oh))
+        info.update(name=name, orig_w=ow, orig_h=oh, grid=grid, warn=warn)
+        if preview_dir:
+            from PIL import Image
+            dec = img.decode_texture(payload)
+            out = os.path.join(preview_dir, name)
+            os.makedirs(os.path.dirname(out), exist_ok=True)
+            Image.fromarray(dec, "RGBa").convert("RGBA").save(out)
+        return name, payload, info, None
+    except Exception as e:  # report, don't abort whole run
+        return name, None, None, f"{type(e).__name__}: {e}"
+
+
+def main(argv: list[str]) -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--ftl-dat", required=True)
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--jobs", type=int, default=os.cpu_count() or 1)
+    ap.add_argument("--preview", help="write decoded textures as PNG here for inspection")
+    ap.add_argument("--only", help="glob: only include matching entries (debug)")
+    a = ap.parse_args(argv)
+
+    t0 = time.time()
+    dat = FtlDat(a.ftl_dat)
+    grids = load_anim_grids(dat)
+    entries = [e for e in dat.entries if not _excluded(e.name)]
+    if a.only:
+        entries = [e for e in entries if fnmatch.fnmatch(e.name, a.only)]
+
+    w = pak.PakWriter()
+    report = {"textures": [], "errors": [], "skipped": []}
+
+    img_jobs = []
+    for e in entries:
+        n = e.name
+        if n.startswith("img/") and n.endswith(".png"):
+            img_jobs.append((n, _scale_for(n), grids.get(n), a.preview))
+        elif n.startswith("data/") and (n.endswith(".xml") or n.endswith(".txt")):
+            w.add(n, pak.TYPE_DATA, dat.read(e), compress=True)
+        elif n.startswith("fonts/") and n.endswith(".font"):
+            w.add(n, pak.TYPE_FONT, dat.read(e), compress=True)
+        else:
+            report["skipped"].append(n)  # audio etc.: later milestones
+
+    with ProcessPoolExecutor(max_workers=a.jobs, initializer=_init_worker, initargs=(a.ftl_dat,)) as ex:
+        for i, (name, payload, info, err) in enumerate(ex.map(_convert_image, img_jobs, chunksize=8)):
+            if err:
+                report["errors"].append({"name": name, "error": err})
+                continue
+            w.add(name, pak.TYPE_TEX, payload, compress=True)
+            report["textures"].append(info)
+            if (i + 1) % 250 == 0:
+                print(f"  images {i + 1}/{len(img_jobs)}", flush=True)
+
+    os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
+    stats = w.write(a.out)
+
+    by_psm: dict[str, list[int]] = {}
+    for t in report["textures"]:
+        c = by_psm.setdefault(t["psm"], [0, 0])
+        c[0] += 1
+        c[1] += t["bytes"]
+    report["summary"] = {
+        "pak_bytes": stats["bytes"],
+        "entries": stats["entries"],
+        "textures_by_psm": {k: {"count": v[0], "kb": v[1] // 1024} for k, v in sorted(by_psm.items())},
+        "texture_kb_total": sum(t["bytes"] for t in report["textures"]) // 1024,
+        "seconds": round(time.time() - t0, 1),
+    }
+    rep_path = os.path.splitext(a.out)[0] + "_report.json"
+    with open(rep_path, "w") as f:
+        json.dump(report, f, indent=1, sort_keys=True)
+
+    s = report["summary"]
+    print(f"wrote {a.out}: {s['entries']} entries, {s['pak_bytes'] / 1048576:.1f} MB in {s['seconds']} s")
+    for k, v in s["textures_by_psm"].items():
+        print(f"  {k:5s} {v['count']:5d} textures {v['kb']:7d} KB (uncompressed)")
+    print(f"  skipped {len(report['skipped'])} (audio etc.), errors {len(report['errors'])}")
+    for e in report["errors"][:20]:
+        print(f"  ERROR {e['name']}: {e['error']}")
+    print(f"report: {rep_path}")
+    return 1 if report["errors"] else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

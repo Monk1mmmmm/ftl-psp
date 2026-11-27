@@ -4,6 +4,7 @@
 #include <pspdisplay.h>
 #include <pspgu.h>
 #include <pspkernel.h>
+#include <pspsysmem.h>
 #include <psprtc.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -40,6 +41,19 @@ struct Vtx {
     int16_t x, y, z, pad;
 };
 
+struct TVtx {
+    float u, v;
+    uint32_t color;
+    float x, y, z;
+};
+
+constexpr int kMaxTex = 2048;
+TexDesc g_tex[kMaxTex];
+bool g_texUsed[kMaxTex];
+bool g_texturing = false;
+
+int bytesPerPixel(uint8_t psm) { return psm == PSM_T8 ? 1 : psm == PSM_8888 ? 4 : 2; }
+
 int8_t axis(unsigned char v) {
     int c = int(v) - 128;
     if (c > -24 && c < 24) return 0;  // dead zone (nubs drift on worn units)
@@ -75,7 +89,10 @@ bool init() {
     sceGuDisable(GU_CULL_FACE);
     sceGuShadeModel(GU_FLAT);
     sceGuEnable(GU_BLEND);
-    sceGuBlendFunc(GU_ADD, GU_SRC_ALPHA, GU_ONE_MINUS_SRC_ALPHA, 0, 0);
+    // Premultiplied alpha: GU has no ONE source factor, use FIX with white.
+    sceGuBlendFunc(GU_ADD, GU_FIX, GU_ONE_MINUS_SRC_ALPHA, 0xFFFFFFFF, 0);
+    sceGuTexWrap(GU_CLAMP, GU_CLAMP);
+    sceGuTexFunc(GU_TFX_MODULATE, GU_TCC_RGBA);
     sceGuFinish();
     sceGuSync(0, 0);
     sceDisplayWaitVblankStart();
@@ -141,12 +158,18 @@ void log(const char* fmt, ...) {
 
 void beginFrame(uint32_t clearAbgr) {
     sceGuStart(GU_DIRECT, g_list);
+    sceGuDisable(GU_TEXTURE_2D);
+    g_texturing = false;
     sceGuClearColor(clearAbgr);
     sceGuClear(GU_COLOR_BUFFER_BIT);
 }
 
 void drawQuads(const Quad* q, int n) {
     if (n <= 0) return;
+    if (g_texturing) {
+        sceGuDisable(GU_TEXTURE_2D);
+        g_texturing = false;
+    }
     Vtx* v = static_cast<Vtx*>(sceGuGetMemory(n * 2 * sizeof(Vtx)));
     for (int i = 0; i < n; ++i) {
         v[i * 2 + 0] = {q[i].abgr, q[i].x, q[i].y, 0, 0};
@@ -161,6 +184,61 @@ void endFrame() {
     sceDisplayWaitVblankStart();
     sceGuSwapBuffers();
 }
+
+TexHandle createTexture(const TexDesc& d) {
+    for (int i = 1; i < kMaxTex; ++i) {
+        if (g_texUsed[i]) continue;
+        g_texUsed[i] = true;
+        g_tex[i] = d;
+        // Data was written by the CPU; GE reads RAM directly.
+        sceKernelDcacheWritebackRange(d.pixels, unsigned(d.bufW) * d.bufH * bytesPerPixel(d.psm));
+        if (d.clut) sceKernelDcacheWritebackRange(d.clut, d.clutCount * 4u);
+        return TexHandle(i);
+    }
+    log("createTexture: out of handles");
+    return 0;
+}
+
+void destroyTexture(TexHandle t) {
+    if (t > 0 && t < kMaxTex) g_texUsed[t] = false;
+}
+
+void drawSprites(TexHandle t, const Sprite* s, int n, bool linear) {
+    if (n <= 0 || t == 0 || t >= kMaxTex || !g_texUsed[t]) return;
+    const TexDesc& d = g_tex[t];
+    if (!g_texturing) {
+        sceGuEnable(GU_TEXTURE_2D);
+        g_texturing = true;
+    }
+    sceGuTexMode(d.psm, 0, 0, d.swizzled ? 1 : 0);
+    if (d.psm == PSM_T8) {
+        sceGuClutMode(GU_PSM_8888, 0, 0xFF, 0);
+        sceGuClutLoad(d.clutCount / 8, d.clut);
+    }
+    sceGuTexImage(0, d.tw, d.th, d.bufW, d.pixels);
+    sceGuTexFilter(linear ? GU_LINEAR : GU_NEAREST, linear ? GU_LINEAR : GU_NEAREST);
+    sceGuTexFlush();
+
+    // Split into <=64 texel wide strips: the GE texture cache thrashes on wide sprites.
+    int verts = 0;
+    for (int i = 0; i < n; ++i) verts += 2 * (int((s[i].u1 - s[i].u0) / 64.0f) + 1 + 1);
+    TVtx* v = static_cast<TVtx*>(sceGuGetMemory(verts * sizeof(TVtx)));
+    int k = 0;
+    for (int i = 0; i < n; ++i) {
+        const Sprite& sp = s[i];
+        float du = sp.u1 - sp.u0;
+        if (du <= 0.0f) continue;
+        float xPerU = sp.w / du;
+        for (float u = sp.u0; u < sp.u1 && k + 2 <= verts; u += 64.0f) {
+            float ue = u + 64.0f < sp.u1 ? u + 64.0f : sp.u1;
+            v[k++] = {u, sp.v0, sp.abgr, sp.x + (u - sp.u0) * xPerU, sp.y, 0.0f};
+            v[k++] = {ue, sp.v1, sp.abgr, sp.x + (ue - sp.u0) * xPerU, sp.y + sp.h, 0.0f};
+        }
+    }
+    sceGuDrawArray(GU_SPRITES, GU_TEXTURE_32BITF | GU_COLOR_8888 | GU_VERTEX_32BITF | GU_TRANSFORM_2D, k, nullptr, v);
+}
+
+uint32_t freeMemBytes() { return uint32_t(sceKernelTotalFreeMemSize()); }
 
 const char* dataDir() { return ""; }  // cwd = EBOOT directory
 

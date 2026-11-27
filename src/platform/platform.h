@@ -18,7 +18,10 @@ struct InputState {
     int8_t ax = 0, ay = 0;  // analog nub, -127..127, dead zone applied
 };
 
-// Solid colored rectangle. Color is 0xAABBGGRR (PSP native order).
+// All colors are 0xAABBGGRR (PSP native order) and PREMULTIPLIED alpha
+// (r,g,b <= a). Blending is out = src + dst * (1 - srcA).
+
+// Solid colored rectangle.
 struct Quad {
     int16_t x, y, w, h;
     uint32_t abgr;
@@ -36,6 +39,37 @@ void log(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
 void beginFrame(uint32_t clearAbgr);
 void drawQuads(const Quad* q, int n);
 void endFrame();  // present, waits for vsync
+
+// ---- Textures ----
+// Pixel formats (values match sceGu GU_PSM_*).
+enum Psm : uint8_t { PSM_5650 = 0, PSM_5551 = 1, PSM_4444 = 2, PSM_8888 = 3, PSM_T8 = 5 };
+
+struct TexDesc {
+    uint8_t psm;
+    bool swizzled;
+    uint16_t w, h;         // content size
+    uint16_t tw, th;       // power-of-two size declared to the GPU
+    uint16_t bufW, bufH;   // stored buffer (stride in pixels, rows)
+    uint16_t clutCount;    // T8 only, 8888 entries
+    const void* pixels;    // 16-byte aligned; must outlive the texture (PSP reads it in place)
+    const void* clut;      // 16-byte aligned
+};
+
+using TexHandle = uint32_t;  // 0 = invalid
+
+TexHandle createTexture(const TexDesc& d);
+void destroyTexture(TexHandle t);
+
+// Textured rectangle. u/v in texels of the content area.
+struct Sprite {
+    float x, y, w, h;
+    float u0, v0, u1, v1;
+    uint32_t abgr;  // premultiplied tint, 0xFFFFFFFF = none
+};
+void drawSprites(TexHandle t, const Sprite* s, int n, bool linear);
+
+// Free user memory in bytes (0 if unknown).
+uint32_t freeMemBytes();
 
 // Directory holding EBOOT/PAK/saves, with trailing slash.
 const char* dataDir();

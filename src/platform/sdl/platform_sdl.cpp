@@ -3,10 +3,15 @@
 //   FTLPSP_FRAMES=N        quit after N frames
 //   FTLPSP_SCREENSHOT=p    save last frame to BMP at p on quit
 //   FTLPSP_SCALE=N         window scale (default 2)
+//   FTLPSP_DATA=dir/       where FTLPSP.PAK lives (default ./out/)
+//   FTLPSP_PRESS=f:mask,.. synthesize button presses: hold `mask` (plat::Button bits) during frame f
 #include <SDL.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
+
+#include <vector>
 
 #include "platform/platform.h"
 
@@ -28,6 +33,56 @@ uint32_t g_prevHeld = 0;
 long g_frameLimit = -1;
 long g_frames = 0;
 const char* g_shotPath = nullptr;
+SDL_BlendMode g_premul;
+
+constexpr int kMaxTex = 2048;
+SDL_Texture* g_tex[kMaxTex];
+
+uint32_t expand(uint32_t v, int bits) {
+    uint32_t m = (1u << bits) - 1;
+    return (v * 255 + m / 2) / m;
+}
+
+// Decode PSP texture (optionally swizzled) to linear premultiplied RGBA bytes.
+void decodeTexture(const TexDesc& d, std::vector<uint8_t>& out) {
+    const int bpp = d.psm == PSM_T8 ? 1 : d.psm == PSM_8888 ? 4 : 2;
+    const int wb = d.bufW * bpp;
+    const uint8_t* src = static_cast<const uint8_t*>(d.pixels);
+    std::vector<uint8_t> lin(size_t(wb) * d.bufH);
+    if (d.swizzled) {
+        const int blocksPerRow = wb / 16;
+        for (int y = 0; y < d.bufH; ++y)
+            for (int xb = 0; xb < wb; ++xb) {
+                int blk = (y / 8) * blocksPerRow + xb / 16;
+                lin[size_t(y) * wb + xb] = src[blk * 128 + (y % 8) * 16 + xb % 16];
+            }
+    } else {
+        memcpy(lin.data(), src, lin.size());
+    }
+    out.assign(size_t(d.w) * d.h * 4, 0);
+    const uint8_t* clut = static_cast<const uint8_t*>(d.clut);
+    for (int y = 0; y < d.h; ++y)
+        for (int x = 0; x < d.w; ++x) {
+            uint8_t* o = &out[(size_t(y) * d.w + x) * 4];
+            const uint8_t* p = &lin[size_t(y) * wb + x * bpp];
+            if (d.psm == PSM_T8) {
+                memcpy(o, clut + p[0] * 4, 4);
+            } else if (d.psm == PSM_8888) {
+                memcpy(o, p, 4);
+            } else {
+                uint32_t v = p[0] | (p[1] << 8);
+                if (d.psm == PSM_5650) {
+                    o[0] = expand(v & 31, 5); o[1] = expand((v >> 5) & 63, 6); o[2] = expand((v >> 11) & 31, 5); o[3] = 255;
+                } else if (d.psm == PSM_5551) {
+                    o[0] = expand(v & 31, 5); o[1] = expand((v >> 5) & 31, 5); o[2] = expand((v >> 10) & 31, 5);
+                    o[3] = (v >> 15) ? 255 : 0;
+                } else {
+                    o[0] = expand(v & 15, 4); o[1] = expand((v >> 4) & 15, 4); o[2] = expand((v >> 8) & 15, 4);
+                    o[3] = expand((v >> 12) & 15, 4);
+                }
+            }
+        }
+}
 
 void setColor(uint32_t abgr) {
     SDL_SetRenderDrawColor(g_ren, abgr & 0xFF, (abgr >> 8) & 0xFF, (abgr >> 16) & 0xFF, abgr >> 24);
@@ -83,7 +138,12 @@ bool init() {
     }
     SDL_RenderSetLogicalSize(g_ren, kScreenW, kScreenH);
     SDL_RenderSetIntegerScale(g_ren, SDL_TRUE);
-    SDL_SetRenderDrawBlendMode(g_ren, SDL_BLENDMODE_BLEND);
+    g_premul = SDL_ComposeCustomBlendMode(SDL_BLENDFACTOR_ONE, SDL_BLENDFACTOR_ONE_MINUS_SRC_ALPHA, SDL_BLENDOPERATION_ADD,
+                                          SDL_BLENDFACTOR_ONE, SDL_BLENDFACTOR_ONE_MINUS_SRC_ALPHA, SDL_BLENDOPERATION_ADD);
+    if (SDL_SetRenderDrawBlendMode(g_ren, g_premul) != 0) {
+        log("premultiplied blend unsupported by renderer: %s", SDL_GetError());
+        SDL_SetRenderDrawBlendMode(g_ren, SDL_BLENDMODE_BLEND);
+    }
     log("FTLPSP desktop init ok (video driver: %s)", SDL_GetCurrentVideoDriver());
     return true;
 }
@@ -143,6 +203,17 @@ void pollInput(InputState& in) {
         int py = SDL_GameControllerGetAxis(g_pad, SDL_CONTROLLER_AXIS_LEFTY);
         if (px * px + py * py > ax * ax + ay * ay) { ax = px; ay = py; }
     }
+    // Scripted presses for automated runs.
+    static const char* script = getenv("FTLPSP_PRESS");
+    for (const char* p = script; p && *p;) {
+        char* end;
+        long f = strtol(p, &end, 10);
+        if (*end != ':') break;
+        unsigned long m = strtoul(end + 1, &end, 0);
+        if (f == g_frames) b |= uint32_t(m);
+        p = (*end == ',') ? end + 1 : end;
+        if (*end != ',') break;
+    }
     in.held = b;
     in.pressed = b & ~g_prevHeld;
     in.released = ~b & g_prevHeld;
@@ -183,6 +254,51 @@ void endFrame() {
     if (last) g_quit = true;
 }
 
-const char* dataDir() { return "./"; }
+TexHandle createTexture(const TexDesc& d) {
+    for (int i = 1; i < kMaxTex; ++i) {
+        if (g_tex[i]) continue;
+        std::vector<uint8_t> rgba;
+        decodeTexture(d, rgba);
+        SDL_Texture* t = SDL_CreateTexture(g_ren, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STATIC, d.w, d.h);
+        if (!t) {
+            log("SDL_CreateTexture: %s", SDL_GetError());
+            return 0;
+        }
+        SDL_UpdateTexture(t, nullptr, rgba.data(), d.w * 4);
+        SDL_SetTextureBlendMode(t, g_premul);
+        g_tex[i] = t;
+        return TexHandle(i);
+    }
+    return 0;
+}
+
+void destroyTexture(TexHandle t) {
+    if (t > 0 && t < kMaxTex && g_tex[t]) {
+        SDL_DestroyTexture(g_tex[t]);
+        g_tex[t] = nullptr;
+    }
+}
+
+void drawSprites(TexHandle t, const Sprite* s, int n, bool linear) {
+    if (t == 0 || t >= kMaxTex || !g_tex[t]) return;
+    SDL_Texture* tex = g_tex[t];
+    SDL_SetTextureScaleMode(tex, linear ? SDL_ScaleModeLinear : SDL_ScaleModeNearest);
+    for (int i = 0; i < n; ++i) {
+        const Sprite& sp = s[i];
+        SDL_SetTextureColorMod(tex, sp.abgr & 0xFF, (sp.abgr >> 8) & 0xFF, (sp.abgr >> 16) & 0xFF);
+        SDL_SetTextureAlphaMod(tex, sp.abgr >> 24);
+        SDL_Rect src{int(sp.u0), int(sp.v0), int(sp.u1 - sp.u0), int(sp.v1 - sp.v0)};
+        SDL_FRect dst{sp.x, sp.y, sp.w, sp.h};
+        SDL_RenderCopyF(g_ren, tex, &src, &dst);
+    }
+}
+
+uint32_t freeMemBytes() { return 0; }
+
+const char* dataDir() {
+    // FTLPSP_DATA=<dir/> overrides (default: ./out/ where the converter writes).
+    const char* d = getenv("FTLPSP_DATA");
+    return d ? d : "./out/";
+}
 
 }  // namespace plat

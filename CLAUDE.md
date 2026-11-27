@@ -47,12 +47,17 @@ docs/              outline, mechanics notes, format notes (formats/ftl-dat.md, f
   (ASan+UBSan on by default; `-DFTLPSP_ASAN=OFF` to disable)
 - PSP: `cmake -S . -B build/psp -G Ninja -DCMAKE_TOOLCHAIN_FILE=$PSPDEV/psp/share/pspdev.cmake && cmake --build build/psp`
   → `build/psp/EBOOT.PBP`
-- Desktop smoke: `FTLPSP_FRAMES=90 FTLPSP_SCREENSHOT=<scratch>/desk.bmp build/desktop/ftlpsp_desktop`
-  (keys: arrows, Z=X, X=O, A=□, S=△, Q=L, W=R, Enter=Start, Backspace=Select, IJKL=nub)
-- PSP smoke (emulator): `PPSSPPHeadless --timeout-emulated=3 --screenshot-at=2:<scratch>/psp.png "$PWD/build/psp/EBOOT.PBP"`
+- Desktop run: `build/desktop/ftlpsp_desktop` (reads `out/FTLPSP.PAK`; env `FTLPSP_DATA=dir/` overrides)
+  keys: arrows, Z=X, X=O, A=□, S=△, Q=L, W=R, Enter=Start, Backspace=Select, IJKL=nub
+  automation env: `FTLPSP_FRAMES=N FTLPSP_SCREENSHOT=x.bmp FTLPSP_PRESS="frame:mask,..."` (mask = plat::Button bits)
+- PSP emulator: build memstick dir `<scratch>/ms/PSP/GAME/FTLPSP/` with EBOOT + PAK, then
+  `PPSSPPHeadless --memstick=<scratch>/ms --timeout-emulated=5 --press=SEC:PSPMASK:DUR,... --screenshot-at=SEC:<scratch>/p.png <scratch>/ms/PSP/GAME/FTLPSP/EBOOT.PBP`
+  (PSP masks: 0x10 up, 0x40 down, 0x100 L, 0x200 R, 0x1000 △, 0x2000 ○, 0x4000 ✕, 0x8000 □)
+- Converter tests run in ctest (`tests/test_img.py`, synthetic images only).
 - Extract game data for inspection (gitignored): `./bin/python -I tools/ftldat.py extract "<ftl.dat>" extracted --filter 'data/*'`
-- Assets (planned): `./bin/python -I tools/convert.py --ftl-dat "<ftl.dat>" --out out/FTLPSP.PAK`
-- Deploy to PSP: copy `EBOOT.PBP` (+ `FTLPSP.PAK` once it exists) to `ms0:/PSP/GAME/FTLPSP/`
+- Assets: `./bin/python -I tools/convert.py --ftl-dat "<ftl.dat>" --out out/FTLPSP.PAK [--preview out/preview]`
+  (~3 s, writes `out/FTLPSP_report.json`)
+- Deploy to PSP: copy `EBOOT.PBP` + `out/FTLPSP.PAK` to `ms0:/PSP/GAME/FTLPSP/`
 
 ## Code conventions
 
@@ -61,7 +66,8 @@ docs/              outline, mechanics notes, format notes (formats/ftl-dat.md, f
 - Deterministic sim: fixed timestep, own seeded RNG, no `rand()`, no float time from wall clock in sim.
 - Game coordinates in original 1280x720 space; conversion to screen happens in renderer only.
 - Memory: every subsystem declares a budget; log peak usage. Assume ~24 MB usable total.
-- Textures: power-of-two, ≤512x512, prefer CLUT8 / 4444; formats chosen by converter, not runtime.
+- Textures: power-of-two, ≤512x512, formats chosen by converter, not runtime. Colors are premultiplied alpha
+  everywhere (textures, quads, tints).
 - Python tools: stdlib + Pillow (+ numpy if needed), Python 3.10+. Converter must be deterministic.
 - Keep data-driven: content from XML; engine only implements rules.
 
