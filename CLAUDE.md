@@ -64,6 +64,9 @@ docs/              outline, mechanics notes, format notes (formats/ftl-dat.md, f
 
 - C++17, `-fno-exceptions -fno-rtti`, no iostream, minimal STL in hot paths (no per-frame heap allocs).
 - All platform calls behind `src/platform/` interfaces; game code never includes `pspsdk` headers.
+- PSP FPU traps on divide-by-zero / invalid ops (crash with no log). Desktop enables the same traps
+  (`feenableexcept`, disable with `FTLPSP_FPE=0`), so any FPE reproduces under ASan on desktop. Guard every
+  division by data-derived values (sheet frame counts etc.). Release builds may disable traps later.
 - Deterministic sim: fixed timestep, own seeded RNG, no `rand()`, no float time from wall clock in sim.
 - Game coordinates in original 1280x720 space; conversion to screen happens in renderer only.
 - Memory: every subsystem declares a budget; log peak usage. Heap ~48 MB on HW (viewer FREE readout);

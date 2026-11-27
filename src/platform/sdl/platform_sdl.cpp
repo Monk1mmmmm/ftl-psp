@@ -6,6 +6,7 @@
 //   FTLPSP_DATA=dir/       where FTLPSP.PAK lives (default ./out/)
 //   FTLPSP_PRESS=f:mask,.. synthesize button presses: hold `mask` (plat::Button bits) during frame f
 #include <SDL.h>
+#include <fenv.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -144,6 +145,10 @@ bool init() {
         log("premultiplied blend unsupported by renderer: %s", SDL_GetError());
         SDL_SetRenderDrawBlendMode(g_ren, SDL_BLENDMODE_BLEND);
     }
+    // Mirror the PSP: its FPU traps on invalid ops / divide-by-zero. Enable after SDL init so
+    // driver code is unaffected at startup. FTLPSP_FPE=0 disables.
+    const char* fpe = getenv("FTLPSP_FPE");
+    if (!fpe || atoi(fpe) != 0) feenableexcept(FE_DIVBYZERO | FE_INVALID);
     log("FTLPSP desktop init ok (video driver: %s)", SDL_GetCurrentVideoDriver());
     return true;
 }

@@ -18,6 +18,10 @@ const uint32_t kFloor = rgba(230, 226, 219);
 const uint32_t kTileLine = rgba(198, 194, 187);
 const uint32_t kWall = rgba(0, 0, 0);
 
+// Frames along one axis of a sheet. Declared frame size can exceed the real image
+// (e.g. bomblauncher_1_strip17.png is 50 px tall, sheet says fh=52): clamp to >= 1.
+int gridCount(int total, int frame) { return frame > 0 && total >= frame ? total / frame : 1; }
+
 // Preferred crew placement order: manned stations first.
 const data::SystemId kCrewOrder[] = {data::SYS_PILOT, data::SYS_ENGINES, data::SYS_WEAPONS, data::SYS_SHIELDS};
 }  // namespace
@@ -50,11 +54,11 @@ bool ShipView::load(const core::Pak& pak, const data::AnimDb& anims, const data:
         const data::WeaponAnim* wa = wb ? anims.weaponAnim(wb->weaponArt.c_str()) : nullptr;
         const data::AnimSheet* sh = wa ? anims.sheet(wa->sheet.c_str()) : nullptr;
         const gfx::Texture* t = sh ? tc.get(sh->path.c_str()) : nullptr;
-        if (!t || !sh->fw || !sh->fh) continue;
+        if (!t) continue;
         WeaponGfx g;
         g.tex = t;
-        g.cols = t->origW / sh->fw;
-        g.rows = t->origH / sh->fh;
+        g.cols = gridCount(t->origW, sh->fw);
+        g.rows = gridCount(t->origH, sh->fh);
         g.anim = *wa;
         g.mount = layout_.mounts[i];
         weapons_.push_back(g);
@@ -94,8 +98,8 @@ bool ShipView::load(const core::Pak& pak, const data::AnimDb& anims, const data:
         if (!t) return;
         CrewGfx g;
         g.tex = t;
-        g.cols = sh->fw ? t->origW / sh->fw : 1;
-        g.rows = sh->fh ? t->origH / sh->fh : 1;
+        g.cols = gridCount(t->origW, sh->fw);
+        g.rows = gridCount(t->origH, sh->fh);
         g.animX = a->x;
         g.animY = a->y;
         g.animLen = strcmp(action, "type") == 0 ? a->length : 1;  // idle walkers hold frame 0
