@@ -45,6 +45,10 @@ public:
     int hovered() const { return hover_; }  // index into targets, -1 none
     void setCursor(float x, float y) { cx_ = x; cy_ = y; }
     void setCursorSpeed(float pxPerFrame) { speed_ = pxPerFrame; }
+    // What the D-pad jumps between. L tap (press+release alone) cycles Rooms -> Doors -> Crew.
+    enum class DpadMode : uint8_t { Rooms, Doors, Crew };
+    DpadMode dpadMode() const { return dpadMode_; }
+    static const char* dpadModeName(DpadMode m) { return m == DpadMode::Rooms ? "Rooms" : m == DpadMode::Doors ? "Doors" : "Crew"; }
 
 private:
     int snap(const TargetSet& t, int dx, int dy) const;
@@ -54,7 +58,10 @@ private:
     int repeatFrames_ = 0;
     bool selectDown_ = false;   // saw the Select press (ignore releases of presses made elsewhere)
     bool selectChord_ = false;  // Select was used as a modifier during this hold
-    int roomLock_ = -1;         // D-pad focus: room id stays hovered until the nub moves
+    TargetKind lockKind_ = TargetKind::None;  // D-pad focus stays on this target until the nub moves
+    int lockId_ = -1;
+    DpadMode dpadMode_ = DpadMode::Rooms;
+    bool lDown_ = false, lChord_ = false;
     float speed_ = 2.5f;
 };
 

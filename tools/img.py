@@ -56,6 +56,9 @@ def _resize_premul(im: Image.Image, size: tuple[int, int]) -> np.ndarray:
         else:
             pm = pm.resize(size, Image.Resampling.LANCZOS, reducing_gap=3.0)
     a = np.asarray(pm, dtype=np.uint8).copy()
+    # Lanczos ringing leaves alpha 1-3 over large empty areas (seen on hardware as a faint
+    # lighter rectangle around ships): snap it to fully transparent.
+    a[a[..., 3] <= 3] = 0
     # RGBa mode is premultiplied; ensure rgb <= a after filtering
     a[..., :3] = np.minimum(a[..., :3], a[..., 3:4])
     return a
@@ -162,6 +165,13 @@ def _try_t8(px: np.ndarray):
     else:
         pal = np.vstack([pal, np.zeros((1, 4), np.uint8)])
         pad = len(pal) - 1
+    # The quantizer may map fully transparent pixels to a near-transparent color (alpha 1-2),
+    # which shows as a faint rectangle over the whole image on screen. Force them to the
+    # exactly transparent entry.
+    idx = idx.copy()
+    idx[px[..., 3] == 0] = pad
+    if psnr < 99.0:
+        psnr = _psnr(pal[idx], px)
     return idx, pal, psnr, pad
 
 

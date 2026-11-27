@@ -7,7 +7,8 @@ Implementation: `src/ui/hybrid_input.cpp` → `ui::Cmd` commands (game logic nev
 | Button | Action |
 |---|---|
 | Nub | Free cursor |
-| D-pad | Jump cursor to the next ROOM in that direction (rooms only, so it's predictable; nub reaches crew/doors) |
+| D-pad | Jump cursor to the next target of the current D-pad mode (Rooms / Doors / Crew) in that direction |
+| L (tap alone) | Cycle D-pad mode: Rooms → Doors → Crew (shown in hint bar) |
 | ✕ | On a room: move selected crew there, or (nothing selected) select crew in that room, repeated ✕ cycles. On crew: select. On door: open/close. Nothing hovered: deselect |
 | ○ | Cancel / deselect |
 | △ / □ | Power + / − on hovered system (room or power bar) |

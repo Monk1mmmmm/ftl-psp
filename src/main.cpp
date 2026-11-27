@@ -299,6 +299,7 @@ struct ShipViewer {
         computeView();
         int h = input.hovered();
         ship.setHoverRoom(h >= 0 && targets.items[h].kind == ui::TargetKind::Room ? targets.items[h].id : -1);
+        ship.setHoverDoor(h >= 0 && targets.items[h].kind == ui::TargetKind::Door ? targets.items[h].id : -1);
         if (!paused) {
             t += 1.0f / 60.0f;
             ship.tick(1.0f / 60.0f);
@@ -349,20 +350,21 @@ struct ShipViewer {
         if (S) { snprintf(out, n, "{TRI}{X} Shields  {SQ}{O} Engines  {UPDOWN} Oxygen  {LEFTRIGHT} Medbay"); return; }
         if (L && R) { snprintf(out, n, "{X} Jump  {SQ}{O} Open/close doors  {TRI} Stations  {UP}Cloak {DOWN}Teleport {LEFT}Hack {RIGHT}Mind"); return; }
         if (R) { snprintf(out, n, "{X}{O}{SQ}{TRI} Weapons 1-4  {UP}{RIGHT}{DOWN} Drones  {LEFT} Autofire  {START} Zoom"); return; }
-        if (L) { snprintf(out, n, "{X}{O}{SQ}{TRI} Crew 1-4  {DPAD} Crew 5-8  {START} All crew"); return; }
+        if (L) { snprintf(out, n, "{X}{O}{SQ}{TRI} Crew 1-4  {DPAD} Crew 5-8  {START} All  Tap {L}: D-pad mode"); return; }
         int h = input.hovered();
         bool anySel = false;
         for (int i = 0; i < ship.crewCount(); ++i) anySel |= ship.selected(i);
         const char* tail = "  {L}{R} More  {SELECT} Menu";
-        if (h < 0) { snprintf(out, n, "{NUB} Cursor  {DPAD} Rooms  {START} Pause%s", tail); return; }
+        const char* mode = ui::HybridInput::dpadModeName(input.dpadMode());
+        if (h < 0) { snprintf(out, n, "{NUB} Cursor  {DPAD} %s ({L} tap: switch)  {START} Pause%s", mode, tail); return; }
         const ui::Target& t = targets.items[h];
         switch (t.kind) {
-            case ui::TargetKind::Crew: snprintf(out, n, "{X} Select crew  {O} Deselect%s", tail); return;
-            case ui::TargetKind::Door: snprintf(out, n, "{X} Open/close door%s", tail); return;
+            case ui::TargetKind::Crew: snprintf(out, n, "{X} Select crew  {O} Deselect  {DPAD} %s%s", mode, tail); return;
+            case ui::TargetKind::Door: snprintf(out, n, "{X} Open/close door  {DPAD} %s%s", mode, tail); return;
             case ui::TargetKind::Room:
                 if (anySel) snprintf(out, n, "{X} Move crew here  {O} Deselect%s", tail);
                 else if (t.sysId >= 0) snprintf(out, n, "{X} Select crew in room  {TRI}{SQ} Power +/-%s", tail);
-                else snprintf(out, n, "{X} Select crew in room  {DPAD} Rooms%s", tail);
+                else snprintf(out, n, "{X} Select crew in room  {DPAD} %s%s", mode, tail);
                 return;
             default: snprintf(out, n, "%s", tail + 2); return;
         }
@@ -398,7 +400,8 @@ struct ShipViewer {
         static const char* kLines[] = {
             "#BASIC",
             "{NUB} Move cursor",
-            "{DPAD} Jump cursor between rooms",
+            "{DPAD} Jump cursor between rooms / doors / crew",
+            "{L} (tap) Switch D-pad between rooms, doors, crew",
             "{X} Select crew / move crew to room / open-close door",
             "{O} Cancel, deselect",
             "{TRI} {SQ} Power +/- on hovered system",

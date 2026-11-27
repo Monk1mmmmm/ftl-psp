@@ -80,6 +80,14 @@ check(out.shape[:2] == (18, 72), f"half grid shape {out.shape}")
 solid = Image.new("RGBA", (4, 2), (200, 100, 50, 255))
 check(np.array_equal(img.scale_image(solid, 0.5)[0, 0], [200, 100, 50, 255]), "half box solid")
 
+# Lossy T8: fully transparent pixels must stay exactly transparent.
+noisy = rng.integers(0, 256, (40, 40, 4), dtype=np.uint8)
+noisy[..., 3] = np.where(rng.random((40, 40)) < 0.5, 0, 255)
+noisy = premul(noisy)
+payload, info = img.encode_texture(noisy, (40, 40), force_psm=img.PSM_T8)
+dec = img.decode_texture(payload)
+check(not np.any(dec[noisy[..., 3] == 0]), "lossy T8 keeps transparent pixels transparent")
+
 # PAK round trip.
 with tempfile.TemporaryDirectory() as d:
     w = pak.PakWriter()

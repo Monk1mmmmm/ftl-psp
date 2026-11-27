@@ -25,18 +25,19 @@ int TargetSet::hit(float px, float py) const {
 }
 
 int HybridInput::snap(const TargetSet& t, int dx, int dy) const {
-    // D-pad moves between ROOMS only (predictable); crew and doors are reached with the
-    // nub or via room actions. Nearest room center in a cone around the pressed direction,
-    // score = distance along axis + 2x perpendicular offset.
+    // D-pad moves between targets of ONE kind (current DpadMode) so it's predictable.
+    // Nearest center in a cone around the pressed direction; score = along + 2x perpendicular.
+    const TargetKind want = dpadMode_ == DpadMode::Rooms ? TargetKind::Room
+                          : dpadMode_ == DpadMode::Doors ? TargetKind::Door : TargetKind::Crew;
     int best = -1;
     float bestScore = 1e9f;
     for (int i = 0; i < t.count; ++i) {
         const Target& g = t.items[i];
-        if (g.kind != TargetKind::Room || g.id == roomLock_) continue;
+        if (g.kind != want || (g.kind == lockKind_ && g.id == lockId_)) continue;
         float vx = g.cx() - cx_, vy = g.cy() - cy_;
         float along = vx * dx + vy * dy;
         float perp = fabsf(vx * dy - vy * dx);
-        if (along <= 2.0f || perp > along * 1.8f) continue;
+        if (along <= 1.0f || perp > along * 1.8f) continue;
         float score = along + 2.0f * perp;
         if (score < bestScore) {
             bestScore = score;
@@ -50,13 +51,31 @@ void HybridInput::update(const plat::InputState& in, const TargetSet& targets, C
     using namespace plat;
     const bool L = in.held & BTN_L, R = in.held & BTN_R;
 
+    // L tap (alone) cycles the D-pad target mode.
+    if (in.pressed & BTN_L) {
+        lDown_ = true;
+        lChord_ = false;
+    }
+    if (L && (in.pressed & ~BTN_L)) lChord_ = true;
+    if (in.released & BTN_L) {
+        if (lDown_ && !lChord_) {
+            dpadMode_ = DpadMode((int(dpadMode_) + 1) % 3);
+            lockKind_ = TargetKind::None;
+            lockId_ = -1;
+        }
+        lDown_ = false;
+    }
+
     // Free cursor: quadratic response.
     float ax = in.ax / 127.0f, ay = in.ay / 127.0f;
-    if (ax != 0 || ay != 0) roomLock_ = -1;
+    if (ax != 0 || ay != 0) {
+        lockKind_ = TargetKind::None;
+        lockId_ = -1;
+    }
     cx_ += ax * fabsf(ax) * speed_;
     cy_ += ay * fabsf(ay) * speed_;
 
-    // D-pad snap between rooms (with auto-repeat).
+    // D-pad snap (with auto-repeat).
     int dx = (in.held & BTN_RIGHT ? 1 : 0) - (in.held & BTN_LEFT ? 1 : 0);
     int dy = (in.held & BTN_DOWN ? 1 : 0) - (in.held & BTN_UP ? 1 : 0);
     bool dirPressed = in.pressed & (BTN_UP | BTN_DOWN | BTN_LEFT | BTN_RIGHT);
@@ -67,7 +86,8 @@ void HybridInput::update(const plat::InputState& in, const TargetSet& targets, C
         if (s >= 0) {
             cx_ = targets.items[s].cx();
             cy_ = targets.items[s].cy();
-            roomLock_ = targets.items[s].id;
+            lockKind_ = targets.items[s].kind;
+            lockId_ = targets.items[s].id;
         }
     }
     if (cx_ < 0) cx_ = 0;
@@ -75,11 +95,12 @@ void HybridInput::update(const plat::InputState& in, const TargetSet& targets, C
     if (cx_ > kScreenW - 1) cx_ = kScreenW - 1;
     if (cy_ > kScreenH - 1) cy_ = kScreenH - 1;
     hover_ = -1;
-    if (roomLock_ >= 0)
+    if (lockKind_ != TargetKind::None)
         for (int i = 0; i < targets.count; ++i)
-            if (targets.items[i].kind == TargetKind::Room && targets.items[i].id == roomLock_) hover_ = i;
+            if (targets.items[i].kind == lockKind_ && targets.items[i].id == lockId_) hover_ = i;
     if (hover_ < 0) {
-        roomLock_ = -1;
+        lockKind_ = TargetKind::None;
+        lockId_ = -1;
         hover_ = targets.hit(cx_, cy_);
     }
     const Target* h = hover_ >= 0 ? &targets.items[hover_] : nullptr;

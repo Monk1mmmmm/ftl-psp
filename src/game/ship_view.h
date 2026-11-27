@@ -49,6 +49,7 @@ public:
     }
     bool selected(int crew) const { return crew >= 0 && crew < int(crew_.size()) && crew_[crew].selected; }
     void setHoverRoom(int roomId) { hoverRoom_ = roomId; }
+    void setHoverDoor(int door) { hoverDoor_ = door; }
     int crewRoom(int crew) const { return crew >= 0 && crew < int(crew_.size()) ? crew_[crew].room : -1; }
 
     // Ship-local world origin is the layout grid origin minus offsets (see docs/formats/ship-layout.md).
@@ -98,7 +99,7 @@ private:
     std::vector<float> doorT_;     // per door, 0 closed .. 1 open
     std::vector<bool> doorWant_;   // target state
     float shieldAlpha_ = 0.0f;
-    int hoverRoom_ = -1;
+    int hoverRoom_ = -1, hoverDoor_ = -1;
     std::vector<RoomGfx> roomGfx_;  // parallel to layout_.rooms
     std::vector<CrewGfx> crew_;
 };

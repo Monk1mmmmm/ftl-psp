@@ -329,6 +329,26 @@ void ShipView::draw(const View& v, gfx::QuadBatch& qb, float timeSec) const {
         plat::drawSprites(doorSheet_->handle, sp, n, true);
     }
 
+    // Hovered door: bright outline around the door line (PSP UI choice).
+    if (hoverDoor_ >= 0 && hoverDoor_ < layout_.doorCount) {
+        const data::Door& d = layout_.doors[hoverDoor_];
+        int ex = int(lroundf(v.sx(gx + d.x * data::kTile))), ey = int(lroundf(v.sy(gy + d.y * data::kTile)));
+        int len = int(lroundf(T)), t = 2;
+        uint32_t c = rgba(120, 220, 255);
+        if (d.vertical) {
+            qb.rect(ex - t - 1, ey - 1, 2 * t + 2, 1, c);
+            qb.rect(ex - t - 1, ey + len, 2 * t + 2, 1, c);
+            qb.rect(ex - t - 1, ey - 1, 1, len + 2, c);
+            qb.rect(ex + t, ey - 1, 1, len + 2, c);
+        } else {
+            qb.rect(ex - 1, ey - t - 1, len + 2, 1, c);
+            qb.rect(ex - 1, ey + t, len + 2, 1, c);
+            qb.rect(ex - 1, ey - t - 1, 1, 2 * t + 2, c);
+            qb.rect(ex + len, ey - t - 1, 1, 2 * t + 2, c);
+        }
+        qb.flush();
+    }
+
     // System icons, centered in room.
     for (int i = 0; i < layout_.roomCount; ++i) {
         const gfx::Texture* ic = roomGfx_[i].icon;
