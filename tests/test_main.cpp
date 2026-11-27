@@ -7,7 +7,8 @@
 #include "core/rng.h"
 #include "core/xml.h"
 
-static int g_fail = 0, g_pass = 0;
+int g_fail = 0, g_pass = 0;
+void testSim();
 #define CHECK(cond)                                                       \
     do {                                                                  \
         if (cond) ++g_pass;                                               \
@@ -67,6 +68,7 @@ static void testXml() {
 
 int main() {
     testXml();
+    testSim();
     testPcgReference();
     testRange();
     printf("%d passed, %d failed\n", g_pass, g_fail);

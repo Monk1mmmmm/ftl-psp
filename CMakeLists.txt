@@ -55,7 +55,8 @@ else()
   endif()
 
   enable_testing()
-  add_executable(unit_tests tests/test_main.cpp src/core/xml.cpp src/core/pak.cpp tests/test_platform_stub.cpp)
+  add_executable(unit_tests tests/test_main.cpp tests/test_sim.cpp src/core/xml.cpp src/core/pak.cpp
+    src/game/ship_state.cpp src/data/ship_layout.cpp src/data/blueprints.cpp tests/test_platform_stub.cpp)
   target_include_directories(unit_tests PRIVATE src)
   target_link_libraries(unit_tests PRIVATE ZLIB::ZLIB)
   target_compile_options(unit_tests PRIVATE -fsanitize=address,undefined)
