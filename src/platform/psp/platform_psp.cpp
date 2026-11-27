@@ -6,7 +6,9 @@
 #include <pspkernel.h>
 #include <pspsysmem.h>
 #include <psprtc.h>
+#include <malloc.h>
 #include <stdarg.h>
+#include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -23,6 +25,24 @@ volatile bool g_quit = false;
 FILE* g_log = nullptr;
 uint32_t g_prevHeld = 0;
 uint32_t g_tickRes = 1000000;
+uint32_t g_heapCap = 0;  // probed newlib heap capacity in bytes
+
+// PSP_HEAP_SIZE_KB(-1024) hands almost all user RAM to newlib up front, so the kernel's
+// free counter is useless for us. Probe the largest malloc once instead.
+void probeHeap() {
+    size_t lo = 0, hi = 48u << 20;
+    while (hi - lo > (64u << 10)) {
+        size_t mid = (lo + hi) / 2;
+        void* p = malloc(mid);
+        if (p) {
+            free(p);
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    g_heapCap = uint32_t(lo + mallinfo().uordblks);
+}
 
 int exitCallback(int, int, void*) {
     g_quit = true;
@@ -98,7 +118,9 @@ bool init() {
     sceDisplayWaitVblankStart();
     sceGuDisplay(GU_TRUE);
 
-    log("FTLPSP init ok");
+    probeHeap();
+    log("FTLPSP init ok: heap %u KB, kernel free %u KB", unsigned(g_heapCap / 1024),
+        unsigned(sceKernelTotalFreeMemSize() / 1024));
     return true;
 }
 
@@ -238,7 +260,10 @@ void drawSprites(TexHandle t, const Sprite* s, int n, bool linear) {
     sceGuDrawArray(GU_SPRITES, GU_TEXTURE_32BITF | GU_COLOR_8888 | GU_VERTEX_32BITF | GU_TRANSFORM_2D, k, nullptr, v);
 }
 
-uint32_t freeMemBytes() { return uint32_t(sceKernelTotalFreeMemSize()); }
+uint32_t freeMemBytes() {
+    uint32_t used = uint32_t(mallinfo().uordblks);
+    return used < g_heapCap ? g_heapCap - used : 0;
+}
 
 const char* dataDir() { return ""; }  // cwd = EBOOT directory
 

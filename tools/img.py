@@ -138,6 +138,17 @@ def _try_t8(px: np.ndarray):
     return idx, pal, psnr, pad
 
 
+def _replicate_edge(buf: np.ndarray, w: int, h: int) -> None:
+    """Copy last column/row into the 1-px border. The GE's bilinear filter reaches one
+    texel past the content at the right/bottom edge (verified on PSP-E1000: a
+    transparent border showed as a see-through line under full-screen backgrounds)."""
+    bh, bw = buf.shape[:2]
+    if bw > w:
+        buf[:h, w] = buf[:h, w - 1]
+    if bh > h:
+        buf[h, : min(bw, w + 1)] = buf[h - 1, : min(bw, w + 1)]
+
+
 def _swizzle(buf: np.ndarray, width_bytes: int, height: int) -> bytes:
     a = np.frombuffer(buf.tobytes(), np.uint8).reshape(height // 8, 8, width_bytes // 16, 16)
     return a.transpose(0, 2, 1, 3).tobytes()
@@ -179,6 +190,7 @@ def encode_texture(px: np.ndarray, orig_size: tuple[int, int], force_psm: int | 
         idx, pal, psnr, pad_index = t8
         buf = np.full((bh, bw), pad_index, np.uint8)
         buf[:h, :w] = idx
+        _replicate_edge(buf, w, h)
         pal_full = np.zeros((256, 4), np.uint8)
         pal_full[: len(pal)] = pal
         clut = pal_full.tobytes()  # 8888 ABGR in memory = RGBA byte order
@@ -188,6 +200,7 @@ def encode_texture(px: np.ndarray, orig_size: tuple[int, int], force_psm: int | 
         clut_count = 0
         full = np.zeros((bh, bw, 4), np.uint8)
         full[:h, :w] = px
+        _replicate_edge(full, w, h)
         buf = full if psm == PSM_8888 else _pack16(full, psm, dither=(psm == PSM_5650))
     pixels = _swizzle(buf, bw * bpp, bh)
     hdr = struct.pack(TEX_HDR_FMT, b"TX", psm, TEX_FLAG_SWIZZLED, w, h, tw, th, orig_size[0], orig_size[1], clut_count, bw, bh)

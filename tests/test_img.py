@@ -41,6 +41,15 @@ check(np.array_equal(img.decode_texture(payload), px), "T8 lossless round trip")
 check(info["tw"] == 64 and info["th"] == 64, f"pow2 {info['tw']}x{info['th']}")
 check(info["bw"] % 16 == 0 and info["bw"] > 53 and info["bh"] % 8 == 0 and info["bh"] > 37, f"buffer {info['bw']}x{info['bh']}")
 
+# Edge replication: border column/row equals last content column/row.
+payload, info = img.encode_texture(px, (100, 70))
+import struct  # noqa: E402
+_, psm, _, w_, h_, tw_, th_, _, _, cc, bw_, bh_ = struct.unpack_from(img.TEX_HDR_FMT, payload)
+raw = np.frombuffer(payload, np.uint8, bw_ * bh_, img.TEX_HDR_SIZE + cc * 4)
+lin = raw.reshape(bh_ // 8, bw_ // 16, 8, 16).transpose(0, 2, 1, 3).reshape(bh_, bw_)
+check(np.array_equal(lin[:h_, w_], lin[:h_, w_ - 1]), "right border replicated")
+check(np.array_equal(lin[h_, :w_ + 1], lin[h_ - 1, :w_ + 1]), "bottom border replicated")
+
 # Smooth opaque gradient -> dithered 5650, error bounded.
 y, x = np.mgrid[0:100, 0:200]
 grad = np.stack([x * 255 // 199, y * 255 // 99, (x + y) * 255 // 298, np.full_like(x, 255)], -1).astype(np.uint8)
