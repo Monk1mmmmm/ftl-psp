@@ -1,0 +1,145 @@
+#include "ui/hybrid_input.h"
+
+#include <math.h>
+
+namespace ui {
+
+const char* cmdName(Cmd c) {
+    static const char* const kNames[] = {
+        "None", "TogglePause", "OpenMenu", "ToggleZoom", "SelectCrew", "SelectAllCrew", "Deselect", "MoveCrew",
+        "PowerUp", "PowerDown", "ToggleWeapon", "ToggleDrone", "ToggleAutofire", "TargetRoom", "ToggleDoor",
+        "OpenAllDoors", "CloseAllDoors", "ReturnToStations", "Jump", "Cloak", "TeleportSend", "Hack",
+        "MindControl", "Battery",
+    };
+    unsigned i = unsigned(c);
+    return i < sizeof kNames / sizeof kNames[0] ? kNames[i] : "?";
+}
+
+int TargetSet::hit(float px, float py) const {
+    int best = -1;
+    for (int i = 0; i < count; ++i) {
+        if (!items[i].contains(px, py)) continue;
+        if (best < 0 || items[i].priority > items[best].priority) best = i;
+    }
+    return best;
+}
+
+int HybridInput::snap(const TargetSet& t, int dx, int dy) const {
+    // Nearest target whose center lies within a 60-degree-ish cone in the pressed direction.
+    // Score favors alignment: distance along axis + 2x perpendicular offset.
+    int best = -1;
+    float bestScore = 1e9f;
+    const int cur = hover_;
+    for (int i = 0; i < t.count; ++i) {
+        if (i == cur) continue;
+        const Target& g = t.items[i];
+        if (cur >= 0 && g.kind != t.items[cur].kind && g.priority < t.items[cur].priority) continue;  // stay on layer
+        float vx = g.cx() - cx_, vy = g.cy() - cy_;
+        float along = vx * dx + vy * dy;
+        float perp = fabsf(vx * dy - vy * dx);
+        if (along <= 2.0f || perp > along * 1.8f) continue;
+        float score = along + 2.0f * perp;
+        if (score < bestScore) {
+            bestScore = score;
+            best = i;
+        }
+    }
+    return best;
+}
+
+void HybridInput::update(const plat::InputState& in, const TargetSet& targets, CommandQueue& out) {
+    using namespace plat;
+    const bool L = in.held & BTN_L, R = in.held & BTN_R;
+
+    // Free cursor: quadratic response, max ~5 px/frame.
+    float ax = in.ax / 127.0f, ay = in.ay / 127.0f;
+    cx_ += ax * fabsf(ax) * 5.0f;
+    cy_ += ay * fabsf(ay) * 5.0f;
+
+    // D-pad snap (with auto-repeat).
+    int dx = (in.held & BTN_RIGHT ? 1 : 0) - (in.held & BTN_LEFT ? 1 : 0);
+    int dy = (in.held & BTN_DOWN ? 1 : 0) - (in.held & BTN_UP ? 1 : 0);
+    bool dirPressed = in.pressed & (BTN_UP | BTN_DOWN | BTN_LEFT | BTN_RIGHT);
+    if (dx || dy) ++repeatFrames_;
+    else repeatFrames_ = 0;
+    if ((dirPressed || (repeatFrames_ > 18 && repeatFrames_ % 6 == 0)) && !L && !R && !(in.held & BTN_SELECT)) {
+        int s = (dx && dy) ? -1 : snap(targets, dx, dy);
+        if (s >= 0) {
+            cx_ = targets.items[s].cx();
+            cy_ = targets.items[s].cy();
+        }
+    }
+    if (cx_ < 0) cx_ = 0;
+    if (cy_ < 0) cy_ = 0;
+    if (cx_ > kScreenW - 1) cx_ = kScreenW - 1;
+    if (cy_ > kScreenH - 1) cy_ = kScreenH - 1;
+    hover_ = targets.hit(cx_, cy_);
+    const Target* h = hover_ >= 0 ? &targets.items[hover_] : nullptr;
+
+    // ---- Layered shortcuts (docs/controls.md) ----
+    static const uint32_t kFace[4] = {BTN_CROSS, BTN_CIRCLE, BTN_SQUARE, BTN_TRIANGLE};
+    static const uint32_t kDir[4] = {BTN_UP, BTN_RIGHT, BTN_DOWN, BTN_LEFT};
+    const bool S = in.held & BTN_SELECT;
+    // Select tap (pressed and released with nothing else) opens the menu.
+    if (in.pressed & BTN_SELECT) selectChord_ = false;
+    if (S && (in.pressed & ~BTN_SELECT)) selectChord_ = true;
+    if ((in.released & BTN_SELECT) && !selectChord_) out.push(Cmd::OpenMenu);
+
+    if (S) {  // Select held: system power
+        // System ids = data::SystemId: shields 0, engines 1, oxygen 2, medbay 5.
+        if (in.pressed & BTN_TRIANGLE) out.push(Cmd::PowerUp, 0);
+        if (in.pressed & BTN_CROSS) out.push(Cmd::PowerDown, 0);
+        if (in.pressed & BTN_SQUARE) out.push(Cmd::PowerUp, 1);
+        if (in.pressed & BTN_CIRCLE) out.push(Cmd::PowerDown, 1);
+        if (in.pressed & BTN_UP) out.push(Cmd::PowerUp, 2);
+        if (in.pressed & BTN_DOWN) out.push(Cmd::PowerDown, 2);
+        if (in.pressed & BTN_RIGHT) out.push(Cmd::PowerUp, 5);
+        if (in.pressed & BTN_LEFT) out.push(Cmd::PowerDown, 5);
+        return;
+    }
+    if (L && R) {  // ship actions
+        if (in.pressed & BTN_CROSS) out.push(Cmd::Jump);
+        if (in.pressed & BTN_SQUARE) out.push(Cmd::OpenAllDoors);
+        if (in.pressed & BTN_CIRCLE) out.push(Cmd::CloseAllDoors);
+        if (in.pressed & BTN_TRIANGLE) out.push(Cmd::ReturnToStations);
+        if (in.pressed & BTN_UP) out.push(Cmd::Cloak);
+        if (in.pressed & BTN_DOWN) out.push(Cmd::TeleportSend);
+        if (in.pressed & BTN_LEFT) out.push(Cmd::Hack);
+        if (in.pressed & BTN_RIGHT) out.push(Cmd::MindControl);
+        if (in.pressed & BTN_START) out.push(Cmd::Battery);
+        return;
+    }
+    if (R) {  // weapons / drones
+        for (int i = 0; i < 4; ++i)
+            if (in.pressed & kFace[i]) out.push(Cmd::ToggleWeapon, i);
+        for (int i = 0; i < 3; ++i)
+            if (in.pressed & kDir[i]) out.push(Cmd::ToggleDrone, i);
+        if (in.pressed & BTN_LEFT) out.push(Cmd::ToggleAutofire);
+        if (in.pressed & BTN_START) out.push(Cmd::ToggleZoom);
+        return;
+    }
+    if (L) {  // crew
+        for (int i = 0; i < 4; ++i)
+            if (in.pressed & kFace[i]) out.push(Cmd::SelectCrew, i);
+        for (int i = 0; i < 4; ++i)
+            if (in.pressed & kDir[i]) out.push(Cmd::SelectCrew, 4 + i);
+        if (in.pressed & BTN_START) out.push(Cmd::SelectAllCrew);
+        return;
+    }
+
+    // ---- Base layer ----
+    if (in.pressed & BTN_START) out.push(Cmd::TogglePause);
+    if (in.pressed & BTN_CROSS) {
+        if (!h) out.push(Cmd::Deselect);
+        else if (h->kind == TargetKind::Crew) out.push(Cmd::SelectCrew, h->id, 0);
+        else if (h->kind == TargetKind::Room) out.push(Cmd::MoveCrew, h->id);
+        else if (h->kind == TargetKind::Door) out.push(Cmd::ToggleDoor, h->id);
+    }
+    if (in.pressed & BTN_CIRCLE) out.push(Cmd::Deselect);
+    if (h && h->sysId >= 0) {
+        if (in.pressed & BTN_TRIANGLE) out.push(Cmd::PowerUp, h->sysId);
+        if (in.pressed & BTN_SQUARE) out.push(Cmd::PowerDown, h->sysId);
+    }
+}
+
+}  // namespace ui

@@ -82,7 +82,7 @@ bool ShipView::load(const core::Pak& pak, const data::AnimDb& anims, const data:
 
     // Crew placement (placeholder rule, see docs/mechanics/ship-rendering.md): the first crew members man
     // pilot/engines/weapons/shields at their station slot facing the console; the rest stand in other rooms.
-    auto makeCrew = [&](const std::string& race, const char* action, char dir, float wx, float wy) {
+    auto makeCrew = [&](const std::string& race, const char* action, char dir, float wx, float wy, int roomId) {
         static const char* kDirName[] = {"down", "up", "left", "right"};
         int di = dir == 'u' ? 1 : dir == 'l' ? 2 : dir == 'r' ? 3 : 0;
         char an[64];
@@ -106,6 +106,7 @@ bool ShipView::load(const core::Pak& pak, const data::AnimDb& anims, const data:
         g.animTime = a->time;
         g.wx = wx;
         g.wy = wy;
+        g.room = roomId;
         crew_.push_back(g);
     };
     auto tileCenter = [&](const data::Room* r, int slot, float& wx, float& wy) {
@@ -123,7 +124,7 @@ bool ShipView::load(const core::Pak& pak, const data::AnimDb& anims, const data:
         int slot = s->slot >= 0 && s->slot < r->w * r->h ? s->slot : 0;
         float wx, wy;
         tileCenter(r, slot, wx, wy);
-        makeCrew(bp.crewClasses[c++], "type", s->slotDir ? s->slotDir : 'd', wx, wy);
+        makeCrew(bp.crewClasses[c++], "type", s->slotDir ? s->slotDir : 'd', wx, wy, r->id);
         used[r - layout_.rooms] = r->w * r->h;  // keep station rooms to one crew for now
     }
     for (int i = 0; c < bp.crewClasses.size() && i < layout_.roomCount; ++i) {
@@ -131,11 +132,88 @@ bool ShipView::load(const core::Pak& pak, const data::AnimDb& anims, const data:
         if (used[i] >= r->w * r->h) continue;
         float wx, wy;
         tileCenter(r, used[i]++, wx, wy);
-        makeCrew(bp.crewClasses[c++], "walk", 'd', wx, wy);
+        makeCrew(bp.crewClasses[c++], "walk", 'd', wx, wy, r->id);
     }
+    doorT_.assign(layout_.doorCount, 0.0f);
+    doorWant_.assign(layout_.doorCount, false);
+    hoverRoom_ = -1;
     plat::log("ship %s: %d rooms, %d doors, %u crew, tex %u KB", bp.name.c_str(), layout_.roomCount, layout_.doorCount,
               unsigned(crew_.size()), unsigned(tc.bytes() / 1024));
     return true;
+}
+
+void ShipView::setAllDoors(bool open) {
+    for (size_t i = 0; i < doorWant_.size(); ++i) doorWant_[i] = open;
+}
+
+void ShipView::toggleDoor(int i) {
+    if (i >= 0 && i < int(doorWant_.size())) doorWant_[i] = !doorWant_[i];
+}
+
+void ShipView::tick(float dt) {
+    for (size_t i = 0; i < doorT_.size(); ++i) {
+        float d = (doorWant_[i] ? 1.0f : -1.0f) * dt * 4.0f;  // ~0.25 s (UNVERIFIED)
+        doorT_[i] = fminf(1.0f, fmaxf(0.0f, doorT_[i] + d));
+    }
+}
+
+bool ShipView::moveCrew(int i, int roomId) {
+    const data::Room* r = layout_.room(roomId);
+    if (!r || i < 0 || i >= int(crew_.size())) return false;
+    for (int slot = 0; slot < r->w * r->h; ++slot) {
+        float wx = gridX() + (r->x + slot % r->w + 0.5f) * data::kTile;
+        float wy = gridY() + (r->y + slot / r->w + 0.5f) * data::kTile;
+        bool taken = false;
+        for (size_t j = 0; j < crew_.size(); ++j)
+            if (int(j) != i && crew_[j].wx == wx && crew_[j].wy == wy) taken = true;
+        if (taken) continue;
+        crew_[i].wx = wx;
+        crew_[i].wy = wy;
+        crew_[i].room = roomId;
+        return true;
+    }
+    return false;  // room full
+}
+
+void ShipView::addTargets(const View& v, ui::TargetSet& ts) const {
+    const float gx = gridX(), gy = gridY(), T = data::kTile * v.scale;
+    for (int i = 0; i < layout_.roomCount; ++i) {
+        const data::Room& r = layout_.rooms[i];
+        ui::Target t;
+        t.kind = ui::TargetKind::Room;
+        t.id = r.id;
+        t.sysId = roomGfx_[i].sys;
+        t.x = v.sx(gx + r.x * data::kTile);
+        t.y = v.sy(gy + r.y * data::kTile);
+        t.w = r.w * T;
+        t.h = r.h * T;
+        t.priority = 0;
+        ts.add(t);
+    }
+    for (int i = 0; i < layout_.doorCount; ++i) {
+        const data::Door& d = layout_.doors[i];
+        ui::Target t;
+        t.kind = ui::TargetKind::Door;
+        t.id = i;
+        float ex = v.sx(gx + d.x * data::kTile), ey = v.sy(gy + d.y * data::kTile);
+        float thin = 6, len = T * 0.8f;  // generous hit box around the door line
+        if (d.vertical) { t.x = ex - thin / 2; t.y = ey + (T - len) / 2; t.w = thin; t.h = len; }
+        else { t.x = ex + (T - len) / 2; t.y = ey - thin / 2; t.w = len; t.h = thin; }
+        t.priority = 1;
+        ts.add(t);
+    }
+    for (int i = 0; i < int(crew_.size()); ++i) {
+        const CrewGfx& c = crew_[i];
+        ui::Target t;
+        t.kind = ui::TargetKind::Crew;
+        t.id = i;
+        float sz = T * 0.7f;
+        t.x = v.sx(c.wx) - sz / 2;
+        t.y = v.sy(c.wy) - sz / 2;
+        t.w = t.h = sz;
+        t.priority = 2;
+        ts.add(t);
+    }
 }
 
 void ShipView::bounds(float& x0, float& y0, float& x1, float& y1) const {
@@ -201,6 +279,13 @@ void ShipView::draw(const View& v, gfx::QuadBatch& qb, float timeSec) const {
     }
     qb.flush();
 
+    // Hovered room: light overlay (PSP UI choice).
+    if (const data::Room* hr = layout_.room(hoverRoom_)) {
+        float x = v.sx(gx + hr->x * data::kTile), y = v.sy(gy + hr->y * data::kTile);
+        qb.rect(int(lroundf(x)), int(lroundf(y)), int(lroundf(hr->w * T)), int(lroundf(hr->h * T)), rgba(120, 200, 255, 90));
+        qb.flush();
+    }
+
     // Interior art (system rooms).
     for (int i = 0; i < layout_.roomCount; ++i) {
         const data::Room& r = layout_.rooms[i];
@@ -225,11 +310,12 @@ void ShipView::draw(const View& v, gfx::QuadBatch& qb, float timeSec) const {
         const float fu = doorSheet_->w / 5.0f, fv = doorSheet_->h / 5.0f;
         plat::Sprite sp[data::kMaxDoors];
         int n = 0;
-        int frame = int(doorOpen_ * 4.0f + 0.5f);
+
         for (int i = 0; i < layout_.doorCount; ++i) {
             const data::Door& d = layout_.doors[i];
             float wx = gx + d.x * data::kTile, wy = gy + d.y * data::kTile;
             plat::Sprite& s = sp[n++];
+            int frame = int(doorT_[i] * 4.0f + 0.5f);
             s = plat::Sprite{0, 0, T, T, frame * fu, 0, (frame + 1) * fu, fv, 0xFFFFFFFF};
             if (d.vertical) {  // on left edge of tile: centered on x
                 s.x = v.sx(wx) - T / 2;
@@ -273,6 +359,19 @@ void ShipView::draw(const View& v, gfx::QuadBatch& qb, float timeSec) const {
                        col * fu, row * fv, (col + 1) * fu, (row + 1) * fv, 0xFFFFFFFF};
         plat::drawSprites(c.tex->handle, &s, 1, false);
     }
+
+    // Selection boxes (green, like PC).
+    for (const CrewGfx& c : crew_) {
+        if (!c.selected) continue;
+        float sz = (v.scale >= 0.7f ? 2.0f : 1.0f) * float(c.tex->w) / c.cols;
+        int x = int(floorf(v.sx(c.wx) - sz / 2 + 0.5f)), y = int(floorf(v.sy(c.wy) - sz / 2 + 0.5f)), s2 = int(sz);
+        uint32_t g = rgba(60, 255, 60);
+        qb.rect(x, y, s2, 1, g);
+        qb.rect(x, y + s2 - 1, s2, 1, g);
+        qb.rect(x, y, 1, s2, g);
+        qb.rect(x + s2 - 1, y, 1, s2, g);
+    }
+    qb.flush();
 
     // Shield bubble: ellipse image centered on room bounds center + ELLIPSE offset (UNVERIFIED).
     if (shields_ && shieldAlpha_ > 0.0f) {

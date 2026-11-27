@@ -1,0 +1,53 @@
+// Game commands produced by the input layer. Game logic consumes these and never
+// looks at buttons, so the control scheme stays swappable.
+#pragma once
+#include <stdint.h>
+
+namespace ui {
+
+enum class Cmd : uint8_t {
+    None,
+    TogglePause,
+    OpenMenu,         // ship menu (upgrades / crew / cargo)
+    ToggleZoom,
+    SelectCrew,       // a = crew index (0-7), b = 1 add to selection
+    SelectAllCrew,
+    Deselect,
+    MoveCrew,         // a = room id (selected crew)
+    PowerUp,          // a = system id (data::SystemId)
+    PowerDown,        // a = system id
+    ToggleWeapon,     // a = weapon slot 0-3
+    ToggleDrone,      // a = drone slot 0-2
+    ToggleAutofire,
+    TargetRoom,       // a = room id on enemy ship
+    ToggleDoor,       // a = door index
+    OpenAllDoors,
+    CloseAllDoors,
+    ReturnToStations,
+    Jump,             // FTL jump / open star map
+    Cloak,
+    TeleportSend,
+    Hack,
+    MindControl,
+    Battery,
+};
+
+struct Command {
+    Cmd type = Cmd::None;
+    int a = 0, b = 0;
+};
+
+const char* cmdName(Cmd c);
+
+// Fixed-size per-frame queue.
+struct CommandQueue {
+    static constexpr int kMax = 16;
+    Command items[kMax];
+    int count = 0;
+    void push(Cmd t, int a = 0, int b = 0) {
+        if (count < kMax) items[count++] = Command{t, a, b};
+    }
+    void clear() { count = 0; }
+};
+
+}  // namespace ui

@@ -1,7 +1,7 @@
 // Dev apps: ship viewer (default) and PAK texture viewer. SELECT switches.
 //
 // Ship viewer:
-//   L/R prev/next player ship, Triangle zoom, Circle doors, Square shields, Nub pan, Cross reset
+//   Hybrid controls (docs/controls.md). Dev: Select+L/R prev/next ship, Select tap = next screen.
 //
 // Texture viewer:
 //   L/R        prev/next texture (hold to scroll)
@@ -27,6 +27,7 @@
 #include "gfx/font.h"
 #include "gfx/texture.h"
 #include "gfx/texture_cache.h"
+#include "ui/hybrid_input.h"
 #include "platform/platform.h"
 
 namespace {
@@ -175,32 +176,72 @@ struct ShipViewer {
     gfx::QuadBatch batch;
     plat::InputState in;
     int cur = 0, loaded = -1;
-    bool ok = false, zoom = false, doorsOpen = false, shieldsOn = true;
-    float doorT = 0;
+    bool ok = false, zoom = false, shieldsOn = true, paused = false, wantNextMode = false;
     float panX = 0, panY = 0;
     uint64_t loadUs = 0;
     uint32_t fps = 0;
     float t = 0;
+    ui::HybridInput input;
+    ui::TargetSet targets;
+    ui::CommandQueue cmds;
+    game::View view;
+    gfx::Font* font = nullptr;
+    char lastCmd[64] = "";
 
     ShipViewer(core::Pak& p, data::Blueprints& b, data::AnimDb& a, data::TextDb& tx)
         : pak(p), bps(b), anims(a), text(tx), cache(p) {}
 
+    void computeView() {
+        view.scale = zoom ? 0.75f : 0.375f;
+        float x0, y0, x1, y1;
+        ship.bounds(x0, y0, x1, y1);
+        view.ox = floorf(plat::kScreenW / 2 - (x0 + x1) / 2 * view.scale + panX);
+        view.oy = floorf(plat::kScreenH / 2 + 8 - (y0 + y1) / 2 * view.scale + panY);
+    }
+
+    void apply(const ui::Command& c) {
+        snprintf(lastCmd, sizeof lastCmd, "%s %d", ui::cmdName(c.type), c.a);
+        plat::log("cmd %s", lastCmd);
+        switch (c.type) {
+            case ui::Cmd::TogglePause: paused = !paused; break;
+            case ui::Cmd::OpenMenu: wantNextMode = true; break;  // dev: no menu yet
+            case ui::Cmd::ToggleZoom: zoom = !zoom; break;
+            case ui::Cmd::SelectCrew:
+                if (!c.b)
+                    for (int i = 0; i < ship.crewCount(); ++i) ship.setSelected(i, false);
+                ship.setSelected(c.a, true);
+                break;
+            case ui::Cmd::SelectAllCrew:
+                for (int i = 0; i < ship.crewCount(); ++i) ship.setSelected(i, true);
+                break;
+            case ui::Cmd::Deselect:
+                for (int i = 0; i < ship.crewCount(); ++i) ship.setSelected(i, false);
+                break;
+            case ui::Cmd::MoveCrew:
+                for (int i = 0; i < ship.crewCount(); ++i)
+                    if (ship.selected(i)) ship.moveCrew(i, c.a);
+                break;
+            case ui::Cmd::ToggleDoor: ship.toggleDoor(c.a); break;
+            case ui::Cmd::OpenAllDoors: ship.setAllDoors(true); break;
+            case ui::Cmd::CloseAllDoors: ship.setAllDoors(false); break;
+            case ui::Cmd::PowerUp:
+                if (c.a == 0) shieldsOn = true;
+                break;
+            case ui::Cmd::PowerDown:
+                if (c.a == 0) shieldsOn = false;
+                break;
+            default: break;  // other commands need the sim (M4+)
+        }
+    }
+
     void update() {
         const int n = int(bps.playerShips().size());
         if (n == 0) return;
-        if (in.pressed & plat::BTN_R) cur = (cur + 1) % n;
-        if (in.pressed & plat::BTN_L) cur = (cur + n - 1) % n;
-        if (in.pressed & plat::BTN_TRIANGLE) zoom = !zoom;
-        if (in.pressed & plat::BTN_CROSS) panX = panY = 0;
-        if (in.pressed & plat::BTN_CIRCLE) doorsOpen = !doorsOpen;
-        if (in.pressed & plat::BTN_SQUARE) shieldsOn = !shieldsOn;
-        doorT += (doorsOpen ? 1 : -1) / 15.0f;  // ~0.25 s
-        doorT = doorT < 0 ? 0 : doorT > 1 ? 1 : doorT;
-        ship.setDoorOpen(doorT);
-        ship.setShieldAlpha(shieldsOn ? 0.55f + 0.1f * sinf(t * 3) : 0);
-        panX -= in.ax / 24.0f;
-        panY -= in.ay / 24.0f;
-        t += 1.0f / 60.0f;
+        // Dev: Select + L/R = previous/next ship.
+        if (in.held & plat::BTN_SELECT) {
+            if (in.pressed & plat::BTN_R) cur = (cur + 1) % n;
+            if (in.pressed & plat::BTN_L) cur = (cur + n - 1) % n;
+        }
         if (loaded != cur) {
             // Keep shared art (icons, interiors, crew, doors) across ships; evict LRU above budget.
             cache.trim(8u << 20);
@@ -210,20 +251,26 @@ struct ShipViewer {
             loadUs = plat::timeUs() - t0;
             loaded = cur;
         }
+        computeView();
+        targets.clear();
+        if (ok) ship.addTargets(view, targets);
+        cmds.clear();
+        input.update(in, targets, cmds);
+        for (int i = 0; i < cmds.count; ++i) apply(cmds.items[i]);
+        computeView();
+        int h = input.hovered();
+        ship.setHoverRoom(h >= 0 && targets.items[h].kind == ui::TargetKind::Room ? targets.items[h].id : -1);
+        if (!paused) {
+            t += 1.0f / 60.0f;
+            ship.tick(1.0f / 60.0f);
+        }
+        ship.setShieldAlpha(shieldsOn ? 0.55f + 0.1f * sinf(t * 3) : 0);
     }
 
     void draw() {
         plat::beginFrame(rgba(8, 10, 20));
         batch.clear();
-        if (ok) {
-            game::View v;
-            v.scale = zoom ? 0.75f : 0.375f;
-            float x0, y0, x1, y1;
-            ship.bounds(x0, y0, x1, y1);
-            v.ox = plat::kScreenW / 2 - (x0 + x1) / 2 * v.scale + panX;
-            v.oy = plat::kScreenH / 2 + 8 - (y0 + y1) / 2 * v.scale + panY;
-            ship.draw(v, batch, t);
-        }
+        if (ok) ship.draw(view, batch, t);
         batch.flush();
         const uint32_t white = rgba(240, 240, 240), hi = rgba(255, 200, 60);
         batch.rect(0, 0, plat::kScreenW, 22, rgba(0, 0, 0, 180));
@@ -238,8 +285,22 @@ struct ShipViewer {
                             unsigned(cache.bytes() / 1024), unsigned(loadUs / 1000),
                             unsigned(plat::freeMemBytes() / 1024), unsigned(fps), ok ? "" : "LOAD FAILED");
         }
-        gfx::debugText(batch, 4, 262, "L/R SHIP  TRI ZOOM  O DOORS  SQ SHIELDS  NUB PAN  SELECT TEXTURES", rgba(150, 150, 160), 1);
+        gfx::debugTextf(batch, 4, 262, rgba(150, 150, 160), 1, "SEL+L/R SHIP  SEL TAP NEXT SCREEN  LAST: %s", lastCmd);
         batch.flush();
+        if (font && font->valid()) {
+            if (paused) {
+                const char* p = "PAUSED";
+                int w = font->measure(p);
+                batch.rect(plat::kScreenW / 2 - w / 2 - 6, 28, w + 12, font->lineHeight() + 4, rgba(0, 0, 0, 200));
+                batch.flush();
+                font->draw(float(plat::kScreenW / 2 - w / 2), 30, p, rgba(255, 255, 255));
+            }
+        }
+        if (const gfx::Texture* cur = cache.get("img/mouse/pointerValid.png")) {
+            plat::Sprite sp{floorf(input.cursorX()), floorf(input.cursorY()), float(cur->w), float(cur->h), 0, 0,
+                            float(cur->w), float(cur->h), 0xFFFFFFFF};
+            plat::drawSprites(cur->handle, &sp, 1, false);
+        }
         plat::endFrame();
     }
 };
@@ -327,6 +388,9 @@ int main(int, char**) {
 
     static Viewer tv(pak);
     static ShipViewer sv(pak, bps, anims, text);
+    static gfx::Font uiFont;
+    uiFont.load(pak, "fonts/JustinFont12Bold.font");
+    sv.font = &uiFont;
     static FontViewer fv;
     int mode = 0;  // 0 ship, 1 textures, 2 fonts
     if (!tv.init()) plat::log("texture viewer: no textures");
@@ -337,7 +401,11 @@ int main(int, char**) {
     while (!plat::shouldQuit()) {
         plat::pollInput(in);
         if ((in.held & plat::BTN_START) && (in.held & plat::BTN_SELECT)) break;
-        if (in.pressed & plat::BTN_SELECT) mode = (mode + 1) % 3;
+        if (mode != 0 && (in.pressed & plat::BTN_SELECT)) mode = (mode + 1) % 3;
+        if (mode == 0 && sv.wantNextMode) {
+            sv.wantNextMode = false;
+            mode = 1;
+        }
         if (mode == 1) {
             tv.in = in;
             tv.fps = fps;

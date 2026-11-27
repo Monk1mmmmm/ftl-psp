@@ -9,6 +9,7 @@
 #include "data/ship_layout.h"
 #include "gfx/debug_text.h"
 #include "gfx/texture_cache.h"
+#include "ui/hybrid_input.h"
 
 namespace data { class AnimDb; }
 
@@ -33,8 +34,21 @@ public:
               gfx::TextureCache& tc);
 
     // Debug/visual state until the sim drives these.
-    void setDoorOpen(float t) { doorOpen_ = t; }        // 0 closed .. 1 open (all doors)
+    void setAllDoors(bool open);
+    void toggleDoor(int i);
     void setShieldAlpha(float a) { shieldAlpha_ = a; }  // 0 hidden
+    // Placeholder crew relocation (no pathing yet): put crew i on a free tile of room.
+    bool moveCrew(int i, int roomId);
+    void tick(float dt);  // door animation
+
+    // UI hooks.
+    void addTargets(const View& v, ui::TargetSet& ts) const;
+    int crewCount() const { return int(crew_.size()); }
+    void setSelected(int crew, bool sel) {
+        if (crew >= 0 && crew < int(crew_.size())) crew_[crew].selected = sel;
+    }
+    bool selected(int crew) const { return crew >= 0 && crew < int(crew_.size()) && crew_[crew].selected; }
+    void setHoverRoom(int roomId) { hoverRoom_ = roomId; }
 
     // Ship-local world origin is the layout grid origin minus offsets (see docs/formats/ship-layout.md).
     void draw(const View& v, gfx::QuadBatch& qb, float timeSec) const;
@@ -57,6 +71,8 @@ private:
         int animX = 0, animY = 0, animLen = 1;
         float animTime = 1;
         float wx = 0, wy = 0;  // world center
+        int room = -1;
+        bool selected = false;
     };
 
     struct WeaponGfx {
@@ -78,7 +94,10 @@ private:
     const gfx::Texture* doorSheet_ = nullptr;
     const gfx::Texture* shields_ = nullptr;
     std::vector<WeaponGfx> weapons_;
-    float doorOpen_ = 0.0f, shieldAlpha_ = 0.0f;
+    std::vector<float> doorT_;     // per door, 0 closed .. 1 open
+    std::vector<bool> doorWant_;   // target state
+    float shieldAlpha_ = 0.0f;
+    int hoverRoom_ = -1;
     std::vector<RoomGfx> roomGfx_;  // parallel to layout_.rooms
     std::vector<CrewGfx> crew_;
 };

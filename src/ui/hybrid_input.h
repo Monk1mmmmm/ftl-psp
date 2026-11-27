@@ -1,0 +1,57 @@
+// Hybrid control scheme: nub = free cursor, D-pad = snap between targets,
+// face buttons act on the hovered target, shoulder+face = shortcuts.
+// Mapping is documented in docs/controls.md.
+#pragma once
+#include <stdint.h>
+
+#include "platform/platform.h"
+#include "ui/commands.h"
+
+namespace ui {
+
+enum class TargetKind : uint8_t { None, Room, Crew, Door, Button, Weapon, System };
+
+struct Target {
+    TargetKind kind = TargetKind::None;
+    int id = 0;               // room id / crew index / button id ...
+    int sysId = -1;           // system in room, if any (for power shortcuts)
+    float x, y, w, h;         // screen rect
+    int priority = 0;         // higher wins when rects overlap (crew > door > room)
+    float cx() const { return x + w * 0.5f; }
+    float cy() const { return y + h * 0.5f; }
+    bool contains(float px, float py) const { return px >= x && py >= y && px < x + w && py < y + h; }
+};
+
+// Targets registered by the screen each frame (cleared by the screen).
+struct TargetSet {
+    static constexpr int kMax = 160;
+    Target items[kMax];
+    int count = 0;
+    void clear() { count = 0; }
+    void add(const Target& t) {
+        if (count < kMax) items[count++] = t;
+    }
+    // Highest-priority target under point, or -1.
+    int hit(float px, float py) const;
+};
+
+class HybridInput {
+public:
+    // Translate input into commands; moves the cursor. `targets` = this frame's targets.
+    void update(const plat::InputState& in, const TargetSet& targets, CommandQueue& out);
+
+    float cursorX() const { return cx_; }
+    float cursorY() const { return cy_; }
+    int hovered() const { return hover_; }  // index into targets, -1 none
+    void setCursor(float x, float y) { cx_ = x; cy_ = y; }
+
+private:
+    int snap(const TargetSet& t, int dx, int dy) const;
+
+    float cx_ = plat::kScreenW / 2, cy_ = plat::kScreenH / 2;
+    int hover_ = -1;
+    int repeatFrames_ = 0;
+    bool selectChord_ = false;  // Select was used as a modifier during this hold
+};
+
+}  // namespace ui
