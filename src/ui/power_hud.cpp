@@ -9,15 +9,17 @@ uint32_t rgba(int r, int g, int b, int a = 255) {
     return uint32_t(r * a / 255) | (uint32_t(g * a / 255) << 8) | (uint32_t(b * a / 255) << 16) | (uint32_t(a) << 24);
 }
 constexpr int kBaseY = 254;   // bottom of icons (hint bar starts at 256)
-constexpr int kIcon = 16;     // icons drawn at 16 px (stored 32 px, 2:1 filtered)
-constexpr int kColW = 19;
-constexpr int kBarW = 10, kBarH = 3, kBarGap = 1;
+// System icons drawn 1:1 from the stored 32 px art (crisp). Their visible content is ~20 px
+// with ~6 px transparent margin, so columns are spaced by content, margins overlap.
+constexpr int kIconTex = 32, kIconPad = 6, kIcon = 20;
+constexpr int kColW = 21;
+constexpr int kBarW = 16, kBarH = 3, kBarGap = 1;
 constexpr int kReactorX = 4;
 }  // namespace
 
 void PowerHud::layout(const game::Ship& ship) {
     count_ = 0;
-    int x = kReactorX + 14;
+    int x = kReactorX + 16;
     // Main systems first, then subsystems after a gap (like PC).
     for (int pass = 0; pass < 2; ++pass) {
         if (pass == 1) x += 6;
@@ -53,8 +55,8 @@ void PowerHud::draw(const game::Ship& ship, gfx::TextureCache& tc, gfx::QuadBatc
     for (int i = 0; i < maxP; ++i) {
         int y = kBaseY - (i + 1) * (kBarH + kBarGap);
         if (y < 30) break;
-        qb.rect(kReactorX - 1, y - 1, 10 + 2, kBarH + 2, rim);
-        qb.rect(kReactorX, y, 10, kBarH, i < free ? react : reactUsed);
+        qb.rect(kReactorX - 1, y - 1, 12 + 2, kBarH + 2, rim);
+        qb.rect(kReactorX, y, 12, kBarH, i < free ? react : reactUsed);
     }
     // System columns.
     for (int c = 0; c < count_; ++c) {
@@ -65,8 +67,9 @@ void PowerHud::draw(const game::Ship& ship, gfx::TextureCache& tc, gfx::QuadBatc
         for (int b = 0; b < s->capacity; ++b) {
             int y = kBaseY - kIcon - 2 - (b + 1) * (kBarH + kBarGap);
             uint32_t col = b >= s->capacity - s->damage ? dmg : b < s->power ? (s->subsystem ? sub : on) : off;
-            qb.rect(x + (kColW - kBarW) / 2 - 2, y - 1, kBarW + 2, kBarH + 2, rim);
-            qb.rect(x + (kColW - kBarW) / 2 - 1, y, kBarW, kBarH, col);
+            int bx = x + (kIcon - kBarW) / 2;
+            qb.rect(bx - 1, y - 1, kBarW + 2, kBarH + 2, rim);
+            qb.rect(bx, y, kBarW, kBarH, col);
         }
     }
     qb.flush();
@@ -78,9 +81,9 @@ void PowerHud::draw(const game::Ship& ship, gfx::TextureCache& tc, gfx::QuadBatc
         snprintf(name, sizeof name, "img/icons/s_%s_%s.png", data::systemName(s->id), state);
         const gfx::Texture* t = tc.get(name);
         if (!t) continue;
-        plat::Sprite sp{float(cols_[c].x), float(kBaseY - kIcon), float(kIcon), float(kIcon), 0, 0, float(t->w),
-                        float(t->h), 0xFFFFFFFF};
-        plat::drawSprites(t->handle, &sp, 1, true);
+        plat::Sprite sp{float(cols_[c].x - kIconPad), float(kBaseY - kIcon - kIconPad), float(kIconTex), float(kIconTex),
+                        0, 0, float(t->w), float(t->h), 0xFFFFFFFF};
+        plat::drawSprites(t->handle, &sp, 1, false);
     }
 }
 
