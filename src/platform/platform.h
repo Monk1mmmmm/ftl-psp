@@ -65,6 +65,8 @@ struct Sprite {
     float x, y, w, h;
     float u0, v0, u1, v1;
     uint32_t abgr;  // premultiplied tint, 0xFFFFFFFF = none
+    uint8_t rot = 0;     // quarter turns clockwise applied to the texture inside dst rect
+    bool flipX = false;  // mirror horizontally (before rotation)
 };
 void drawSprites(TexHandle t, const Sprite* s, int n, bool linear);
 

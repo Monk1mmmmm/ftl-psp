@@ -288,8 +288,16 @@ void drawSprites(TexHandle t, const Sprite* s, int n, bool linear) {
         SDL_SetTextureColorMod(tex, sp.abgr & 0xFF, (sp.abgr >> 8) & 0xFF, (sp.abgr >> 16) & 0xFF);
         SDL_SetTextureAlphaMod(tex, sp.abgr >> 24);
         SDL_Rect src{int(sp.u0), int(sp.v0), int(sp.u1 - sp.u0), int(sp.v1 - sp.v0)};
-        SDL_FRect dst{sp.x, sp.y, sp.w, sp.h};
-        SDL_RenderCopyF(g_ren, tex, &src, &dst);
+        if (!sp.rot && !sp.flipX) {
+            SDL_FRect dst{sp.x, sp.y, sp.w, sp.h};
+            SDL_RenderCopyF(g_ren, tex, &src, &dst);
+            continue;
+        }
+        // SDL rotates around the dst center; for 90/270 the unrotated rect has swapped extents.
+        bool odd = sp.rot & 1;
+        float w = odd ? sp.h : sp.w, h = odd ? sp.w : sp.h;
+        SDL_FRect dst{sp.x + (sp.w - w) / 2, sp.y + (sp.h - h) / 2, w, h};
+        SDL_RenderCopyExF(g_ren, tex, &src, &dst, 90.0 * sp.rot, nullptr, sp.flipX ? SDL_FLIP_HORIZONTAL : SDL_FLIP_NONE);
     }
 }
 

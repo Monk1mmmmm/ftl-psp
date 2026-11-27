@@ -74,6 +74,12 @@ sheet = Image.fromarray(rng.integers(0, 256, (35, 35 * 4, 4), dtype=np.uint8), "
 out = img.scale_image(sheet, 0.375, (35, 35))
 check(out.shape[:2] == (13, 52), f"grid scaled shape {out.shape}")
 
+# Pixel-art half scale: 35px frames -> 18px frames (padded), exact 2x2 box average.
+out = img.scale_image(sheet, 0.5, (35, 35))
+check(out.shape[:2] == (18, 72), f"half grid shape {out.shape}")
+solid = Image.new("RGBA", (4, 2), (200, 100, 50, 255))
+check(np.array_equal(img.scale_image(solid, 0.5)[0, 0], [200, 100, 50, 255]), "half box solid")
+
 # PAK round trip.
 with tempfile.TemporaryDirectory() as d:
     w = pak.PakWriter()

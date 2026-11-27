@@ -1,4 +1,9 @@
-// M1: PAK texture viewer.
+// Dev apps: ship viewer (default) and PAK texture viewer. SELECT switches.
+//
+// Ship viewer:
+//   L/R prev/next player ship, Triangle zoom, Nub pan, Cross reset
+//
+// Texture viewer:
 //   L/R        prev/next texture (hold to scroll)
 //   Up/Down    prev/next folder
 //   Triangle   zoom 1x / 2x / original size (x 1/0.375 = 1280x720 space)
@@ -10,9 +15,16 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <string>
+
 #include "core/pak.h"
+#include "data/anims.h"
+#include "data/blueprints.h"
+#include "data/text_db.h"
+#include "game/ship_view.h"
 #include "gfx/debug_text.h"
 #include "gfx/texture.h"
+#include "gfx/texture_cache.h"
 #include "platform/platform.h"
 
 namespace {
@@ -37,7 +49,8 @@ size_t dirLen(const char* s) {
 }
 
 struct Viewer {
-    core::Pak pak;
+    core::Pak& pak;
+    explicit Viewer(core::Pak& p) : pak(p) {}
     int* list = nullptr;
     int n = 0, cur = -1, loaded = -1;
     gfx::Texture tex;
@@ -52,9 +65,6 @@ struct Viewer {
     uint32_t fps = 0;
 
     bool init() {
-        char path[256];
-        snprintf(path, sizeof path, "%sFTLPSP.PAK", plat::dataDir());
-        if (!pak.open(path)) return false;
         list = static_cast<int*>(malloc(sizeof(int) * pak.count()));
         for (int i = 0; i < pak.count(); ++i)
             if (pak.entry(i).type == core::PAK_TEX) list[n++] = i;
@@ -153,13 +163,85 @@ struct Viewer {
     }
 };
 
-Viewer g_v;
+struct ShipViewer {
+    core::Pak& pak;
+    data::Blueprints& bps;
+    data::AnimDb& anims;
+    data::TextDb& text;
+    gfx::TextureCache cache;
+    game::ShipView ship;
+    gfx::QuadBatch batch;
+    plat::InputState in;
+    int cur = 0, loaded = -1;
+    bool ok = false, zoom = false;
+    float panX = 0, panY = 0;
+    uint64_t loadUs = 0;
+    uint32_t fps = 0;
+    float t = 0;
+
+    ShipViewer(core::Pak& p, data::Blueprints& b, data::AnimDb& a, data::TextDb& tx)
+        : pak(p), bps(b), anims(a), text(tx), cache(p) {}
+
+    void update() {
+        const int n = int(bps.playerShips().size());
+        if (n == 0) return;
+        if (in.pressed & plat::BTN_R) cur = (cur + 1) % n;
+        if (in.pressed & plat::BTN_L) cur = (cur + n - 1) % n;
+        if (in.pressed & plat::BTN_TRIANGLE) zoom = !zoom;
+        if (in.pressed & plat::BTN_CROSS) panX = panY = 0;
+        panX -= in.ax / 24.0f;
+        panY -= in.ay / 24.0f;
+        t += 1.0f / 60.0f;
+        if (loaded != cur) {
+            cache.clear();
+            uint64_t t0 = plat::timeUs();
+            const data::ShipBlueprint* bp = bps.ship(bps.playerShips()[cur].c_str());
+            ok = bp && ship.load(pak, anims, *bp, cache);
+            loadUs = plat::timeUs() - t0;
+            loaded = cur;
+        }
+    }
+
+    void draw() {
+        plat::beginFrame(rgba(8, 10, 20));
+        batch.clear();
+        if (ok) {
+            game::View v;
+            v.scale = zoom ? 0.75f : 0.375f;
+            float x0, y0, x1, y1;
+            ship.bounds(x0, y0, x1, y1);
+            v.ox = plat::kScreenW / 2 - (x0 + x1) / 2 * v.scale + panX;
+            v.oy = plat::kScreenH / 2 + 8 - (y0 + y1) / 2 * v.scale + panY;
+            ship.draw(v, batch, t);
+        }
+        batch.flush();
+        const uint32_t white = rgba(240, 240, 240), hi = rgba(255, 200, 60);
+        batch.rect(0, 0, plat::kScreenW, 22, rgba(0, 0, 0, 180));
+        const int n = int(bps.playerShips().size());
+        const data::ShipBlueprint* bp = n ? bps.ship(bps.playerShips()[cur].c_str()) : nullptr;
+        if (bp) {
+            const char* nm = !bp->nameId.empty() ? text.get(bp->nameId.c_str()) : bp->nameText.c_str();
+            const char* cl = !bp->classId.empty() ? text.get(bp->classId.c_str()) : bp->classText.c_str();
+            gfx::debugTextf(batch, 4, 3, hi, 1, "%d/%d %s  -  %s (%s)", cur + 1, n, bp->name.c_str(), nm, cl);
+            gfx::debugTextf(batch, 4, 12, white, 1, "ROOMS %d DOORS %d CREW %d  TEX %uKB LOAD %uMS FREE %uKB FPS %u %s",
+                            ship.layout().roomCount, ship.layout().doorCount, bp->crewCount,
+                            unsigned(cache.bytes() / 1024), unsigned(loadUs / 1000),
+                            unsigned(plat::freeMemBytes() / 1024), unsigned(fps), ok ? "" : "LOAD FAILED");
+        }
+        gfx::debugText(batch, 4, 262, "L/R SHIP  TRI ZOOM  NUB PAN  SELECT TEXTURES", rgba(150, 150, 160), 1);
+        batch.flush();
+        plat::endFrame();
+    }
+};
+
+gfx::QuadBatch g_fatalBatch;
 
 void fatalScreen(const char* msg) {
-    gfx::QuadBatch& b = g_v.batch;
+    gfx::QuadBatch& b = g_fatalBatch;
+    plat::InputState in;
     while (!plat::shouldQuit()) {
-        plat::pollInput(g_v.in);
-        if (g_v.in.pressed & plat::BTN_START) break;
+        plat::pollInput(in);
+        if (in.pressed & plat::BTN_START) break;
         plat::beginFrame(rgba(40, 0, 0));
         b.clear();
         gfx::debugText(b, 16, 16, msg, rgba(255, 255, 255), 2);
@@ -173,28 +255,56 @@ void fatalScreen(const char* msg) {
 
 int main(int, char**) {
     if (!plat::init()) return 1;
-    Viewer& v = g_v;
-    if (!v.init()) {
+    static core::Pak pak;
+    char path[256];
+    snprintf(path, sizeof path, "%sFTLPSP.PAK", plat::dataDir());
+    if (!pak.open(path)) {
         fatalScreen("FTLPSP.PAK NOT FOUND OR INVALID.\nRUN THE CONVERTER AND COPY IT\nNEXT TO EBOOT.PBP.");
         plat::shutdown();
         return 0;
     }
+    uint64_t t0 = plat::timeUs();
+    static data::Blueprints bps;
+    static data::AnimDb anims;
+    static data::TextDb text;
+    bps.load(pak);
+    anims.load(pak);
+    text.load(pak);
+    plat::log("data load %u ms, free %u KB", unsigned((plat::timeUs() - t0) / 1000), unsigned(plat::freeMemBytes() / 1024));
+
+    static Viewer tv(pak);
+    static ShipViewer sv(pak, bps, anims, text);
+    bool texMode = false;
+    if (!tv.init()) plat::log("texture viewer: no textures");
+
     uint64_t fpsT0 = plat::timeUs();
-    uint32_t frames = 0;
+    uint32_t frames = 0, fps = 0;
+    plat::InputState in;
     while (!plat::shouldQuit()) {
-        plat::pollInput(v.in);
-        if ((v.in.held & plat::BTN_START) && (v.in.held & plat::BTN_SELECT)) break;
-        v.update();
-        v.draw();
+        plat::pollInput(in);
+        if ((in.held & plat::BTN_START) && (in.held & plat::BTN_SELECT)) break;
+        if (in.pressed & plat::BTN_SELECT) texMode = !texMode;
+        if (texMode) {
+            tv.in = in;
+            tv.fps = fps;
+            tv.update();
+            tv.draw();
+        } else {
+            sv.in = in;
+            sv.fps = fps;
+            sv.update();
+            sv.draw();
+        }
         ++frames;
         uint64_t now = plat::timeUs();
         if (now - fpsT0 >= 1000000) {
-            v.fps = frames;
+            fps = frames;
             frames = 0;
             fpsT0 = now;
         }
     }
-    gfx::freeTexture(v.tex);
+    gfx::freeTexture(tv.tex);
+    sv.cache.clear();
     plat::shutdown();
     return 0;
 }

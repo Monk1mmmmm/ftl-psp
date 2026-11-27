@@ -241,23 +241,55 @@ void drawSprites(TexHandle t, const Sprite* s, int n, bool linear) {
     sceGuTexFilter(linear ? GU_LINEAR : GU_NEAREST, linear ? GU_LINEAR : GU_NEAREST);
     sceGuTexFlush();
 
-    // Split into <=64 texel wide strips: the GE texture cache thrashes on wide sprites.
-    int verts = 0;
-    for (int i = 0; i < n; ++i) verts += 2 * (int((s[i].u1 - s[i].u0) / 64.0f) + 1 + 1);
-    TVtx* v = static_cast<TVtx*>(sceGuGetMemory(verts * sizeof(TVtx)));
-    int k = 0;
+    // Rotated/flipped sprites go through triangles; plain ones through GU_SPRITES split into
+    // <=64 texel wide strips (the GE texture cache thrashes on wide sprites).
+    int plain = 0, fancy = 0;
     for (int i = 0; i < n; ++i) {
-        const Sprite& sp = s[i];
-        float du = sp.u1 - sp.u0;
-        if (du <= 0.0f) continue;
-        float xPerU = sp.w / du;
-        for (float u = sp.u0; u < sp.u1 && k + 2 <= verts; u += 64.0f) {
-            float ue = u + 64.0f < sp.u1 ? u + 64.0f : sp.u1;
-            v[k++] = {u, sp.v0, sp.abgr, sp.x + (u - sp.u0) * xPerU, sp.y, 0.0f};
-            v[k++] = {ue, sp.v1, sp.abgr, sp.x + (ue - sp.u0) * xPerU, sp.y + sp.h, 0.0f};
-        }
+        if (s[i].rot || s[i].flipX) ++fancy;
+        else plain += 2 * (int((s[i].u1 - s[i].u0) / 64.0f) + 2);
     }
-    sceGuDrawArray(GU_SPRITES, GU_TEXTURE_32BITF | GU_COLOR_8888 | GU_VERTEX_32BITF | GU_TRANSFORM_2D, k, nullptr, v);
+    const int fmt = GU_TEXTURE_32BITF | GU_COLOR_8888 | GU_VERTEX_32BITF | GU_TRANSFORM_2D;
+    if (plain) {
+        TVtx* v = static_cast<TVtx*>(sceGuGetMemory(plain * sizeof(TVtx)));
+        int k = 0;
+        for (int i = 0; i < n; ++i) {
+            const Sprite& sp = s[i];
+            if (sp.rot || sp.flipX) continue;
+            float du = sp.u1 - sp.u0;
+            if (du <= 0.0f) continue;
+            float xPerU = sp.w / du;
+            for (float u = sp.u0; u < sp.u1 && k + 2 <= plain; u += 64.0f) {
+                float ue = u + 64.0f < sp.u1 ? u + 64.0f : sp.u1;
+                v[k++] = {u, sp.v0, sp.abgr, sp.x + (u - sp.u0) * xPerU, sp.y, 0.0f};
+                v[k++] = {ue, sp.v1, sp.abgr, sp.x + (ue - sp.u0) * xPerU, sp.y + sp.h, 0.0f};
+            }
+        }
+        if (k) sceGuDrawArray(GU_SPRITES, fmt, k, nullptr, v);
+    }
+    if (fancy) {
+        TVtx* v = static_cast<TVtx*>(sceGuGetMemory(fancy * 6 * sizeof(TVtx)));
+        int k = 0;
+        for (int i = 0; i < n; ++i) {
+            const Sprite& sp = s[i];
+            if (!(sp.rot || sp.flipX)) continue;
+            // texture corners in order TL, TR, BR, BL
+            float tu[4] = {sp.u0, sp.u1, sp.u1, sp.u0}, tv[4] = {sp.v0, sp.v0, sp.v1, sp.v1};
+            if (sp.flipX) {
+                float a = tu[0]; tu[0] = tu[1]; tu[1] = a;
+                a = tu[2]; tu[2] = tu[3]; tu[3] = a;
+            }
+            // screen corners TL, TR, BR, BL get texture corner (c - rot) mod 4
+            float sx[4] = {sp.x, sp.x + sp.w, sp.x + sp.w, sp.x}, sy[4] = {sp.y, sp.y, sp.y + sp.h, sp.y + sp.h};
+            TVtx c[4];
+            for (int j = 0; j < 4; ++j) {
+                int t = (j - sp.rot + 8) & 3;
+                c[j] = {tu[t], tv[t], sp.abgr, sx[j], sy[j], 0.0f};
+            }
+            v[k++] = c[0]; v[k++] = c[1]; v[k++] = c[2];
+            v[k++] = c[0]; v[k++] = c[2]; v[k++] = c[3];
+        }
+        sceGuDrawArray(GU_TRIANGLES, fmt, k, nullptr, v);
+    }
 }
 
 uint32_t freeMemBytes() {

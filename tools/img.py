@@ -49,7 +49,12 @@ def _resize_premul(im: Image.Image, size: tuple[int, int]) -> np.ndarray:
     """Resize RGBA image; returns premultiplied uint8 HxWx4."""
     pm = im.convert("RGBa")
     if pm.size != size:
-        pm = pm.resize(size, Image.Resampling.LANCZOS, reducing_gap=3.0)
+        fx, fy = pm.size[0] / size[0], pm.size[1] / size[1]
+        if fx == fy and fx.is_integer() and fx > 1:
+            # Exact integer reduction: box filter keeps pixel art crisp (icons at 0.5).
+            pm = pm.reduce(int(fx))
+        else:
+            pm = pm.resize(size, Image.Resampling.LANCZOS, reducing_gap=3.0)
     a = np.asarray(pm, dtype=np.uint8).copy()
     # RGBa mode is premultiplied; ensure rgb <= a after filtering
     a[..., :3] = np.minimum(a[..., :3], a[..., 3:4])
@@ -61,22 +66,39 @@ def scale_to(im: Image.Image, size: tuple[int, int]) -> np.ndarray:
     return _resize_premul(im, size)
 
 
+def _half_pixelart(im: Image.Image) -> np.ndarray:
+    """2:1 box reduction for pixel art; odd sizes are padded with 1 transparent px first."""
+    w, h = im.size
+    if w % 2 or h % 2:
+        padded = Image.new("RGBA", (w + w % 2, h + h % 2), (0, 0, 0, 0))
+        padded.paste(im, (0, 0))
+        im = padded
+    return _resize_premul(im, (im.size[0] // 2, im.size[1] // 2))
+
+
 def scale_image(im: Image.Image, scale: float, grid: tuple[int, int] | None = None) -> np.ndarray:
     """Scale to `scale`. With grid=(fw,fh) every animation frame is scaled to an
     integral size independently so frames stay on an exact grid without bleeding."""
     w, h = im.size
     if scale == 1.0:
         return _resize_premul(im, (w, h))
+    half = scale == 0.5
     if grid:
         fw, fh = grid
         cols, rows = max(1, w // fw), max(1, h // fh)
-        nfw, nfh = max(1, round(fw * scale)), max(1, round(fh * scale))
+        if half:
+            nfw, nfh = (fw + 1) // 2, (fh + 1) // 2
+        else:
+            nfw, nfh = max(1, round(fw * scale)), max(1, round(fh * scale))
         out = np.zeros((rows * nfh, cols * nfw, 4), np.uint8)
         for r in range(rows):
             for c in range(cols):
                 fr = im.crop((c * fw, r * fh, c * fw + fw, r * fh + fh))
-                out[r * nfh:(r + 1) * nfh, c * nfw:(c + 1) * nfw] = _resize_premul(fr, (nfw, nfh))
+                out[r * nfh:(r + 1) * nfh, c * nfw:(c + 1) * nfw] = (
+                    _half_pixelart(fr) if half else _resize_premul(fr, (nfw, nfh)))
         return out
+    if half:
+        return _half_pixelart(im)
     return _resize_premul(im, (max(1, round(w * scale)), max(1, round(h * scale))))
 
 

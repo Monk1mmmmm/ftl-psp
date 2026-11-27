@@ -67,7 +67,9 @@ tools/ (Python, runs on PC)            src/ (C++17, no exceptions/RTTI)
 
 ## 5. Key design problems (decide via prototypes)
 
-1. **Resolution / legibility.** World (ships, rooms, crew, projectiles) at 0.375 scale is fine
+1. **Resolution / legibility.** DECIDED (user, HW test): world art at 0.375; all UI art + small detailed
+   sprites (icons, buttons, crew, effects, weapons) converted at 0.5 via 2:1 box reduction and drawn at native
+   pixel size; text baked into art (e.g. FTL jump "ready" button) replaced by engine-drawn text. Original note: World (ships, rooms, crew, projectiles) at 0.375 scale is fine
    (35 px tile → ~13 px). UI text at 0.375 is unreadable. Plan: world rendered by scaling original
    coordinates; HUD/menus re-laid out natively for 480×272 with a custom small pixel font; optional
    zoom (hold trigger → 2× view on own/enemy ship). Prototype both before committing.

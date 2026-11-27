@@ -15,8 +15,15 @@ add_compile_options(-Wall -Wextra
 set(GAME_SRC
   src/main.cpp
   src/core/pak.cpp
+  src/core/xml.cpp
   src/gfx/debug_text.cpp
   src/gfx/texture.cpp
+  src/gfx/texture_cache.cpp
+  src/data/anims.cpp
+  src/data/blueprints.cpp
+  src/data/ship_layout.cpp
+  src/data/text_db.cpp
+  src/game/ship_view.cpp
 )
 
 if(PSP)
@@ -42,8 +49,11 @@ else()
   endif()
 
   enable_testing()
-  add_executable(unit_tests tests/test_main.cpp)
+  add_executable(unit_tests tests/test_main.cpp src/core/xml.cpp src/core/pak.cpp tests/test_platform_stub.cpp)
   target_include_directories(unit_tests PRIVATE src)
+  target_link_libraries(unit_tests PRIVATE ZLIB::ZLIB)
+  target_compile_options(unit_tests PRIVATE -fsanitize=address,undefined)
+  target_link_options(unit_tests PRIVATE -fsanitize=address,undefined)
   add_test(NAME unit_tests COMMAND unit_tests)
 
   set(FTLPSP_PYTHON "${CMAKE_SOURCE_DIR}/bin/python" CACHE FILEPATH "Python (venv) for tool tests")

@@ -34,8 +34,25 @@ EXCLUDE = [
     "fonts/ja/*",
     "fonts/zh-Hans/*",
 ]
+# Sprite sheets not declared via animSheet but drawn frame-by-frame by the engine.
+EXTRA_GRIDS = {
+    "img/effects/door_sheet.png": (35, 35),
+}
 # Per-path scale overrides, first match wins. (Filled as UI work decides.)
-SCALE_OVERRIDES: list[tuple[str, float]] = []
+# UI art is pixel art and unreadable at 0.375. It is drawn by the PSP-native UI
+# (not in world space), so convert it at 0.5: exact 2:1 box reduction keeps it crisp.
+# See docs/PROJECT_OUTLINE.md section 5.1.
+UI_SCALE = 0.5
+UI_DIRS = [
+    "img/icons/*", "img/buttons/*", "img/systemUI/*", "img/statusUI/*", "img/combatUI/*",
+    "img/upgradeUI/*", "img/customizeUI/*", "img/storeUI/*", "img/optionsUI/*", "img/scoreUI/*",
+    "img/achievements/*", "img/warnings/*", "img/numbers/*", "img/mouse/*", "img/ui_icons/*",
+    "img/wireUI/*", "img/tutorial/*", "img/map/*",
+    # Small detailed world sprites: drawn at native stored size by the renderer
+    # (slightly larger than world-proportional; legibility over exact scale).
+    "img/people/*", "img/effects/*", "img/weapons/*",
+]
+SCALE_OVERRIDES: list[tuple[str, float]] = [(p, UI_SCALE) for p in UI_DIRS]
 
 _worker_dat: FtlDat | None = None
 
@@ -64,6 +81,8 @@ def load_anim_grids(dat: FtlDat) -> dict[str, tuple[int, int]]:
             fh = re.search(r'\bfh="(\d+)"', attrs)
             if fw and fh:
                 grids["img/" + path] = (int(fw.group(1)), int(fh.group(1)))
+    for k, v in EXTRA_GRIDS.items():
+        grids.setdefault(k, v)
     return grids
 
 
