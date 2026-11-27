@@ -30,6 +30,7 @@ enum class Cmd : uint8_t {
     Hack,
     MindControl,
     Battery,
+    RoomAction,       // a = room id: move selected crew there, or select (cycle) crew in it
 };
 
 struct Command {

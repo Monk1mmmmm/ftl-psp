@@ -9,7 +9,7 @@ const char* cmdName(Cmd c) {
         "None", "TogglePause", "OpenMenu", "ToggleZoom", "SelectCrew", "SelectAllCrew", "Deselect", "MoveCrew",
         "PowerUp", "PowerDown", "ToggleWeapon", "ToggleDrone", "ToggleAutofire", "TargetRoom", "ToggleDoor",
         "OpenAllDoors", "CloseAllDoors", "ReturnToStations", "Jump", "Cloak", "TeleportSend", "Hack",
-        "MindControl", "Battery",
+        "MindControl", "Battery", "RoomAction",
     };
     unsigned i = unsigned(c);
     return i < sizeof kNames / sizeof kNames[0] ? kNames[i] : "?";
@@ -25,15 +25,14 @@ int TargetSet::hit(float px, float py) const {
 }
 
 int HybridInput::snap(const TargetSet& t, int dx, int dy) const {
-    // Nearest target whose center lies within a 60-degree-ish cone in the pressed direction.
-    // Score favors alignment: distance along axis + 2x perpendicular offset.
+    // D-pad moves between ROOMS only (predictable); crew and doors are reached with the
+    // nub or via room actions. Nearest room center in a cone around the pressed direction,
+    // score = distance along axis + 2x perpendicular offset.
     int best = -1;
     float bestScore = 1e9f;
-    const int cur = hover_;
     for (int i = 0; i < t.count; ++i) {
-        if (i == cur) continue;
         const Target& g = t.items[i];
-        if (cur >= 0 && g.kind != t.items[cur].kind && g.priority < t.items[cur].priority) continue;  // stay on layer
+        if (g.kind != TargetKind::Room || g.id == roomLock_) continue;
         float vx = g.cx() - cx_, vy = g.cy() - cy_;
         float along = vx * dx + vy * dy;
         float perp = fabsf(vx * dy - vy * dx);
@@ -51,12 +50,13 @@ void HybridInput::update(const plat::InputState& in, const TargetSet& targets, C
     using namespace plat;
     const bool L = in.held & BTN_L, R = in.held & BTN_R;
 
-    // Free cursor: quadratic response, max ~5 px/frame.
+    // Free cursor: quadratic response.
     float ax = in.ax / 127.0f, ay = in.ay / 127.0f;
-    cx_ += ax * fabsf(ax) * 5.0f;
-    cy_ += ay * fabsf(ay) * 5.0f;
+    if (ax != 0 || ay != 0) roomLock_ = -1;
+    cx_ += ax * fabsf(ax) * speed_;
+    cy_ += ay * fabsf(ay) * speed_;
 
-    // D-pad snap (with auto-repeat).
+    // D-pad snap between rooms (with auto-repeat).
     int dx = (in.held & BTN_RIGHT ? 1 : 0) - (in.held & BTN_LEFT ? 1 : 0);
     int dy = (in.held & BTN_DOWN ? 1 : 0) - (in.held & BTN_UP ? 1 : 0);
     bool dirPressed = in.pressed & (BTN_UP | BTN_DOWN | BTN_LEFT | BTN_RIGHT);
@@ -67,13 +67,21 @@ void HybridInput::update(const plat::InputState& in, const TargetSet& targets, C
         if (s >= 0) {
             cx_ = targets.items[s].cx();
             cy_ = targets.items[s].cy();
+            roomLock_ = targets.items[s].id;
         }
     }
     if (cx_ < 0) cx_ = 0;
     if (cy_ < 0) cy_ = 0;
     if (cx_ > kScreenW - 1) cx_ = kScreenW - 1;
     if (cy_ > kScreenH - 1) cy_ = kScreenH - 1;
-    hover_ = targets.hit(cx_, cy_);
+    hover_ = -1;
+    if (roomLock_ >= 0)
+        for (int i = 0; i < targets.count; ++i)
+            if (targets.items[i].kind == TargetKind::Room && targets.items[i].id == roomLock_) hover_ = i;
+    if (hover_ < 0) {
+        roomLock_ = -1;
+        hover_ = targets.hit(cx_, cy_);
+    }
     const Target* h = hover_ >= 0 ? &targets.items[hover_] : nullptr;
 
     // ---- Layered shortcuts (docs/controls.md) ----
@@ -81,9 +89,15 @@ void HybridInput::update(const plat::InputState& in, const TargetSet& targets, C
     static const uint32_t kDir[4] = {BTN_UP, BTN_RIGHT, BTN_DOWN, BTN_LEFT};
     const bool S = in.held & BTN_SELECT;
     // Select tap (pressed and released with nothing else) opens the menu.
-    if (in.pressed & BTN_SELECT) selectChord_ = false;
+    if (in.pressed & BTN_SELECT) {
+        selectDown_ = true;
+        selectChord_ = false;
+    }
     if (S && (in.pressed & ~BTN_SELECT)) selectChord_ = true;
-    if ((in.released & BTN_SELECT) && !selectChord_) out.push(Cmd::OpenMenu);
+    if (in.released & BTN_SELECT) {
+        if (selectDown_ && !selectChord_) out.push(Cmd::OpenMenu);
+        selectDown_ = false;
+    }
 
     if (S) {  // Select held: system power
         // System ids = data::SystemId: shields 0, engines 1, oxygen 2, medbay 5.
@@ -132,7 +146,7 @@ void HybridInput::update(const plat::InputState& in, const TargetSet& targets, C
     if (in.pressed & BTN_CROSS) {
         if (!h) out.push(Cmd::Deselect);
         else if (h->kind == TargetKind::Crew) out.push(Cmd::SelectCrew, h->id, 0);
-        else if (h->kind == TargetKind::Room) out.push(Cmd::MoveCrew, h->id);
+        else if (h->kind == TargetKind::Room) out.push(Cmd::RoomAction, h->id);  // move selected crew, else select crew in room
         else if (h->kind == TargetKind::Door) out.push(Cmd::ToggleDoor, h->id);
     }
     if (in.pressed & BTN_CIRCLE) out.push(Cmd::Deselect);

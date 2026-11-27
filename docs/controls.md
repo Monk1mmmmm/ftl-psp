@@ -7,12 +7,12 @@ Implementation: `src/ui/hybrid_input.cpp` → `ui::Cmd` commands (game logic nev
 | Button | Action |
 |---|---|
 | Nub | Free cursor |
-| D-pad | Snap cursor to nearest target in that direction (rooms, crew, doors, HUD buttons) |
-| ✕ | Click hovered: select crew / send selected crew to room / toggle door / press button; nothing hovered = deselect |
+| D-pad | Jump cursor to the next ROOM in that direction (rooms only, so it's predictable; nub reaches crew/doors) |
+| ✕ | On a room: move selected crew there, or (nothing selected) select crew in that room, repeated ✕ cycles. On crew: select. On door: open/close. Nothing hovered: deselect |
 | ○ | Cancel / deselect |
 | △ / □ | Power + / − on hovered system (room or power bar) |
 | Start | Pause |
-| Select (tap) | Ship menu (upgrades, crew, cargo) |
+| Select (tap) | Menu (resume, controls page, settings) |
 
 ## L held — crew
 | Button | Action |
@@ -47,3 +47,10 @@ Implementation: `src/ui/hybrid_input.cpp` → `ui::Cmd` commands (game logic nev
 | → / ← | Medbay (clonebay) + / − |
 
 Start + Select = quit (dev builds).
+
+## Help
+- Context hint bar at the bottom shows the actions available right now with button icons; holding a modifier
+  shows that layer. Toggle in Menu → Hint bar.
+- Menu → Controls lists every mapping with icons.
+- Menu → Cursor speed: slow / normal / fast (1.5 / 2.5 / 4 px per frame at full tilt). Saved to `settings.ini`.
+- Button icons are original pixel art generated in code (`src/gfx/button_icons.cpp`).

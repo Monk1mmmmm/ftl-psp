@@ -49,6 +49,7 @@ public:
     }
     bool selected(int crew) const { return crew >= 0 && crew < int(crew_.size()) && crew_[crew].selected; }
     void setHoverRoom(int roomId) { hoverRoom_ = roomId; }
+    int crewRoom(int crew) const { return crew >= 0 && crew < int(crew_.size()) ? crew_[crew].room : -1; }
 
     // Ship-local world origin is the layout grid origin minus offsets (see docs/formats/ship-layout.md).
     void draw(const View& v, gfx::QuadBatch& qb, float timeSec) const;

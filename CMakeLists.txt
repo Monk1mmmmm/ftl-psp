@@ -26,6 +26,8 @@ set(GAME_SRC
   src/data/text_db.cpp
   src/game/ship_view.cpp
   src/ui/hybrid_input.cpp
+  src/ui/settings.cpp
+  src/gfx/button_icons.cpp
 )
 
 if(PSP)

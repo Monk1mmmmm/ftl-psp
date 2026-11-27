@@ -1,0 +1,15 @@
+// User settings, persisted to <dataDir>/settings.ini (key=value lines).
+#pragma once
+
+namespace ui {
+
+struct Settings {
+    int cursorSpeed = 1;    // 0 slow, 1 normal, 2 fast
+    bool showHints = true;  // context hint bar with button icons
+
+    float cursorPxPerFrame() const { return cursorSpeed == 0 ? 1.5f : cursorSpeed == 2 ? 4.0f : 2.5f; }
+    bool load();
+    bool save() const;
+};
+
+}  // namespace ui

@@ -27,7 +27,9 @@
 #include "gfx/font.h"
 #include "gfx/texture.h"
 #include "gfx/texture_cache.h"
+#include "gfx/button_icons.h"
 #include "ui/hybrid_input.h"
+#include "ui/settings.h"
 #include "platform/platform.h"
 
 namespace {
@@ -176,7 +178,7 @@ struct ShipViewer {
     gfx::QuadBatch batch;
     plat::InputState in;
     int cur = 0, loaded = -1;
-    bool ok = false, zoom = false, shieldsOn = true, paused = false, wantNextMode = false;
+    bool ok = false, zoom = false, shieldsOn = true, paused = false;
     float panX = 0, panY = 0;
     uint64_t loadUs = 0;
     uint32_t fps = 0;
@@ -185,8 +187,15 @@ struct ShipViewer {
     ui::TargetSet targets;
     ui::CommandQueue cmds;
     game::View view;
-    gfx::Font* font = nullptr;
+    gfx::Font* font = nullptr;       // UI (12 bold)
+    gfx::Font* small = nullptr;      // hints (8)
+    gfx::ButtonIcons* icons = nullptr;
+    ui::Settings* settings = nullptr;
     char lastCmd[64] = "";
+    // Menu overlay
+    bool menuOpen = false, controlsOpen = false;
+    int menuSel = 0, controlsScroll = 0;
+    int wantMode = 0;  // dev: 1 textures, 2 fonts
 
     ShipViewer(core::Pak& p, data::Blueprints& b, data::AnimDb& a, data::TextDb& tx)
         : pak(p), bps(b), anims(a), text(tx), cache(p) {}
@@ -204,7 +213,10 @@ struct ShipViewer {
         plat::log("cmd %s", lastCmd);
         switch (c.type) {
             case ui::Cmd::TogglePause: paused = !paused; break;
-            case ui::Cmd::OpenMenu: wantNextMode = true; break;  // dev: no menu yet
+            case ui::Cmd::OpenMenu:
+                menuOpen = true;
+                menuSel = 0;
+                break;
             case ui::Cmd::ToggleZoom: zoom = !zoom; break;
             case ui::Cmd::SelectCrew:
                 if (!c.b)
@@ -221,6 +233,28 @@ struct ShipViewer {
                 for (int i = 0; i < ship.crewCount(); ++i)
                     if (ship.selected(i)) ship.moveCrew(i, c.a);
                 break;
+            case ui::Cmd::RoomAction: {
+                bool any = false;
+                for (int i = 0; i < ship.crewCount(); ++i) any |= ship.selected(i);
+                if (any) {
+                    for (int i = 0; i < ship.crewCount(); ++i)
+                        if (ship.selected(i)) ship.moveCrew(i, c.a);
+                    for (int i = 0; i < ship.crewCount(); ++i) ship.setSelected(i, false);
+                } else {
+                    // select next crew member in this room (cycles on repeated presses)
+                    static int lastPick = -1;
+                    int n = ship.crewCount(), pick = -1;
+                    for (int k = 1; k <= n && pick < 0; ++k) {
+                        int i = (lastPick + k + n) % n;
+                        if (ship.crewRoom(i) == c.a) pick = i;
+                    }
+                    if (pick >= 0) {
+                        ship.setSelected(pick, true);
+                        lastPick = pick;
+                    }
+                }
+                break;
+            }
             case ui::Cmd::ToggleDoor: ship.toggleDoor(c.a); break;
             case ui::Cmd::OpenAllDoors: ship.setAllDoors(true); break;
             case ui::Cmd::CloseAllDoors: ship.setAllDoors(false); break;
@@ -251,6 +285,11 @@ struct ShipViewer {
             loadUs = plat::timeUs() - t0;
             loaded = cur;
         }
+        if (menuOpen) {
+            updateMenu();
+            return;
+        }
+        input.setCursorSpeed(settings ? settings->cursorPxPerFrame() : 2.5f);
         computeView();
         targets.clear();
         if (ok) ship.addTargets(view, targets);
@@ -265,6 +304,136 @@ struct ShipViewer {
             ship.tick(1.0f / 60.0f);
         }
         ship.setShieldAlpha(shieldsOn ? 0.55f + 0.1f * sinf(t * 3) : 0);
+    }
+
+    static constexpr int kMenuItems = 6;
+
+    void updateMenu() {
+        using namespace plat;
+        if (controlsOpen) {
+            if (in.held & BTN_DOWN) controlsScroll += 2;
+            if (in.held & BTN_UP) controlsScroll -= 2;
+            if (controlsScroll < 0) controlsScroll = 0;
+            if (in.pressed & (BTN_CIRCLE | BTN_SELECT)) controlsOpen = false;
+            return;
+        }
+        if (in.pressed & BTN_DOWN) menuSel = (menuSel + 1) % kMenuItems;
+        if (in.pressed & BTN_UP) menuSel = (menuSel + kMenuItems - 1) % kMenuItems;
+        int dir = (in.pressed & BTN_RIGHT) ? 1 : (in.pressed & BTN_LEFT) ? -1 : 0;
+        bool act = in.pressed & BTN_CROSS;
+        if (in.pressed & (BTN_CIRCLE | BTN_SELECT | BTN_START)) menuOpen = false;
+        switch (menuSel) {
+            case 0: if (act) menuOpen = false; break;
+            case 1: if (act) { controlsOpen = true; controlsScroll = 0; } break;
+            case 2:
+                if (dir || act) {
+                    settings->cursorSpeed = (settings->cursorSpeed + (dir ? dir : 1) + 3) % 3;
+                    settings->save();
+                }
+                break;
+            case 3:
+                if (dir || act) {
+                    settings->showHints = !settings->showHints;
+                    settings->save();
+                }
+                break;
+            case 4: if (act) { wantMode = 1; menuOpen = false; } break;
+            case 5: if (act) { wantMode = 2; menuOpen = false; } break;
+        }
+    }
+
+    // Context-sensitive hint line (rich text with button icons).
+    void hintText(char* out, size_t n) const {
+        using namespace plat;
+        const bool L = in.held & BTN_L, R = in.held & BTN_R, S = in.held & BTN_SELECT;
+        if (S) { snprintf(out, n, "{TRI}{X} Shields  {SQ}{O} Engines  {UPDOWN} Oxygen  {LEFTRIGHT} Medbay"); return; }
+        if (L && R) { snprintf(out, n, "{X} Jump  {SQ}{O} Open/close doors  {TRI} Stations  {UP}Cloak {DOWN}Teleport {LEFT}Hack {RIGHT}Mind"); return; }
+        if (R) { snprintf(out, n, "{X}{O}{SQ}{TRI} Weapons 1-4  {UP}{RIGHT}{DOWN} Drones  {LEFT} Autofire  {START} Zoom"); return; }
+        if (L) { snprintf(out, n, "{X}{O}{SQ}{TRI} Crew 1-4  {DPAD} Crew 5-8  {START} All crew"); return; }
+        int h = input.hovered();
+        bool anySel = false;
+        for (int i = 0; i < ship.crewCount(); ++i) anySel |= ship.selected(i);
+        const char* tail = "  {L}{R} More  {SELECT} Menu";
+        if (h < 0) { snprintf(out, n, "{NUB} Cursor  {DPAD} Rooms  {START} Pause%s", tail); return; }
+        const ui::Target& t = targets.items[h];
+        switch (t.kind) {
+            case ui::TargetKind::Crew: snprintf(out, n, "{X} Select crew  {O} Deselect%s", tail); return;
+            case ui::TargetKind::Door: snprintf(out, n, "{X} Open/close door%s", tail); return;
+            case ui::TargetKind::Room:
+                if (anySel) snprintf(out, n, "{X} Move crew here  {O} Deselect%s", tail);
+                else if (t.sysId >= 0) snprintf(out, n, "{X} Select crew in room  {TRI}{SQ} Power +/-%s", tail);
+                else snprintf(out, n, "{X} Select crew in room  {DPAD} Rooms%s", tail);
+                return;
+            default: snprintf(out, n, "%s", tail + 2); return;
+        }
+    }
+
+    void drawMenu() {
+        const uint32_t white = rgba(240, 240, 240), dim = rgba(150, 155, 170), hi = rgba(255, 200, 60);
+        batch.rect(0, 0, plat::kScreenW, plat::kScreenH, rgba(0, 0, 0, controlsOpen ? 235 : 170));
+        batch.flush();
+        if (controlsOpen) {
+            drawControls();
+            return;
+        }
+        static const char* kSpeed[3] = {"Slow", "Normal", "Fast"};
+        char items[kMenuItems][48];
+        snprintf(items[0], 48, "Resume");
+        snprintf(items[1], 48, "Controls");
+        snprintf(items[2], 48, "Cursor speed: %s", kSpeed[settings->cursorSpeed]);
+        snprintf(items[3], 48, "Hint bar: %s", settings->showHints ? "On" : "Off");
+        snprintf(items[4], 48, "Dev: texture viewer");
+        snprintf(items[5], 48, "Dev: font viewer");
+        int y = 60;
+        font->draw(160, 30, "MENU", hi);
+        for (int i = 0; i < kMenuItems; ++i) {
+            font->draw(160, float(y), items[i], i == menuSel ? hi : white);
+            if (i == menuSel) icons->draw("RIGHT", 5, 144, float(y + 3));
+            y += font->lineHeight() + 2;
+        }
+        icons->drawRich(*small, 120, 240, "{UPDOWN} Choose  {LEFTRIGHT}{X} Change  {O} Back", dim);
+    }
+
+    void drawControls() {
+        static const char* kLines[] = {
+            "#BASIC",
+            "{NUB} Move cursor",
+            "{DPAD} Jump cursor between rooms",
+            "{X} Select crew / move crew to room / open-close door",
+            "{O} Cancel, deselect",
+            "{TRI} {SQ} Power +/- on hovered system",
+            "{START} Pause     {SELECT} Menu (tap)",
+            "#CREW (HOLD {L})",
+            "{L}+{X}{O}{SQ}{TRI} Select crew 1-4",
+            "{L}+{DPAD} Select crew 5-8     {L}+{START} Select all",
+            "#WEAPONS (HOLD {R})",
+            "{R}+{X}{O}{SQ}{TRI} Weapon 1-4",
+            "{R}+{UP}{RIGHT}{DOWN} Drone 1-3     {R}+{LEFT} Autofire",
+            "{R}+{START} Zoom",
+            "#SHIP (HOLD {L}+{R})",
+            "{X} FTL jump     {TRI} Return to stations",
+            "{SQ} Open all doors     {O} Close all doors",
+            "{UP} Cloak  {DOWN} Teleport  {LEFT} Hack  {RIGHT} Mind control",
+            "{START} Battery",
+            "#POWER (HOLD {SELECT})",
+            "{TRI} {X} Shields +/-     {SQ} {O} Engines +/-",
+            "{UPDOWN} Oxygen +/-     {LEFTRIGHT} Medbay +/-",
+        };
+        const uint32_t white = rgba(240, 240, 240), hi = rgba(255, 200, 60), dim = rgba(150, 155, 170);
+        float y = 8 - controlsScroll;
+        for (const char* l : kLines) {
+            if (l[0] == '#') {
+                y += 4;
+                icons->drawRich(*font, 12, y, l + 1, hi);
+                y += font->lineHeight();
+            } else {
+                icons->drawRich(*small, 20, y, l, white);
+                y += small->lineHeight() - 3;
+            }
+        }
+        batch.rect(0, 256, plat::kScreenW, 16, rgba(0, 0, 0, 220));
+        batch.flush();
+        icons->drawRich(*small, 160, 256, "{UPDOWN} Scroll   {O} Back", dim);
     }
 
     void draw() {
@@ -285,8 +454,15 @@ struct ShipViewer {
                             unsigned(cache.bytes() / 1024), unsigned(loadUs / 1000),
                             unsigned(plat::freeMemBytes() / 1024), unsigned(fps), ok ? "" : "LOAD FAILED");
         }
-        gfx::debugTextf(batch, 4, 262, rgba(150, 150, 160), 1, "SEL+L/R SHIP  SEL TAP NEXT SCREEN  LAST: %s", lastCmd);
+        gfx::debugTextf(batch, 300, 23, rgba(120, 125, 140), 1, "DEV: SEL+L/R SHIP  %s", lastCmd);
         batch.flush();
+        if (settings && settings->showHints && !menuOpen && small && icons) {
+            char hint[256];
+            hintText(hint, sizeof hint);
+            batch.rect(0, plat::kScreenH - 16, plat::kScreenW, 16, rgba(0, 0, 0, 190));
+            batch.flush();
+            icons->drawRich(*small, 4, plat::kScreenH - 17, hint, rgba(225, 225, 230));
+        }
         if (font && font->valid()) {
             if (paused) {
                 const char* p = "PAUSED";
@@ -296,7 +472,9 @@ struct ShipViewer {
                 font->draw(float(plat::kScreenW / 2 - w / 2), 30, p, rgba(255, 255, 255));
             }
         }
-        if (const gfx::Texture* cur = cache.get("img/mouse/pointerValid.png")) {
+        if (menuOpen) {
+            drawMenu();
+        } else if (const gfx::Texture* cur = cache.get("img/mouse/pointerValid.png")) {
             plat::Sprite sp{floorf(input.cursorX()), floorf(input.cursorY()), float(cur->w), float(cur->h), 0, 0,
                             float(cur->w), float(cur->h), 0xFFFFFFFF};
             plat::drawSprites(cur->handle, &sp, 1, false);
@@ -388,9 +566,17 @@ int main(int, char**) {
 
     static Viewer tv(pak);
     static ShipViewer sv(pak, bps, anims, text);
-    static gfx::Font uiFont;
+    static gfx::Font uiFont, smallFont;
+    static gfx::ButtonIcons icons;
+    static ui::Settings settings;
     uiFont.load(pak, "fonts/JustinFont12Bold.font");
+    smallFont.load(pak, "fonts/JustinFont8.font");
+    icons.init();
+    settings.load();
     sv.font = &uiFont;
+    sv.small = &smallFont;
+    sv.icons = &icons;
+    sv.settings = &settings;
     static FontViewer fv;
     int mode = 0;  // 0 ship, 1 textures, 2 fonts
     if (!tv.init()) plat::log("texture viewer: no textures");
@@ -401,10 +587,10 @@ int main(int, char**) {
     while (!plat::shouldQuit()) {
         plat::pollInput(in);
         if ((in.held & plat::BTN_START) && (in.held & plat::BTN_SELECT)) break;
-        if (mode != 0 && (in.pressed & plat::BTN_SELECT)) mode = (mode + 1) % 3;
-        if (mode == 0 && sv.wantNextMode) {
-            sv.wantNextMode = false;
-            mode = 1;
+        if (mode != 0 && (in.pressed & plat::BTN_SELECT)) mode = 0;  // dev screens: Select returns
+        if (mode == 0 && sv.wantMode) {
+            mode = sv.wantMode;
+            sv.wantMode = 0;
         }
         if (mode == 1) {
             tv.in = in;

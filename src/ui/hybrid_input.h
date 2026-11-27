@@ -44,6 +44,7 @@ public:
     float cursorY() const { return cy_; }
     int hovered() const { return hover_; }  // index into targets, -1 none
     void setCursor(float x, float y) { cx_ = x; cy_ = y; }
+    void setCursorSpeed(float pxPerFrame) { speed_ = pxPerFrame; }
 
 private:
     int snap(const TargetSet& t, int dx, int dy) const;
@@ -51,7 +52,10 @@ private:
     float cx_ = plat::kScreenW / 2, cy_ = plat::kScreenH / 2;
     int hover_ = -1;
     int repeatFrames_ = 0;
+    bool selectDown_ = false;   // saw the Select press (ignore releases of presses made elsewhere)
     bool selectChord_ = false;  // Select was used as a modifier during this hold
+    int roomLock_ = -1;         // D-pad focus: room id stays hovered until the nub moves
+    float speed_ = 2.5f;
 };
 
 }  // namespace ui
