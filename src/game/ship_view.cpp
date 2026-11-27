@@ -2,6 +2,7 @@
 
 #include <math.h>
 #include <stdio.h>
+#include <string.h>
 
 #include "data/anims.h"
 #include "platform/platform.h"
@@ -21,10 +22,12 @@ const uint32_t kWall = rgba(0, 0, 0);
 const data::SystemId kCrewOrder[] = {data::SYS_PILOT, data::SYS_ENGINES, data::SYS_WEAPONS, data::SYS_SHIELDS};
 }  // namespace
 
-bool ShipView::load(const core::Pak& pak, const data::AnimDb& anims, const data::ShipBlueprint& bp, gfx::TextureCache& tc) {
+bool ShipView::load(const core::Pak& pak, const data::AnimDb& anims, const data::Blueprints& bps,
+                    const data::ShipBlueprint& bp, gfx::TextureCache& tc) {
     bp_ = &bp;
     roomGfx_.clear();
     crew_.clear();
+    weapons_.clear();
     if (!data::loadShipLayout(pak, bp.layout.c_str(), layout_)) return false;
 
     char path[128];
@@ -38,6 +41,24 @@ bool ShipView::load(const core::Pak& pak, const data::AnimDb& anims, const data:
     snprintf(path, sizeof path, "img/ship/%s_floor.png", bp.img.c_str());
     floor_ = tc.get(path);
     doorSheet_ = tc.get("img/effects/door_sheet.png");
+    snprintf(path, sizeof path, "img/ship/%s_shields1.png", bp.img.c_str());
+    shields_ = tc.get(path);
+
+    // Weapons: blueprint weaponList order -> mount index.
+    for (size_t i = 0; i < bp.weapons.size() && int(i) < layout_.mountCount; ++i) {
+        const data::WeaponBlueprint* wb = bps.weapon(bp.weapons[i].c_str());
+        const data::WeaponAnim* wa = wb ? anims.weaponAnim(wb->weaponArt.c_str()) : nullptr;
+        const data::AnimSheet* sh = wa ? anims.sheet(wa->sheet.c_str()) : nullptr;
+        const gfx::Texture* t = sh ? tc.get(sh->path.c_str()) : nullptr;
+        if (!t || !sh->fw || !sh->fh) continue;
+        WeaponGfx g;
+        g.tex = t;
+        g.cols = t->origW / sh->fw;
+        g.rows = t->origH / sh->fh;
+        g.anim = *wa;
+        g.mount = layout_.mounts[i];
+        weapons_.push_back(g);
+    }
 
     roomGfx_.resize(layout_.roomCount);
     for (const data::ShipSystemDef& s : bp.systems) {
@@ -55,43 +76,58 @@ bool ShipView::load(const core::Pak& pak, const data::AnimDb& anims, const data:
         }
     }
 
-    // Crew: one per slot, manned stations first, then remaining rooms.
-    std::vector<int> roomOrder;
-    for (data::SystemId sid : kCrewOrder)
-        if (const data::ShipSystemDef* s = bp.system(sid))
-            if (s->start && layout_.room(s->room)) roomOrder.push_back(s->room);
-    for (int i = 0; i < layout_.roomCount; ++i) {
-        bool have = false;
-        for (int r : roomOrder) have |= (r == layout_.rooms[i].id);
-        if (!have) roomOrder.push_back(layout_.rooms[i].id);
-    }
-    std::vector<int> used(layout_.roomCount, 0);
-    for (size_t c = 0; c < bp.crewClasses.size() && !roomOrder.empty(); ++c) {
-        const std::string& race = bp.crewClasses[c];
-        const data::Room* room = layout_.room(roomOrder[c % roomOrder.size()]);
-        int idx = int(room - layout_.rooms);
-        int slot = used[idx]++;
-        if (slot >= room->w * room->h) continue;
-        CrewGfx g;
+    // Crew placement (placeholder rule, see docs/mechanics/ship-rendering.md): the first crew members man
+    // pilot/engines/weapons/shields at their station slot facing the console; the rest stand in other rooms.
+    auto makeCrew = [&](const std::string& race, const char* action, char dir, float wx, float wy) {
+        static const char* kDirName[] = {"down", "up", "left", "right"};
+        int di = dir == 'u' ? 1 : dir == 'l' ? 2 : dir == 'r' ? 3 : 0;
         char an[64];
-        snprintf(an, sizeof an, "%s_walk_down", race.c_str());
+        snprintf(an, sizeof an, "%s_%s_%s", race.c_str(), action, kDirName[di]);
         const data::Anim* a = anims.anim(an);
+        if (!a) {
+            snprintf(an, sizeof an, "%s_walk_%s", race.c_str(), kDirName[di]);
+            a = anims.anim(an);
+        }
         if (!a) a = anims.anim("human_walk_down");
         const data::AnimSheet* sh = a ? anims.sheet(a->sheet.c_str()) : nullptr;
-        if (!sh) continue;
-        g.tex = tc.get(sh->path.c_str());
-        if (!g.tex) continue;
-        g.cols = sh->fw ? g.tex->origW / sh->fw : 1;
-        g.rows = sh->fh ? g.tex->origH / sh->fh : 1;
+        const gfx::Texture* t = sh ? tc.get(sh->path.c_str()) : nullptr;
+        if (!t) return;
+        CrewGfx g;
+        g.tex = t;
+        g.cols = sh->fw ? t->origW / sh->fw : 1;
+        g.rows = sh->fh ? t->origH / sh->fh : 1;
         g.animX = a->x;
         g.animY = a->y;
-        g.animLen = a->length;
+        g.animLen = strcmp(action, "type") == 0 ? a->length : 1;  // idle walkers hold frame 0
         g.animTime = a->time;
-        int tx = room->x + slot % room->w, ty = room->y + slot / room->w;
-        g.wx = gridX() + (tx + 0.5f) * data::kTile;
-        g.wy = gridY() + (ty + 0.5f) * data::kTile;
+        g.wx = wx;
+        g.wy = wy;
         crew_.push_back(g);
-        plat::log("  crew %s room %d at %.0f,%.0f sheet %dx%d", race.c_str(), room->id, g.wx, g.wy, g.cols, g.rows);
+    };
+    auto tileCenter = [&](const data::Room* r, int slot, float& wx, float& wy) {
+        int tx = r->x + slot % r->w, ty = r->y + slot / r->w;
+        wx = gridX() + (tx + 0.5f) * data::kTile;
+        wy = gridY() + (ty + 0.5f) * data::kTile;
+    };
+    std::vector<int> used(layout_.roomCount, 0);
+    size_t c = 0;
+    for (data::SystemId sid : kCrewOrder) {
+        if (c >= bp.crewClasses.size()) break;
+        const data::ShipSystemDef* s = bp.system(sid);
+        const data::Room* r = s && s->start ? layout_.room(s->room) : nullptr;
+        if (!r) continue;
+        int slot = s->slot >= 0 && s->slot < r->w * r->h ? s->slot : 0;
+        float wx, wy;
+        tileCenter(r, slot, wx, wy);
+        makeCrew(bp.crewClasses[c++], "type", s->slotDir ? s->slotDir : 'd', wx, wy);
+        used[r - layout_.rooms] = r->w * r->h;  // keep station rooms to one crew for now
+    }
+    for (int i = 0; c < bp.crewClasses.size() && i < layout_.roomCount; ++i) {
+        const data::Room* r = &layout_.rooms[i];
+        if (used[i] >= r->w * r->h) continue;
+        float wx, wy;
+        tileCenter(r, used[i]++, wx, wy);
+        makeCrew(bp.crewClasses[c++], "walk", 'd', wx, wy);
     }
     plat::log("ship %s: %d rooms, %d doors, %u crew, tex %u KB", bp.name.c_str(), layout_.roomCount, layout_.doorCount,
               unsigned(crew_.size()), unsigned(tc.bytes() / 1024));
@@ -111,9 +147,43 @@ void ShipView::drawTex(const gfx::Texture* t, const View& v, float wx, float wy,
     plat::drawSprites(t->handle, &s, 1, true);
 }
 
+void ShipView::drawWeapons(const View& v) const {
+    // Weapon art is vertical (barrel up). rotate=true turns it 90 deg clockwise (barrel right);
+    // mirror flips it across the barrel axis. mountPoint (art px) is placed on the mount (hull px).
+    // UNVERIFIED: anchor/mirror conventions, see docs/mechanics/ship-rendering.md.
+    const float k = v.scale >= 0.7f ? 2.0f : 1.0f;
+    for (const WeaponGfx& w : weapons_) {
+        const float fu = float(w.tex->w) / w.cols, fv = float(w.tex->h) / w.rows;
+        const float artW = float(w.tex->origW) / w.cols, artH = float(w.tex->origH) / w.rows;
+        const float px = fu / artW * k, py = fv / artH * k;  // screen px per art px (crisp native size)
+        int col = w.anim.x, row = w.rows - 1 - w.anim.y;
+        float mx = float(w.anim.mountX), my = float(w.anim.mountY);
+        if (w.mount.mirror) mx = artW - mx;
+        float sw = artW * px, sh = artH * py;  // unrotated screen size
+        plat::Sprite s{0, 0, sw, sh, col * fu, row * fv, (col + 1) * fu, (row + 1) * fv, 0xFFFFFFFF};
+        s.flipX = w.mount.mirror;
+        float ax = mx * px, ay = my * py;  // anchor inside unrotated sprite
+        if (w.mount.rotate) {
+            s.rot = 1;
+            s.w = sh;
+            s.h = sw;
+            float rx = sh - ay, ry = ax;  // clockwise: (x,y) -> (H - y, x)
+            ax = rx;
+            ay = ry;
+        }
+        float hx = gridX() + layout_.imgX + w.mount.x, hy = gridY() + layout_.imgY + w.mount.y;
+        s.x = floorf(v.sx(hx) - ax + 0.5f);
+        s.y = floorf(v.sy(hy) - ay + 0.5f);
+        plat::drawSprites(w.tex->handle, &s, 1, false);
+    }
+}
+
 void ShipView::draw(const View& v, gfx::QuadBatch& qb, float timeSec) const {
     const float gx = gridX(), gy = gridY();
     drawTex(hull_, v, gx + layout_.imgX, gy + layout_.imgY);
+    // Deployed (powered) state, drawn over the hull. Unpowered weapons retract along `slide`
+    // under the hull (UNVERIFIED distance) - handled when power exists.
+    drawWeapons(v);
     drawTex(floor_, v, gx + layout_.imgX + layout_.floorX, gy + layout_.imgY + layout_.floorY);
 
     // Room floors + tile grid.
@@ -151,11 +221,12 @@ void ShipView::draw(const View& v, gfx::QuadBatch& qb, float timeSec) const {
         const float fu = doorSheet_->w / 5.0f, fv = doorSheet_->h / 5.0f;
         plat::Sprite sp[data::kMaxDoors];
         int n = 0;
+        int frame = int(doorOpen_ * 4.0f + 0.5f);
         for (int i = 0; i < layout_.doorCount; ++i) {
             const data::Door& d = layout_.doors[i];
             float wx = gx + d.x * data::kTile, wy = gy + d.y * data::kTile;
             plat::Sprite& s = sp[n++];
-            s = plat::Sprite{0, 0, T, T, 0, 0, fu, fv, 0xFFFFFFFF};
+            s = plat::Sprite{0, 0, T, T, frame * fu, 0, (frame + 1) * fu, fv, 0xFFFFFFFF};
             if (d.vertical) {  // on left edge of tile: centered on x
                 s.x = v.sx(wx) - T / 2;
                 s.y = v.sy(wy);
@@ -197,6 +268,16 @@ void ShipView::draw(const View& v, gfx::QuadBatch& qb, float timeSec) const {
         plat::Sprite s{floorf(v.sx(c.wx) - w / 2 + 0.5f), floorf(v.sy(c.wy) - h / 2 + 0.5f), w, h,
                        col * fu, row * fv, (col + 1) * fu, (row + 1) * fv, 0xFFFFFFFF};
         plat::drawSprites(c.tex->handle, &s, 1, false);
+    }
+
+    // Shield bubble: ellipse image centered on room bounds center + ELLIPSE offset (UNVERIFIED).
+    if (shields_ && shieldAlpha_ > 0.0f) {
+        int x0, y0, x1, y1;
+        layout_.roomBounds(x0, y0, x1, y1);
+        float cx = gx + (x0 + x1) * 0.5f * data::kTile + layout_.ellipseX;
+        float cy = gy + (y0 + y1) * 0.5f * data::kTile + layout_.ellipseY;
+        int a = int(shieldAlpha_ * 255);
+        drawTex(shields_, v, cx - shields_->origW * 0.5f, cy - shields_->origH * 0.5f, uint32_t(a * 0x01010101u));
     }
 }
 

@@ -27,6 +27,12 @@ struct ShipSystemDef {
     int maxPower = 0;     // "max" attribute if present
     bool start = false;   // installed at start
     std::string img;      // interior image name, e.g. "room_pilot" (may be empty)
+    int slot = -1;        // station tile index in room (row-major), -1 = default
+    char slotDir = 0;     // 'u','d','l','r', 0 = default
+};
+
+struct WeaponBlueprint {
+    std::string name, type, weaponArt;
 };
 
 struct ShipBlueprint {
@@ -49,12 +55,14 @@ public:
     // Loads ship blueprints from the standard data files (later files override by name).
     bool load(const core::Pak& pak);
     const ShipBlueprint* ship(const char* name) const;
+    const WeaponBlueprint* weapon(const char* name) const;
     // Player ship names in stable order (base game, then AE variants).
     const std::vector<std::string>& playerShips() const { return playerShips_; }
 
 private:
     void parseShip(const core::XmlNode* n);
     std::unordered_map<std::string, ShipBlueprint> ships_;
+    std::unordered_map<std::string, WeaponBlueprint> weapons_;
     std::vector<std::string> playerShips_;
 };
 

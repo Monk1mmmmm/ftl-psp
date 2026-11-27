@@ -4,6 +4,7 @@
 #include <string>
 #include <vector>
 
+#include "data/anims.h"
 #include "data/blueprints.h"
 #include "data/ship_layout.h"
 #include "gfx/debug_text.h"
@@ -28,7 +29,12 @@ struct CrewDraw {
 
 class ShipView {
 public:
-    bool load(const core::Pak& pak, const data::AnimDb& anims, const data::ShipBlueprint& bp, gfx::TextureCache& tc);
+    bool load(const core::Pak& pak, const data::AnimDb& anims, const data::Blueprints& bps, const data::ShipBlueprint& bp,
+              gfx::TextureCache& tc);
+
+    // Debug/visual state until the sim drives these.
+    void setDoorOpen(float t) { doorOpen_ = t; }        // 0 closed .. 1 open (all doors)
+    void setShieldAlpha(float a) { shieldAlpha_ = a; }  // 0 hidden
 
     // Ship-local world origin is the layout grid origin minus offsets (see docs/formats/ship-layout.md).
     void draw(const View& v, gfx::QuadBatch& qb, float timeSec) const;
@@ -53,6 +59,14 @@ private:
         float wx = 0, wy = 0;  // world center
     };
 
+    struct WeaponGfx {
+        const gfx::Texture* tex = nullptr;
+        int cols = 1, rows = 1;
+        data::WeaponAnim anim;
+        data::Mount mount;
+    };
+    void drawWeapons(const View& v) const;
+
     float gridX() const { return float(layout_.xOffset * data::kTile); }
     float gridY() const { return float(layout_.yOffset * data::kTile); }
     void drawTex(const gfx::Texture* t, const View& v, float wx, float wy, uint32_t tint = 0xFFFFFFFF) const;
@@ -62,6 +76,9 @@ private:
     const gfx::Texture* hull_ = nullptr;
     const gfx::Texture* floor_ = nullptr;
     const gfx::Texture* doorSheet_ = nullptr;
+    const gfx::Texture* shields_ = nullptr;
+    std::vector<WeaponGfx> weapons_;
+    float doorOpen_ = 0.0f, shieldAlpha_ = 0.0f;
     std::vector<RoomGfx> roomGfx_;  // parallel to layout_.rooms
     std::vector<CrewGfx> crew_;
 };

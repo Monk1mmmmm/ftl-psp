@@ -1,7 +1,7 @@
 // Dev apps: ship viewer (default) and PAK texture viewer. SELECT switches.
 //
 // Ship viewer:
-//   L/R prev/next player ship, Triangle zoom, Nub pan, Cross reset
+//   L/R prev/next player ship, Triangle zoom, Circle doors, Square shields, Nub pan, Cross reset
 //
 // Texture viewer:
 //   L/R        prev/next texture (hold to scroll)
@@ -11,6 +11,7 @@
 //   Circle     filter linear/nearest
 //   Nub        pan    Cross: reset pan
 //   Start+Select quit
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -173,7 +174,8 @@ struct ShipViewer {
     gfx::QuadBatch batch;
     plat::InputState in;
     int cur = 0, loaded = -1;
-    bool ok = false, zoom = false;
+    bool ok = false, zoom = false, doorsOpen = false, shieldsOn = true;
+    float doorT = 0;
     float panX = 0, panY = 0;
     uint64_t loadUs = 0;
     uint32_t fps = 0;
@@ -189,6 +191,12 @@ struct ShipViewer {
         if (in.pressed & plat::BTN_L) cur = (cur + n - 1) % n;
         if (in.pressed & plat::BTN_TRIANGLE) zoom = !zoom;
         if (in.pressed & plat::BTN_CROSS) panX = panY = 0;
+        if (in.pressed & plat::BTN_CIRCLE) doorsOpen = !doorsOpen;
+        if (in.pressed & plat::BTN_SQUARE) shieldsOn = !shieldsOn;
+        doorT += (doorsOpen ? 1 : -1) / 15.0f;  // ~0.25 s
+        doorT = doorT < 0 ? 0 : doorT > 1 ? 1 : doorT;
+        ship.setDoorOpen(doorT);
+        ship.setShieldAlpha(shieldsOn ? 0.55f + 0.1f * sinf(t * 3) : 0);
         panX -= in.ax / 24.0f;
         panY -= in.ay / 24.0f;
         t += 1.0f / 60.0f;
@@ -197,7 +205,7 @@ struct ShipViewer {
             cache.trim(8u << 20);
             uint64_t t0 = plat::timeUs();
             const data::ShipBlueprint* bp = bps.ship(bps.playerShips()[cur].c_str());
-            ok = bp && ship.load(pak, anims, *bp, cache);
+            ok = bp && ship.load(pak, anims, bps, *bp, cache);
             loadUs = plat::timeUs() - t0;
             loaded = cur;
         }
@@ -229,7 +237,7 @@ struct ShipViewer {
                             unsigned(cache.bytes() / 1024), unsigned(loadUs / 1000),
                             unsigned(plat::freeMemBytes() / 1024), unsigned(fps), ok ? "" : "LOAD FAILED");
         }
-        gfx::debugText(batch, 4, 262, "L/R SHIP  TRI ZOOM  NUB PAN  SELECT TEXTURES", rgba(150, 150, 160), 1);
+        gfx::debugText(batch, 4, 262, "L/R SHIP  TRI ZOOM  O DOORS  SQ SHIELDS  NUB PAN  SELECT TEXTURES", rgba(150, 150, 160), 1);
         batch.flush();
         plat::endFrame();
     }

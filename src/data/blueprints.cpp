@@ -70,6 +70,11 @@ void Blueprints::parseShip(const core::XmlNode* n) {
             d.maxPower = s->attrInt("max");
             d.start = s->attrBool("start", true);
             d.img = str(s->attr("img"));
+            if (const core::XmlNode* sl2 = s->first("slot")) {
+                d.slot = sl2->childInt("number", -1);
+                const char* dir = sl2->childText("direction");
+                if (dir && *dir) d.slotDir = dir[0];
+            }
             b.systems.push_back(d);
         }
     }
@@ -105,10 +110,23 @@ bool Blueprints::load(const core::Pak& pak) {
         if (!doc.load(pak, f)) continue;
         const core::XmlNode* r = doc.ftl();
         for (const core::XmlNode* n = r->first("shipBlueprint"); n; n = n->nextNamed("shipBlueprint")) parseShip(n);
+        for (const core::XmlNode* n = r->first("weaponBlueprint"); n; n = n->nextNamed("weaponBlueprint")) {
+            WeaponBlueprint w;
+            w.name = str(n->attr("name"));
+            w.type = str(n->childText("type"));
+            w.weaponArt = str(n->childText("weaponArt"));
+            if (!w.name.empty()) weapons_[w.name] = w;
+        }
     }
     std::sort(playerShips_.begin(), playerShips_.end());
-    plat::log("blueprints: %u ships, %u player ships", unsigned(ships_.size()), unsigned(playerShips_.size()));
+    plat::log("blueprints: %u ships (%u player), %u weapons", unsigned(ships_.size()), unsigned(playerShips_.size()),
+              unsigned(weapons_.size()));
     return !ships_.empty();
+}
+
+const WeaponBlueprint* Blueprints::weapon(const char* name) const {
+    auto it = weapons_.find(name);
+    return it == weapons_.end() ? nullptr : &it->second;
 }
 
 const ShipBlueprint* Blueprints::ship(const char* name) const {
