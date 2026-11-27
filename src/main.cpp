@@ -177,6 +177,11 @@ struct ShipViewer {
     gfx::TextureCache cache;
     game::ShipView ship;  // rendering
     game::Ship sim;       // simulation
+    game::ShipView enemyView;
+    game::Ship enemy;
+    game::View eview;
+    int enemyCur = 0, enemyLoaded = -1;
+    bool enemyOk = false;
     ui::PowerHud power;
     gfx::QuadBatch batch;
     plat::InputState in;
@@ -212,12 +217,24 @@ struct ShipViewer {
     ShipViewer(core::Pak& p, data::Blueprints& b, data::AnimDb& a, data::TextDb& tx)
         : pak(p), bps(b), anims(a), text(tx), cache(p) {}
 
+    // Combat layout (PSP): player ship centered in the left ~62% of the screen, enemy ship in a
+    // panel on the right. Both at world scale 0.375 (PC layout scaled), zoom doubles the player view.
+    static constexpr int kEnemyPanelX = 300, kEnemyPanelY = 24, kEnemyPanelW = 176, kEnemyPanelH = 196;
     void computeView() {
         view.scale = zoom ? 0.75f : 0.375f;
         float x0, y0, x1, y1;
         ship.bounds(x0, y0, x1, y1);
-        view.ox = floorf(plat::kScreenW / 2 - (x0 + x1) / 2 * view.scale + panX);
-        view.oy = floorf(plat::kScreenH / 2 + 8 - (y0 + y1) / 2 * view.scale + panY);
+        float cx = enemyOk && !zoom ? 150.0f : plat::kScreenW / 2.0f;
+        view.ox = floorf(cx - (x0 + x1) / 2 * view.scale + panX);
+        view.oy = floorf(plat::kScreenH / 2 - 8 - (y0 + y1) / 2 * view.scale + panY);
+        if (enemyOk) {
+            eview.scale = 0.375f;
+            enemyView.bounds(x0, y0, x1, y1);
+            float fit = fminf(kEnemyPanelW / ((x1 - x0) * 0.375f), kEnemyPanelH / ((y1 - y0) * 0.375f));
+            if (fit < 1.0f) eview.scale *= fit;  // big enemies (bosses) shrink to fit the panel
+            eview.ox = floorf(kEnemyPanelX + kEnemyPanelW / 2 - (x0 + x1) / 2 * eview.scale);
+            eview.oy = floorf(kEnemyPanelY + kEnemyPanelH / 2 - (y0 + y1) / 2 * eview.scale);
+        }
     }
 
     void apply(const ui::Command& c) {
@@ -298,6 +315,13 @@ struct ShipViewer {
         }
         input.setCursorSpeed(settings ? settings->cursorPxPerFrame() : 2.5f);
         input.setSystemsMode(settings && settings->selectPowerBars);
+        const int ne = int(bps.enemyShips().size());
+        if (ne && enemyLoaded != enemyCur) {
+            enemyCur %= ne;
+            const data::ShipBlueprint* eb = bps.ship(bps.enemyShips()[enemyCur].c_str());
+            enemyOk = eb && enemyView.load(pak, anims, bps, *eb, cache) && enemy.init(*eb, enemyView.layout());
+            enemyLoaded = enemyCur;
+        }
         computeView();
         targets.clear();
         if (ok) {
@@ -321,6 +345,10 @@ struct ShipViewer {
             t += 1.0f / 60.0f;
             sim.tick(1.0f / 60.0f);
             ship.tick(1.0f / 60.0f, sim);
+            if (enemyOk) {
+                enemy.tick(1.0f / 60.0f);
+                enemyView.tick(1.0f / 60.0f, enemy);
+            }
         }
         const game::SystemState* sh = ok ? sim.system(data::SYS_SHIELDS) : nullptr;
         ship.setShieldAlpha(sh && sh->power >= 2 ? 0.55f + 0.1f * sinf(t * 3) : 0);
@@ -335,7 +363,7 @@ struct ShipViewer {
     enum : int {
         kResume, kOpenSettings, kOpenHelp, kOpenDev, kOpenSettingsControls,
         kCursorSpeed, kHintBar, kPowerBars, kControlsHelp, kDevTextures, kDevFonts,
-        kDevFire, kDevBreach, kDevDamage, kDevReset,
+        kDevFire, kDevBreach, kDevDamage, kDevReset, kDevNextEnemy, kDevPrevEnemy,
     };
 
     int menuItems(Page p, Item* out) const {
@@ -368,6 +396,8 @@ struct ShipViewer {
                 add(Item::Action, kDevBreach, "Breach last room");
                 add(Item::Action, kDevDamage, "Damage system in last room");
                 add(Item::Action, kDevReset, "Reset ship");
+                add(Item::Action, kDevNextEnemy, "Next enemy ship");
+                add(Item::Action, kDevPrevEnemy, "Previous enemy ship");
                 add(Item::Action, kDevTextures, "Texture viewer");
                 add(Item::Action, kDevFonts, "Font viewer");
                 break;
@@ -456,7 +486,9 @@ struct ShipViewer {
             case kDevFire: sim.startFire(lastRoom); menuOpen = false; break;
             case kDevBreach: sim.breachRoom(lastRoom); menuOpen = false; break;
             case kDevDamage: sim.damageSystemInRoom(lastRoom, 1); menuOpen = false; break;
-            case kDevReset: loaded = -1; menuOpen = false; break;
+            case kDevReset: loaded = -1; enemyLoaded = -1; menuOpen = false; break;
+            case kDevNextEnemy: ++enemyCur; break;
+            case kDevPrevEnemy: enemyCur = (enemyCur + int(bps.enemyShips().size()) - 1) % int(bps.enemyShips().size()); break;
             case kDevTextures: wantMode = 1; menuOpen = false; break;
             case kDevFonts: wantMode = 2; menuOpen = false; break;
         }
@@ -590,14 +622,26 @@ struct ShipViewer {
         snprintf(badge, sizeof badge, "{L} {DPAD} %s", name);
         int bw = icons->measureRich(*small, badge);
         int bx = plat::kScreenW - bw - 8;
-        batch.rect(bx - 4, 33, bw + 8, 14, rgba(0, 0, 0, 170));
+        batch.rect(bx - 4, 225, bw + 8, 14, rgba(0, 0, 0, 170));
         batch.flush();
-        icons->drawRich(*small, float(bx), 32, badge, rgba(120, 220, 255));
+        icons->drawRich(*small, float(bx), 224, badge, rgba(120, 220, 255));
     }
 
     void draw() {
         plat::beginFrame(rgba(8, 10, 20));
         batch.clear();
+        if (enemyOk && !zoom) {
+            batch.rect(kEnemyPanelX, kEnemyPanelY, kEnemyPanelW, kEnemyPanelH, rgba(20, 30, 50, 200));
+            batch.rect(kEnemyPanelX, kEnemyPanelY, kEnemyPanelW, 1, rgba(90, 110, 140));
+            batch.rect(kEnemyPanelX, kEnemyPanelY + kEnemyPanelH - 1, kEnemyPanelW, 1, rgba(90, 110, 140));
+            batch.rect(kEnemyPanelX, kEnemyPanelY, 1, kEnemyPanelH, rgba(90, 110, 140));
+            batch.rect(kEnemyPanelX + kEnemyPanelW - 1, kEnemyPanelY, 1, kEnemyPanelH, rgba(90, 110, 140));
+            batch.flush();
+            enemyView.draw(eview, batch, enemy);
+            const data::ShipBlueprint* eb = bps.ship(bps.enemyShips()[enemyCur].c_str());
+            if (eb) gfx::debugTextf(batch, kEnemyPanelX + 3, kEnemyPanelY + 3, rgba(200, 210, 230), 1, "%s", eb->name.c_str());
+            batch.flush();
+        }
         if (ok) {
             ship.draw(view, batch, sim);
             int h = input.hovered();
@@ -621,7 +665,7 @@ struct ShipViewer {
                             unsigned(cache.bytes() / 1024), unsigned(loadUs / 1000),
                             unsigned(plat::freeMemBytes() / 1024), unsigned(fps), ok ? "" : "LOAD FAILED");
         }
-        gfx::debugTextf(batch, 300, 23, rgba(120, 125, 140), 1, "DEV: SEL+L/R SHIP  %s", lastCmd);
+        gfx::debugTextf(batch, 300, 12, rgba(120, 125, 140), 1, "SEL+L/R SHIP  %s", lastCmd);
         batch.flush();
         if (!menuOpen && small && icons) drawDpadCue();
         if (settings && settings->showHints && !menuOpen && small && icons) {

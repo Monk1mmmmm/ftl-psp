@@ -119,6 +119,9 @@ bool Blueprints::load(const core::Pak& pak) {
         }
     }
     std::sort(playerShips_.begin(), playerShips_.end());
+    for (const auto& kv : ships_)
+        if (kv.first.compare(0, 12, "PLAYER_SHIP_") != 0 && !kv.second.layout.empty()) enemyShips_.push_back(kv.first);
+    std::sort(enemyShips_.begin(), enemyShips_.end());
     plat::log("blueprints: %u ships (%u player), %u weapons", unsigned(ships_.size()), unsigned(playerShips_.size()),
               unsigned(weapons_.size()));
     return !ships_.empty();

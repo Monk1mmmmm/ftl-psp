@@ -22,3 +22,9 @@ Use Menu ▸ Developer ▸ "Start fire / Breach / Damage system in last room" (l
 - Damage system: its bars turn red; crew in the room repair one bar every ~5 s.
 - Medbay: hurt crew sent to medbay heal.
 - Crew dying (e.g. leave them in a breached room with O2 off): they disappear and can't be selected.
+
+### 3. Combat layout with an enemy ship (M5 part 1)
+- Player ship on the left, enemy ship in a framed panel on the right (enemy name top-left of the panel).
+- Menu ▸ Developer ▸ Next / Previous enemy ship cycles all non-player ships (incl. bosses, shrunk to fit).
+- Check enemy hull art and rooms line up for several enemies; FPS with both ships.
+- D-pad mode badge moved to bottom-right (above the hint bar).

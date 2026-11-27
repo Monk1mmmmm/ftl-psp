@@ -58,12 +58,15 @@ public:
     const WeaponBlueprint* weapon(const char* name) const;
     // Player ship names in stable order (base game, then AE variants).
     const std::vector<std::string>& playerShips() const { return playerShips_; }
+    // Non-player ship blueprints (enemies, bosses), sorted.
+    const std::vector<std::string>& enemyShips() const { return enemyShips_; }
 
 private:
     void parseShip(const core::XmlNode* n);
     std::unordered_map<std::string, ShipBlueprint> ships_;
     std::unordered_map<std::string, WeaponBlueprint> weapons_;
     std::vector<std::string> playerShips_;
+    std::vector<std::string> enemyShips_;
 };
 
 }  // namespace data
