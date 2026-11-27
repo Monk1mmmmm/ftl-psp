@@ -1,7 +1,8 @@
 # FTL-PSP
 
 Fan reimplementation of the FTL: Faster Than Light (v1.6.x, incl. Advanced Edition) engine for Sony PSP.
-Target hardware: PSP-E1000 (Street), ARK CFW, 32 MB RAM. Full plan: `docs/PROJECT_OUTLINE.md`.
+Target hardware: PSP-E1000 (Street), ARK CFW, 64 MB RAM (~48 MB heap measured on HW).
+PSP-1000 (32 MB) is not a target. Full plan: `docs/PROJECT_OUTLINE.md`.
 
 ## Hard rules
 
@@ -65,7 +66,8 @@ docs/              outline, mechanics notes, format notes (formats/ftl-dat.md, f
 - All platform calls behind `src/platform/` interfaces; game code never includes `pspsdk` headers.
 - Deterministic sim: fixed timestep, own seeded RNG, no `rand()`, no float time from wall clock in sim.
 - Game coordinates in original 1280x720 space; conversion to screen happens in renderer only.
-- Memory: every subsystem declares a budget; log peak usage. Assume ~24 MB usable total.
+- Memory: every subsystem declares a budget; log peak usage. Heap ~48 MB on HW (viewer FREE readout);
+  kernel partition outside the heap only ~764 KB (thread stacks, audio) — keep `PSP_HEAP_SIZE_KB` in mind.
 - Textures: power-of-two, ≤512x512, formats chosen by converter, not runtime. Colors are premultiplied alpha
   everywhere (textures, quads, tints).
 - Python tools: stdlib + Pillow (+ numpy if needed), Python 3.10+. Converter must be deterministic.

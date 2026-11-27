@@ -30,7 +30,7 @@ uint32_t g_heapCap = 0;  // probed newlib heap capacity in bytes
 // PSP_HEAP_SIZE_KB(-1024) hands almost all user RAM to newlib up front, so the kernel's
 // free counter is useless for us. Probe the largest malloc once instead.
 void probeHeap() {
-    size_t lo = 0, hi = 48u << 20;
+    size_t lo = 0, hi = 64u << 20;
     while (hi - lo > (64u << 10)) {
         size_t mid = (lo + hi) / 2;
         void* p = malloc(mid);

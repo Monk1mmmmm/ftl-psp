@@ -77,7 +77,11 @@ def _convert_image(job: tuple[str, float, tuple[int, int] | None, str | None]):
     try:
         im = img.load_rgba(_worker_dat.read(name))
         ow, oh = im.size
-        px = img.scale_image(im, scale, grid)
+        if (ow, oh) == (1280, 720) and grid is None and scale == BASE_SCALE:
+            # Full-screen art: fill the PSP screen exactly (480x272, y scale 0.3778).
+            px = img.scale_to(im, (480, 272))
+        else:
+            px = img.scale_image(im, scale, grid)
         h, w = px.shape[:2]
         if w > img.MAX_TEX or h > img.MAX_TEX:
             # Too big even after scaling: shrink to fit (records warning).

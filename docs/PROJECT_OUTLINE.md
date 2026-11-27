@@ -25,10 +25,12 @@ user supplies their own `ftl.dat`, a PC-side tool converts it to a PSP data pack
 
 ## 3. Hardware constraints (PSP-E1000)
 
+E1000 is 2000/3000-class: 64 MB RAM. Measured on HW: ~48 MB newlib heap available. PSP-1000 (32 MB) unsupported.
+
 | Resource | Budget | Consequence |
 |---|---|---|
 | CPU | Allegrex MIPS 333 MHz, single FPU, no SIMD (VFPU exists) | Fixed-step sim, avoid allocs/STL heavy paths in hot loop |
-| RAM | 32 MB total, ~24 MB usable for user app | Stream per-sector/per-encounter assets; strict budgets |
+| RAM | 64 MB total, ~48 MB heap measured | All converted textures (~20 MB) could be resident; still budget per subsystem |
 | VRAM | 2 MB | Framebuffers (2×480×272×16 bpp + depth-less) ≈ 0.5 MB; textures mostly from RAM |
 | Screen | 480×272 | 1280×720 ×0.375 ≈ 480×270 — layout geometry maps almost 1:1, **text does not** |
 | GPU | sceGu, max tex 512×512, pow2 sizes, swizzle for speed | Atlases, pow2 padding, CLUT8/4444/5650 formats |
@@ -74,7 +76,7 @@ tools/ (Python, runs on PC)            src/ (C++17, no exceptions/RTTI)
    FTL is pausable → maps well to pad.
 3. **Memory.** Converter pre-scales everything; PAK holds per-texture format choice (CLUT8 for
    most sprites, 4444 for alpha-heavy effects). Runtime texture cache with LRU + per-screen budgets.
-   Target: ≤ 14 MB assets resident, ≤ 4 MB sim/heap, rest code + audio buffers.
+   Target: ≤ 28 MB textures resident, ≤ 6 MB sim, rest code + audio buffers + headroom.
 4. **Audio.** Music: 2-layer (explore/battle crossfade) — needs 2 simultaneous MP3 streams; verify
    sceMp3 can do 2 streams on E1000, else pre-mix or crossfade via CPU on one decoded stream + low-rate.
    SFX: 22 kHz mono, pre-converted.

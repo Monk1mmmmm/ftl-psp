@@ -56,6 +56,11 @@ def _resize_premul(im: Image.Image, size: tuple[int, int]) -> np.ndarray:
     return a
 
 
+def scale_to(im: Image.Image, size: tuple[int, int]) -> np.ndarray:
+    """Scale to an exact size (non-uniform allowed)."""
+    return _resize_premul(im, size)
+
+
 def scale_image(im: Image.Image, scale: float, grid: tuple[int, int] | None = None) -> np.ndarray:
     """Scale to `scale`. With grid=(fw,fh) every animation frame is scaled to an
     integral size independently so frames stay on an exact grid without bleeding."""
