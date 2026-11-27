@@ -1,0 +1,22 @@
+# Python venv lives in repo root
+/bin/
+/include/
+/lib/
+/lib64
+/pyvenv.cfg
+__pycache__/
+
+# Build outputs
+/build/
+/out/
+
+# Anything derived from original game files — never commit
+/extracted/
+*.PAK
+*.pak
+*.dat
+
+# Local scratch / screenshots
+*.png
+!/tools/res/*.png
+log.txt

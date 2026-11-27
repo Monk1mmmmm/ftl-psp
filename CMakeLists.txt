@@ -1,0 +1,45 @@
+cmake_minimum_required(VERSION 3.16)
+project(ftlpsp C CXX)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+if(NOT CMAKE_BUILD_TYPE)
+  set(CMAKE_BUILD_TYPE RelWithDebInfo)
+endif()
+
+add_compile_options(-Wall -Wextra
+  $<$<COMPILE_LANGUAGE:CXX>:-fno-exceptions>
+  $<$<COMPILE_LANGUAGE:CXX>:-fno-rtti>)
+
+set(GAME_SRC
+  src/main.cpp
+  src/gfx/debug_text.cpp
+)
+
+if(PSP)
+  add_executable(ftlpsp ${GAME_SRC} src/platform/psp/platform_psp.cpp)
+  target_include_directories(ftlpsp PRIVATE src)
+  target_link_libraries(ftlpsp PRIVATE pspgu pspge pspdisplay pspctrl psprtc pspaudio pspdebug)
+  create_pbp_file(
+    TARGET ftlpsp
+    TITLE "FTL PSP"
+    VERSION 00.01
+  )
+else()
+  find_package(SDL2 REQUIRED)
+  add_executable(ftlpsp_desktop ${GAME_SRC} src/platform/sdl/platform_sdl.cpp)
+  target_include_directories(ftlpsp_desktop PRIVATE src)
+  target_link_libraries(ftlpsp_desktop PRIVATE SDL2::SDL2)
+
+  option(FTLPSP_ASAN "Enable AddressSanitizer/UBSan on desktop" ON)
+  if(FTLPSP_ASAN)
+    target_compile_options(ftlpsp_desktop PRIVATE -fsanitize=address,undefined)
+    target_link_options(ftlpsp_desktop PRIVATE -fsanitize=address,undefined)
+  endif()
+
+  enable_testing()
+  add_executable(unit_tests tests/test_main.cpp)
+  target_include_directories(unit_tests PRIVATE src)
+  add_test(NAME unit_tests COMMAND unit_tests)
+endif()
