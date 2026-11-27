@@ -63,7 +63,10 @@ void PowerHud::draw(const game::Ship& ship, gfx::TextureCache& tc, gfx::QuadBatc
         const game::SystemState* s = ship.system(cols_[c].id);
         if (!s) continue;
         int x = cols_[c].x;
-        if (s->id == hoverSys) qb.rect(x - 2, top_ - 2, kColW + 1, kBaseY - top_ + 4, rgba(120, 200, 255, 70));
+        if (s->id == hoverSys) {
+            int h = kIcon + 4 + s->capacity * (kBarH + kBarGap);
+            qb.rect(x - 2, kBaseY - h - 2, kIcon + 4, h + 4, rgba(120, 200, 255, 70));
+        }
         for (int b = 0; b < s->capacity; ++b) {
             int y = kBaseY - kIcon - 2 - (b + 1) * (kBarH + kBarGap);
             uint32_t col = b >= s->capacity - s->damage ? dmg : b < s->power ? (s->subsystem ? sub : on) : off;

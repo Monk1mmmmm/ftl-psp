@@ -196,8 +196,13 @@ struct ShipViewer {
     ui::Settings* settings = nullptr;
     char lastCmd[64] = "";
     // Menu overlay
+    // Menu: page stack. Main -> Settings -> Controls settings; Controls help page.
+    enum class Page : uint8_t { Main, Settings, SettingsControls, Help, Dev };
     bool menuOpen = false, controlsOpen = false;
-    int menuSel = 0, controlsScroll = 0;
+    Page pageStack[6] = {};
+    int pageSel[6] = {};
+    int pageDepth = 0;
+    int controlsScroll = 0;
     int wantMode = 0;  // dev: 1 textures, 2 fonts
     // D-pad mode cue: flash all targets of the new mode + toast for a moment after switching.
     int lastDpadMode = 0;
@@ -221,7 +226,10 @@ struct ShipViewer {
             case ui::Cmd::TogglePause: paused = !paused; break;
             case ui::Cmd::OpenMenu:
                 menuOpen = true;
-                menuSel = 0;
+                controlsOpen = false;
+                pageDepth = 1;
+                pageStack[0] = Page::Main;
+                pageSel[0] = 0;
                 break;
             case ui::Cmd::ToggleZoom: zoom = !zoom; break;
             case ui::Cmd::SelectCrew:
@@ -316,7 +324,78 @@ struct ShipViewer {
         ship.setShieldAlpha(sh && sh->power >= 2 ? 0.55f + 0.1f * sinf(t * 3) : 0);
     }
 
-    static constexpr int kMenuItems = 7;
+    // One menu row; values are formatted into `label` by menuItems().
+    struct Item {
+        char label[48];
+        enum Kind : uint8_t { Action, Toggle, Choice, Sub } kind;
+        int id;
+    };
+    enum : int {
+        kResume, kOpenSettings, kOpenHelp, kOpenDev, kOpenSettingsControls,
+        kCursorSpeed, kHintBar, kPowerBars, kControlsHelp, kDevTextures, kDevFonts,
+    };
+
+    int menuItems(Page p, Item* out) const {
+        static const char* kSpeed[3] = {"Slow", "Normal", "Fast"};
+        int n = 0;
+        auto add = [&](Item::Kind k, int id, const char* fmt, const char* v = nullptr) {
+            Item& it = out[n++];
+            it.kind = k;
+            it.id = id;
+            snprintf(it.label, sizeof it.label, fmt, v);
+        };
+        switch (p) {
+            case Page::Main:
+                add(Item::Action, kResume, "Resume");
+                add(Item::Sub, kOpenSettings, "Settings");
+                add(Item::Sub, kOpenHelp, "Controls help");
+                add(Item::Sub, kOpenDev, "Developer");
+                break;
+            case Page::Settings:
+                add(Item::Sub, kOpenSettingsControls, "Controls");
+                break;
+            case Page::SettingsControls:
+                add(Item::Choice, kCursorSpeed, "Cursor speed: %s", kSpeed[settings->cursorSpeed]);
+                add(Item::Toggle, kHintBar, "Hint bar: %s", settings->showHints ? "On" : "Off");
+                add(Item::Toggle, kPowerBars, "Select power bars: %s", settings->selectPowerBars ? "On" : "Off");
+                add(Item::Sub, kControlsHelp, "Button layout");
+                break;
+            case Page::Dev:
+                add(Item::Action, kDevTextures, "Texture viewer");
+                add(Item::Action, kDevFonts, "Font viewer");
+                break;
+            case Page::Help: break;
+        }
+        return n;
+    }
+
+    static const char* pageTitle(Page p) {
+        switch (p) {
+            case Page::Main: return "MENU";
+            case Page::Settings: return "SETTINGS";
+            case Page::SettingsControls: return "SETTINGS > CONTROLS";
+            case Page::Dev: return "DEVELOPER";
+            case Page::Help: return "CONTROLS";
+        }
+        return "";
+    }
+
+    void pushPage(Page p) {
+        if (p == Page::Help) {
+            controlsOpen = true;
+            controlsScroll = 0;
+            return;
+        }
+        if (pageDepth < 6) {
+            pageStack[pageDepth] = p;
+            pageSel[pageDepth] = 0;
+            ++pageDepth;
+        }
+    }
+
+    void popPage() {
+        if (--pageDepth <= 0) menuOpen = false;
+    }
 
     void updateMenu() {
         using namespace plat;
@@ -327,34 +406,48 @@ struct ShipViewer {
             if (in.pressed & (BTN_CIRCLE | BTN_SELECT)) controlsOpen = false;
             return;
         }
-        if (in.pressed & BTN_DOWN) menuSel = (menuSel + 1) % kMenuItems;
-        if (in.pressed & BTN_UP) menuSel = (menuSel + kMenuItems - 1) % kMenuItems;
+        if (in.pressed & BTN_START) {
+            menuOpen = false;
+            return;
+        }
+        if (in.pressed & (BTN_CIRCLE | BTN_SELECT)) {
+            popPage();
+            return;
+        }
+        Page page = pageStack[pageDepth - 1];
+        int& sel = pageSel[pageDepth - 1];
+        Item items[12];
+        int n = menuItems(page, items);
+        if (n == 0) return;
+        if (in.pressed & BTN_DOWN) sel = (sel + 1) % n;
+        if (in.pressed & BTN_UP) sel = (sel + n - 1) % n;
         int dir = (in.pressed & BTN_RIGHT) ? 1 : (in.pressed & BTN_LEFT) ? -1 : 0;
         bool act = in.pressed & BTN_CROSS;
-        if (in.pressed & (BTN_CIRCLE | BTN_SELECT | BTN_START)) menuOpen = false;
-        switch (menuSel) {
-            case 0: if (act) menuOpen = false; break;
-            case 1: if (act) { controlsOpen = true; controlsScroll = 0; } break;
-            case 2:
-                if (dir || act) {
-                    settings->cursorSpeed = (settings->cursorSpeed + (dir ? dir : 1) + 3) % 3;
-                    settings->save();
-                }
+        const Item& it = items[sel];
+        bool valueKey = dir && (it.kind == Item::Toggle || it.kind == Item::Choice);
+        bool enterKey = dir > 0 && it.kind == Item::Sub;
+        if (!act && !valueKey && !enterKey) return;
+        switch (it.id) {
+            case kResume: menuOpen = false; break;
+            case kOpenSettings: pushPage(Page::Settings); break;
+            case kOpenHelp: pushPage(Page::Help); break;
+            case kOpenDev: pushPage(Page::Dev); break;
+            case kOpenSettingsControls: pushPage(Page::SettingsControls); break;
+            case kControlsHelp: pushPage(Page::Help); break;
+            case kCursorSpeed:
+                settings->cursorSpeed = (settings->cursorSpeed + (dir ? dir : 1) + 3) % 3;
+                settings->save();
                 break;
-            case 3:
-                if (dir || act) {
-                    settings->showHints = !settings->showHints;
-                    settings->save();
-                }
+            case kHintBar:
+                settings->showHints = !settings->showHints;
+                settings->save();
                 break;
-            case 4:
-                if (dir || act) {
-                    settings->selectPowerBars = !settings->selectPowerBars;
-                    settings->save();
-                }
+            case kPowerBars:
+                settings->selectPowerBars = !settings->selectPowerBars;
+                settings->save();
                 break;
-            case 5: if (act) { wantMode = 1; menuOpen = false; } break;
-            case 6: if (act) { wantMode = 2; menuOpen = false; } break;
+            case kDevTextures: wantMode = 1; menuOpen = false; break;
+            case kDevFonts: wantMode = 2; menuOpen = false; break;
         }
     }
 
@@ -388,29 +481,26 @@ struct ShipViewer {
 
     void drawMenu() {
         const uint32_t white = rgba(240, 240, 240), dim = rgba(150, 155, 170), hi = rgba(255, 200, 60);
-        batch.rect(0, 0, plat::kScreenW, plat::kScreenH, rgba(0, 0, 0, controlsOpen ? 235 : 170));
+        batch.rect(0, 0, plat::kScreenW, plat::kScreenH, rgba(0, 0, 0, controlsOpen ? 235 : 205));
         batch.flush();
         if (controlsOpen) {
             drawControls();
             return;
         }
-        static const char* kSpeed[3] = {"Slow", "Normal", "Fast"};
-        char items[kMenuItems][48];
-        snprintf(items[0], 48, "Resume");
-        snprintf(items[1], 48, "Controls");
-        snprintf(items[2], 48, "Cursor speed: %s", kSpeed[settings->cursorSpeed]);
-        snprintf(items[3], 48, "Hint bar: %s", settings->showHints ? "On" : "Off");
-        snprintf(items[4], 48, "Select power bars: %s", settings->selectPowerBars ? "On" : "Off");
-        snprintf(items[5], 48, "Dev: texture viewer");
-        snprintf(items[6], 48, "Dev: font viewer");
+        Page page = pageStack[pageDepth - 1];
+        int sel = pageSel[pageDepth - 1];
+        Item items[12];
+        int n = menuItems(page, items);
+        font->draw(120, 30, pageTitle(page), hi);
         int y = 60;
-        font->draw(160, 30, "MENU", hi);
-        for (int i = 0; i < kMenuItems; ++i) {
-            font->draw(160, float(y), items[i], i == menuSel ? hi : white);
-            if (i == menuSel) icons->draw("RIGHT", 5, 144, float(y + 3));
+        for (int i = 0; i < n; ++i) {
+            font->draw(140, float(y), items[i].label, i == sel ? hi : white);
+            if (items[i].kind == Item::Sub)
+                font->draw(float(140 + font->measure(items[i].label) + 6), float(y), ">", dim);
+            if (i == sel) icons->draw("RIGHT", 5, 124, float(y + 3));
             y += font->lineHeight() + 2;
         }
-        icons->drawRich(*small, 120, 240, "{UPDOWN} Choose  {LEFTRIGHT}{X} Change  {O} Back", dim);
+        icons->drawRich(*small, 70, 240, "{UPDOWN} Choose  {X} Open/change  {LEFTRIGHT} Change  {O} Back  {START} Close", dim);
     }
 
     void drawControls() {
