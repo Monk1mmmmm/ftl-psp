@@ -7,6 +7,7 @@
 #include <pspsysmem.h>
 #include <psprtc.h>
 #include <malloc.h>
+#include <math.h>
 #include <stdarg.h>
 #include <stdlib.h>
 #include <stdio.h>
@@ -246,7 +247,7 @@ void drawSprites(TexHandle t, const Sprite* s, int n, bool linear) {
     int plain = 0, fancy = 0;
     for (int i = 0; i < n; ++i) {
         if (s[i].rot || s[i].flipX) ++fancy;
-        else plain += 2 * (int((s[i].u1 - s[i].u0) / 64.0f) + 2);
+        else plain += 2 * (int((s[i].u1 - s[i].u0) / 64.0f) + 3);
     }
     const int fmt = GU_TEXTURE_32BITF | GU_COLOR_8888 | GU_VERTEX_32BITF | GU_TRANSFORM_2D;
     if (plain) {
@@ -257,11 +258,19 @@ void drawSprites(TexHandle t, const Sprite* s, int n, bool linear) {
             if (sp.rot || sp.flipX) continue;
             float du = sp.u1 - sp.u0;
             if (du <= 0.0f) continue;
-            float xPerU = sp.w / du;
-            for (float u = sp.u0; u < sp.u1 && k + 2 <= plain; u += 64.0f) {
-                float ue = u + 64.0f < sp.u1 ? u + 64.0f : sp.u1;
-                v[k++] = {u, sp.v0, sp.abgr, sp.x + (u - sp.u0) * xPerU, sp.y, 0.0f};
-                v[k++] = {ue, sp.v1, sp.abgr, sp.x + (ue - sp.u0) * xPerU, sp.y + sp.h, 0.0f};
+            float uPerX = du / sp.w;
+            // Strip edges snapped to whole screen pixels: shared edges are bit-identical, so
+            // translucent sprites never get a double-blended (or missing) column at a seam.
+            float xs = sp.x, xEnd = sp.x + sp.w;
+            float stepX = 64.0f / uPerX;
+            while (xs < xEnd && k + 2 <= plain) {
+                float xe = floorf(xs + stepX);
+                if (xe <= xs) xe = xs + 1.0f;
+                if (xe > xEnd || xEnd - xe < 1.0f) xe = xEnd;
+                float us = sp.u0 + (xs - sp.x) * uPerX, ue = sp.u0 + (xe - sp.x) * uPerX;
+                v[k++] = {us, sp.v0, sp.abgr, xs, sp.y, 0.0f};
+                v[k++] = {ue, sp.v1, sp.abgr, xe, sp.y + sp.h, 0.0f};
+                xs = xe;
             }
         }
         if (k) sceGuDrawArray(GU_SPRITES, fmt, k, nullptr, v);
