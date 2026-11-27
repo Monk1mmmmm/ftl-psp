@@ -5,16 +5,29 @@ namespace gfx {
 const Texture* TextureCache::get(const char* name) {
     auto it = map_.find(name);
     if (it == map_.end()) {
-        Texture t;
-        if (pak_.find(name)) loadTexture(pak_, name, t);
-        bytes_ += t.bytes;
-        it = map_.emplace(name, t).first;
+        Entry e;
+        if (pak_.find(name)) loadTexture(pak_, name, e.tex);
+        bytes_ += e.tex.bytes;
+        it = map_.emplace(name, e).first;
     }
-    return it->second.valid() ? &it->second : nullptr;
+    it->second.lastUse = ++useClock_;
+    return it->second.tex.valid() ? &it->second.tex : nullptr;
+}
+
+void TextureCache::trim(uint32_t maxBytes) {
+    while (bytes_ > maxBytes) {
+        auto oldest = map_.end();
+        for (auto it = map_.begin(); it != map_.end(); ++it)
+            if (it->second.tex.valid() && (oldest == map_.end() || it->second.lastUse < oldest->second.lastUse)) oldest = it;
+        if (oldest == map_.end()) break;
+        bytes_ -= oldest->second.tex.bytes;
+        freeTexture(oldest->second.tex);
+        map_.erase(oldest);
+    }
 }
 
 void TextureCache::clear() {
-    for (auto& kv : map_) freeTexture(kv.second);
+    for (auto& kv : map_) freeTexture(kv.second.tex);
     map_.clear();
     bytes_ = 0;
 }

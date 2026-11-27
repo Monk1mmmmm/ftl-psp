@@ -193,7 +193,8 @@ struct ShipViewer {
         panY -= in.ay / 24.0f;
         t += 1.0f / 60.0f;
         if (loaded != cur) {
-            cache.clear();
+            // Keep shared art (icons, interiors, crew, doors) across ships; evict LRU above budget.
+            cache.trim(8u << 20);
             uint64_t t0 = plat::timeUs();
             const data::ShipBlueprint* bp = bps.ship(bps.playerShips()[cur].c_str());
             ok = bp && ship.load(pak, anims, *bp, cache);

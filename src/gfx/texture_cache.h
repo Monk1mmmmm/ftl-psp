@@ -15,12 +15,20 @@ public:
     // Returns nullptr if the texture doesn't exist in the PAK.
     const Texture* get(const char* name);
     void clear();
+    // Evict least-recently-requested textures until total <= maxBytes. Invalidates
+    // pointers to evicted textures: callers must re-get() what they hold afterwards.
+    void trim(uint32_t maxBytes);
     uint32_t bytes() const { return bytes_; }
 
 private:
     const core::Pak& pak_;
-    std::unordered_map<std::string, Texture> map_;
+    struct Entry {
+        Texture tex;
+        uint32_t lastUse = 0;
+    };
+    std::unordered_map<std::string, Entry> map_;
     uint32_t bytes_ = 0;
+    uint32_t useClock_ = 0;
 };
 
 }  // namespace gfx
