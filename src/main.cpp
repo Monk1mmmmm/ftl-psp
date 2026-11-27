@@ -199,6 +199,9 @@ struct ShipViewer {
     bool menuOpen = false, controlsOpen = false;
     int menuSel = 0, controlsScroll = 0;
     int wantMode = 0;  // dev: 1 textures, 2 fonts
+    // D-pad mode cue: flash all targets of the new mode + toast for a moment after switching.
+    int lastDpadMode = 0;
+    float modeFlash = 0;
 
     ShipViewer(core::Pak& p, data::Blueprints& b, data::AnimDb& a, data::TextDb& tx)
         : pak(p), bps(b), anims(a), text(tx), cache(p) {}
@@ -295,6 +298,11 @@ struct ShipViewer {
         input.update(in, targets, cmds);
         for (int i = 0; i < cmds.count; ++i) apply(cmds.items[i]);
         computeView();
+        if (int(input.dpadMode()) != lastDpadMode) {
+            lastDpadMode = int(input.dpadMode());
+            modeFlash = 1.2f;
+        }
+        if (modeFlash > 0) modeFlash -= 1.0f / 60.0f;
         int h = input.hovered();
         ship.setHoverRoom(h >= 0 && targets.items[h].kind == ui::TargetKind::Room ? targets.items[h].id : -1);
         ship.setHoverDoor(h >= 0 && targets.items[h].kind == ui::TargetKind::Door ? targets.items[h].id : -1);
@@ -440,6 +448,43 @@ struct ShipViewer {
         icons->drawRich(*small, 160, 256, "{UPDOWN} Scroll   {O} Back", dim);
     }
 
+    // Always-visible badge showing what the D-pad jumps between, plus a flash of every
+    // target of that kind and a short toast right after the mode changes (L tap).
+    void drawDpadCue() {
+        const ui::TargetKind kinds[] = {ui::TargetKind::Room, ui::TargetKind::Door, ui::TargetKind::Crew,
+                                        ui::TargetKind::System};
+        const ui::TargetKind want = kinds[int(input.dpadMode())];
+        const char* name = ui::HybridInput::dpadModeName(input.dpadMode());
+        if (modeFlash > 0) {
+            int a = int(255 * (modeFlash > 0.6f ? 1.0f : modeFlash / 0.6f));
+            uint32_t c = rgba(120, 220, 255, a);
+            for (int i = 0; i < targets.count; ++i) {
+                const ui::Target& t = targets.items[i];
+                if (t.kind != want) continue;
+                int x = int(t.x), y = int(t.y), w = int(t.w + 0.5f), hh = int(t.h + 0.5f);
+                batch.rect(x - 1, y - 1, w + 2, 1, c);
+                batch.rect(x - 1, y + hh, w + 2, 1, c);
+                batch.rect(x - 1, y, 1, hh, c);
+                batch.rect(x + w, y, 1, hh, c);
+            }
+            batch.flush();
+            char toast[64];
+            snprintf(toast, sizeof toast, "{DPAD} %s", name);
+            int tw = icons->measureRich(*font, toast);
+            batch.rect(plat::kScreenW / 2 - tw / 2 - 8, 56, tw + 16, font->lineHeight() + 4, rgba(0, 0, 0, a * 200 / 255));
+            batch.flush();
+            icons->drawRich(*font, float(plat::kScreenW / 2 - tw / 2), 58, toast, rgba(120, 220, 255, a));
+        }
+        // Badge (top-right, under the header).
+        char badge[64];
+        snprintf(badge, sizeof badge, "{L} {DPAD} %s", name);
+        int bw = icons->measureRich(*small, badge);
+        int bx = plat::kScreenW - bw - 8;
+        batch.rect(bx - 4, 33, bw + 8, 14, rgba(0, 0, 0, 170));
+        batch.flush();
+        icons->drawRich(*small, float(bx), 32, badge, rgba(120, 220, 255));
+    }
+
     void draw() {
         plat::beginFrame(rgba(8, 10, 20));
         batch.clear();
@@ -465,6 +510,7 @@ struct ShipViewer {
         }
         gfx::debugTextf(batch, 300, 23, rgba(120, 125, 140), 1, "DEV: SEL+L/R SHIP  %s", lastCmd);
         batch.flush();
+        if (!menuOpen && small && icons) drawDpadCue();
         if (settings && settings->showHints && !menuOpen && small && icons) {
             char hint[256];
             hintText(hint, sizeof hint);
