@@ -467,6 +467,23 @@ struct ShipViewer {
     // Combat layout (PSP): player ship centered in the left ~62% of the screen, enemy ship in a
     // panel on the right. Both at world scale 0.375 (PC layout scaled), zoom doubles the player view.
     static constexpr int kEnemyPanelX = 300, kEnemyPanelY = 24, kEnemyPanelW = 176, kEnemyPanelH = 196;
+    // Screen rect of a ship's view (projectile legs are only drawn inside their view).
+    struct Rc {
+        float x0, y0, x1, y1;
+        bool has(float x, float y) const { return x >= x0 && x < x1 && y >= y0 && y < y1; }
+        // Distance from (x,y) along unit (dx,dy) to the rect's edge.
+        float exitDist(float x, float y, float dx, float dy) const {
+            float L = 1000.0f;
+            if (dx > 0.001f) L = fminf(L, (x1 - x) / dx);
+            if (dx < -0.001f) L = fminf(L, (x0 - x) / dx);
+            if (dy > 0.001f) L = fminf(L, (y1 - y) / dy);
+            if (dy < -0.001f) L = fminf(L, (y0 - y) / dy);
+            return fmaxf(L, 0.0f);
+        }
+    };
+    static constexpr Rc kPlayerRc{0, 0, float(kEnemyPanelX), float(plat::kScreenH)};
+    static constexpr Rc kEnemyRc{float(kEnemyPanelX), float(kEnemyPanelY), float(kEnemyPanelX + kEnemyPanelW),
+                                 float(kEnemyPanelY + kEnemyPanelH)};
     void computeView() {
         view.scale = zoom ? 0.75f : 0.375f;
         float x0, y0, x1, y1;
@@ -604,7 +621,37 @@ struct ShipViewer {
             game::ShipView& sv = f.side == 0 ? ship : enemyView;
             const game::View& v = f.side == 0 ? view : eview;
             float x = v.sx(sv.gridToWorldX(f.gx)), y = v.sy(sv.gridToWorldY(f.gy));
-            if (f.flash) {  // expanding blue ripple
+            float ecx, ecy, ea, eb;
+            if (f.flash && sv.shieldEllipse(ecx, ecy, ea, eb)) {
+                // Shield impact: white crescent along the bubble around the hit, glowing inwards,
+                // plus a bright spot at the impact; fades over 0.3 s (approximation of the original).
+                const Rc& rc = f.side == 0 ? kPlayerRc : kEnemyRc;
+                const float life = 1.0f - f.t / 0.3f;
+                if (life <= 0) continue;
+                const float cx = v.sx(ecx), cy = v.sy(ecy), a = ea * v.scale, b = eb * v.scale;
+                const float phi0 = atan2f((y - cy) / b, (x - cx) / a);
+                const float span = 0.55f, step = 1.6f / (a > b ? a : b);
+                for (int ring = 0; ring < 3; ++ring) {
+                    const float k = 1.0f - 0.035f * float(ring);
+                    for (float d = -span; d <= span; d += step) {
+                        const float w = 1.0f - fabsf(d) / span;  // brightest at the impact
+                        const int al = int(230.0f * life * w * w * (1.0f - 0.3f * float(ring)));
+                        if (al <= 4) continue;
+                        const float px = cx + cosf(phi0 + d) * a * k, py = cy + sinf(phi0 + d) * b * k;
+                        if (!rc.has(px, py)) continue;
+                        batch.rect(int(px), int(py), 2, 2, rgba(235, 245, 255, al));
+                    }
+                }
+                const int al = int(255.0f * life);
+                if (rc.has(x, y)) {
+                    batch.rect(int(x) - 2, int(y) - 2, 5, 5, rgba(255, 255, 255, al));
+                    batch.rect(int(x) - 1, int(y) - 3, 3, 7, rgba(255, 255, 255, al));
+                    batch.rect(int(x) - 3, int(y) - 1, 7, 3, rgba(255, 255, 255, al));
+                }
+                batch.flush();
+                continue;
+            }
+            if (f.flash) {  // no ellipse in the layout: expanding blue ripple
                 float r = 3 + f.t * 30;
                 int a = int(220 * (1.0f - f.t / 0.3f));
                 uint32_t c = rgba(120, 190, 255, a > 0 ? a : 0);
@@ -1675,33 +1722,47 @@ struct ShipViewer {
                 float hx = tv.sx(target.gridToWorldX(p.tx + (p.bx1 - p.tx) * p.sweep));
                 float hy = tv.sy(target.gridToWorldY(p.ty + (p.by1 - p.ty) * p.sweep));
                 uint32_t col = p.blocked ? rgba(120, 170, 255, 200) : rgba(255, 70, 50, 230);
-                if (p.droneSlot < 0) {  // beam from the mount to the panel edge
-                    const float edge = float(kEnemyPanelX);
-                    drawLine(ax, ay, fromPlayer ? edge : edge - 20, ay + (by - ay) * 0.3f, rgba(255, 90, 60, 160), 2);
+                if (p.droneSlot < 0) {  // beam out of the gun along the barrel to the edge of the view
+                    float dx = fromPlayer ? 1.0f : 0.0f, dy = fromPlayer ? 0.0f : -1.0f;
+                    shooter.mountDir(p.weaponSlot, dx, dy);
+                    const float L = (fromPlayer ? kPlayerRc : kEnemyRc).exitDist(ax, ay, dx, dy);
+                    drawLine(ax, ay, ax + dx * L, ay + dy * L, rgba(255, 90, 60, 160), 2);
                 }
                 drawLine(bx, by, hx, hy, col, p.blocked ? 1 : 2);
                 batch.flush();
                 continue;
             }
-            const float edge = float(kEnemyPanelX);
-            float x, y;
-            if (p.t < p.outTime) {  // leaving the shooter towards the gap between views
-                float f = p.t / p.outTime;
-                float ex = fromPlayer ? edge : edge - 20;
-                x = ax + (ex - ax) * f;
-                y = ay + (by - ay) * f * 0.3f;
-            } else {  // approaching target
-                float f = (p.t - p.outTime) / p.inTime;
-                float sx = fromPlayer ? edge : edge - 20, syy = ay + (by - ay) * 0.3f;
-                if (p.outTime <= 0) { sx = bx; syy = by; }
-                x = sx + (bx - sx) * fminf(f, 1.0f);
-                y = syy + (by - syy) * fminf(f, 1.0f);
-                if (p.resolved && !p.hit && f > 1.0f) {  // miss: fly on
-                    float dirx = bx - sx, diry = by - syy, len = sqrtf(dirx * dirx + diry * diry) + 0.001f;
-                    x += dirx / len * (f - 1.0f) * 200.0f;
-                    y += diry / len * (f - 1.0f) * 200.0f;
+            // Two legs, as in the original: out of the gun along the barrel until it leaves the
+            // shooter's view, then into the target's view from p.inAngle (Battle::setApproach) straight
+            // at the aim point; misses fly on. Each leg is only drawn inside its own view. The sprite
+            // is rotated to the flight direction. docs/mechanics/combat.md "Projectile paths".
+            const Rc& srcRc = fromPlayer ? kPlayerRc : kEnemyRc;
+            const Rc& dstRc = fromPlayer ? kEnemyRc : kPlayerRc;
+            float x, y, vx, vy;
+            if (p.t < p.outTime) {
+                float dx, dy;
+                if (!shooter.mountDir(p.weaponSlot, dx, dy)) {
+                    dx = fromPlayer ? 1.0f : 0.0f;
+                    dy = fromPlayer ? 0.0f : -1.0f;
                 }
+                const float L = srcRc.exitDist(ax, ay, dx, dy) + 16.0f;  // ends just outside the view
+                const float f = p.t / p.outTime;
+                x = ax + dx * L * f;
+                y = ay + dy * L * f;
+                vx = dx;
+                vy = dy;
+                if (!srcRc.has(x, y)) continue;
+            } else {
+                const float f = p.inTime > 0 ? (p.t - p.outTime) / p.inTime : 1.0f;
+                const float ux = cosf(p.inAngle), uy = sinf(p.inAngle);
+                const float d = p.inDist * (1.0f - f);  // < 0 after the aim point (miss flying on)
+                x = tv.sx(target.gridToWorldX(p.tx + ux * d));
+                y = tv.sy(target.gridToWorldY(p.ty + uy * d));
+                vx = -ux;
+                vy = -uy;
+                if (p.inDist > 0 && !dstRc.has(x, y)) continue;
             }
+            const float flyAngle = atan2f(vy, vx);
             if (!p.bp) {  // hacking / boarding drone in flight
                 const gfx::Texture* dt = cache.get(p.kind == game::ProjKind::HackDrone ? "img/ship/drones/drone_hack_base.png"
                                                                                        : "img/ship/drones/boarder_engine.png");
@@ -1728,10 +1789,16 @@ struct ShipViewer {
             int len = a->length > 0 ? a->length : 1;
             int frame = int(p.t / (a->time > 0 ? a->time : 0.5f) * len) % len;
             int col = a->x + frame, row = rows - 1 - a->y;
-            plat::Sprite sp{floorf(x - fu / 2), floorf(y - fv / 2), fu, fv, col * fu, row * fv, (col + 1) * fu,
-                            (row + 1) * fv, 0xFFFFFFFF};
-            sp.flipX = !fromPlayer;
-            plat::drawSprites(t->handle, &sp, 1, false);
+            // Projectile art points right; rotated around its centre to the flight direction.
+            plat::Sprite sp{x - fu / 2, y - fv / 2, fu, fv, col * fu, row * fv, (col + 1) * fu, (row + 1) * fv, 0xFFFFFFFF};
+            sp.angle = flyAngle;
+            const bool axis = fabsf(sinf(flyAngle)) < 0.01f && cosf(flyAngle) > 0;  // plain: keep it pixel-crisp
+            if (axis) {
+                sp.angle = 0;
+                sp.x = floorf(sp.x);
+                sp.y = floorf(sp.y);
+            }
+            plat::drawSprites(t->handle, &sp, 1, !axis);
         }
     }
 

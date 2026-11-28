@@ -56,6 +56,10 @@ public:
 
     // World position of weapon mount i (hull-relative mount converted to view space), false if none.
     bool mountWorld(int i, float& wx, float& wy) const;
+    // Barrel direction of mount i (unit vector, screen axes): rotated mounts point right, others up.
+    bool mountDir(int i, float& dx, float& dy) const;
+    // Shield ellipse in world px (centre, semi-axes); false if the layout has none.
+    bool shieldEllipse(float& cx, float& cy, float& a, float& b) const;
     // World center of a room.
     bool roomCenter(int roomId, float& wx, float& wy) const;
 

@@ -322,6 +322,23 @@ bool ShipView::mountWorld(int i, float& wx, float& wy) const {
     return true;
 }
 
+bool ShipView::mountDir(int i, float& dx, float& dy) const {
+    if (i < 0 || i >= layout_.mountCount) return false;
+    dx = layout_.mounts[i].rotate ? 1.0f : 0.0f;
+    dy = layout_.mounts[i].rotate ? 0.0f : -1.0f;
+    return true;
+}
+
+bool ShipView::shieldEllipse(float& cx, float& cy, float& a, float& b) const {
+    if (layout_.ellipseW <= 0 || layout_.ellipseH <= 0) return false;
+    layout_.shieldCenter(cx, cy);
+    cx += gridX();
+    cy += gridY();
+    a = float(layout_.ellipseW);
+    b = float(layout_.ellipseH);
+    return true;
+}
+
 bool ShipView::roomCenter(int roomId, float& wx, float& wy) const {
     const data::Room* r = layout_.room(roomId);
     if (!r) return false;
@@ -569,14 +586,20 @@ void ShipView::draw(const View& v, gfx::QuadBatch& qb, const Ship& ship) const {
     }
     qb.flush();
 
-    // Shield bubble: ellipse image centered on room bounds center + ELLIPSE offset (UNVERIFIED).
+    // Shield bubble: ellipse image centred on ShipLayout::shieldCenter, stretched to the ELLIPSE
+    // semi-axes (player art is exactly 2a x 2b; the shared enemy_shields.png is not), so the
+    // bubble matches where Battle stops shots.
     if (shields_ && shieldAlpha_ > 0.0f) {
-        int x0, y0, x1, y1;
-        layout_.roomBounds(x0, y0, x1, y1);
-        float cx = gx + (x0 + x1) * 0.5f * data::kTile + layout_.ellipseX;
-        float cy = gy + (y0 + y1) * 0.5f * data::kTile + layout_.ellipseY;
+        float cx, cy;
+        layout_.shieldCenter(cx, cy);
+        cx += gx;
+        cy += gy;
+        float w = layout_.ellipseW > 0 ? 2.0f * layout_.ellipseW : float(shields_->origW);
+        float h = layout_.ellipseH > 0 ? 2.0f * layout_.ellipseH : float(shields_->origH);
         int a = int(shieldAlpha_ * 255);
-        drawTex(shields_, v, cx - shields_->origW * 0.5f, cy - shields_->origH * 0.5f, uint32_t(a * 0x01010101u));
+        plat::Sprite s{v.sx(cx - w * 0.5f), v.sy(cy - h * 0.5f), w * v.scale, h * v.scale, 0, 0, float(shields_->w),
+                       float(shields_->h), uint32_t(a * 0x01010101u)};
+        plat::drawSprites(shields_->handle, &s, 1, true);
     }
 }
 

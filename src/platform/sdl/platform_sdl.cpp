@@ -315,7 +315,7 @@ void drawSprites(TexHandle t, const Sprite* s, int n, bool linear) {
         SDL_SetTextureColorMod(tex, r, g, b);
         SDL_SetTextureAlphaMod(tex, a);
         SDL_Rect src{int(sp.u0), int(sp.v0), int(sp.u1 - sp.u0), int(sp.v1 - sp.v0)};
-        if (!sp.rot && !sp.flipX) {
+        if (!sp.rot && !sp.flipX && sp.angle == 0.0f) {
             SDL_FRect dst{sp.x, sp.y, sp.w, sp.h};
             SDL_RenderCopyF(g_ren, tex, &src, &dst);
             continue;
@@ -324,7 +324,7 @@ void drawSprites(TexHandle t, const Sprite* s, int n, bool linear) {
         bool odd = sp.rot & 1;
         float w = odd ? sp.h : sp.w, h = odd ? sp.w : sp.h;
         SDL_FRect dst{sp.x + (sp.w - w) / 2, sp.y + (sp.h - h) / 2, w, h};
-        SDL_RenderCopyExF(g_ren, tex, &src, &dst, 90.0 * sp.rot, nullptr, sp.flipX ? SDL_FLIP_HORIZONTAL : SDL_FLIP_NONE);
+        SDL_RenderCopyExF(g_ren, tex, &src, &dst, 90.0 * sp.rot + double(sp.angle) * 57.29577951, nullptr, sp.flipX ? SDL_FLIP_HORIZONTAL : SDL_FLIP_NONE);
     }
 }
 

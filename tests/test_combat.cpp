@@ -66,9 +66,12 @@ struct Fight {
     data::ShipLayout la, lb;
     game::Ship a, b;
     game::Battle battle;
+    int ellW = 0, ellH = 0;  // target (B) shield ellipse semi-axes, 0 = none
     void init(int shieldsB, int enginesB = 0, uint64_t seed = 1) {
         makeShip(bpA, la, 2, 1);
         makeShip(bpB, lb, shieldsB, enginesB);
+        lb.ellipseW = ellW;
+        lb.ellipseH = ellH;
         a.setSide(0);
         a.init(bpA, la);
         b.setSide(1);
@@ -118,6 +121,40 @@ void testCombat() {
         CCHECK(f.b.hull() == 18);
         CCHECK(f.a.missiles() == m0 - 1);
         CCHECK(f.b.system(data::SYS_WEAPONS)->damage == 2);
+    }
+    {  // shots arrive from an angle and are stopped where their path meets the shield ellipse
+        static data::WeaponBlueprint laser = weapon(data::WeaponType::Laser, 1, 4);
+        Fight f;
+        f.ellW = 200;
+        f.ellH = 100;
+        f.init(2);
+        f.run(3);
+        f.addWeapon(f.a, &laser);
+        f.a.setWeaponTarget(0, 1);
+        float shieldF = 1, inTime = 0, t = 0;
+        bool sawShot = false;
+        for (int i = 0; i < 60 * 8 && f.battle.events().empty(); ++i) {
+            f.a.tick(1.0f / 60);
+            f.b.tick(1.0f / 60);
+            f.battle.tick(1.0f / 60);
+            for (const game::Projectile& p : f.battle.projectiles()) {
+                sawShot = true;
+                shieldF = p.shieldF;
+                inTime = p.outTime + p.inTime;
+                t = p.t;
+            }
+        }
+        CCHECK(sawShot);
+        CCHECK(shieldF < 0.9f);
+        CCHECK(t < inTime);  // blocked before reaching the room
+        CCHECK(!f.battle.events().empty() && f.battle.events()[0].kind == game::Battle::Event::ShieldHit);
+        if (!f.battle.events().empty()) {
+            const game::Battle::Event& e = f.battle.events()[0];
+            // Room bounds 8x2 tiles: centre (140, 35).
+            const float u = (e.gx - 140.0f) / 200.0f, v = (e.gy - 35.0f) / 100.0f;
+            CCHECK(fabsf(u * u + v * v - 1.0f) < 0.02f);
+        }
+        CCHECK(f.b.hull() == 20);
     }
     {  // ion on shields: pops a layer and ionizes the shield system
         static data::WeaponBlueprint ion = weapon(data::WeaponType::Laser, 0, 4);

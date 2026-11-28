@@ -67,6 +67,7 @@ struct Sprite {
     uint32_t abgr;  // premultiplied tint, 0xFFFFFFFF = none
     uint8_t rot = 0;     // quarter turns clockwise applied to the texture inside dst rect
     bool flipX = false;  // mirror horizontally (before rotation)
+    float angle = 0;     // extra free rotation, radians clockwise on screen, around the dst centre
 };
 void drawSprites(TexHandle t, const Sprite* s, int n, bool linear);
 

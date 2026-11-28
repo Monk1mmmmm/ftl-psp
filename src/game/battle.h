@@ -28,6 +28,12 @@ struct Projectile {
     float outTime = 0.5f, inTime = 0.6f;  // leave own ship, approach target
     bool resolved = false, hit = false, destroyed = false;
     float missOffset = 0;
+    // Approach into the target's space (shots): it arrives from direction (cos, sin)(inAngle)
+    // in target grid px, starting inDist px from the aim point, and meets the shield ellipse
+    // at fraction shieldF of inTime, at (hx, hy). See docs/mechanics/combat.md "Projectile paths".
+    float inAngle = 0, inDist = 0, shieldF = 1.0f;
+    float hx = 0, hy = 0;
+    bool shieldChecked = false;
     // Beams: segment in target grid px, sweep progress 0..1 after arrival.
     float bx1 = 0, by1 = 0;
     float sweep = 0;
@@ -86,6 +92,9 @@ private:
     void spawnVolleyShots(int side, float dt);
     void spawnShot(int side, const data::WeaponBlueprint* bp, int room, int room2, int weaponSlot, int droneSlot);
     void resolve(Projectile& p);
+    void setApproach(Projectile& p);         // entry direction + shield crossing (no rng_ use)
+    bool shieldStops(const Projectile& p) const;
+    uint32_t shotSeq_ = 0;                   // render-path variety, independent of rng_
     void tickBeam(Projectile& p, float dt);
     void tickDrones(int side, float dt);
     void tickBoarders(int side);

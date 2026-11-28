@@ -39,8 +39,8 @@ struct Gib {
 struct ShipLayout {
     // .txt
     int xOffset = 0, yOffset = 0;  // tiles
-    bool verticalShift = false;
-    int ellipseW = 0, ellipseH = 0, ellipseX = 0, ellipseY = 0;
+    int vertical = 0;  // VERTICAL px (enemy ships; also shifts the shield ellipse, see shieldCenter)
+    int ellipseW = 0, ellipseH = 0, ellipseX = 0, ellipseY = 0;  // ELLIPSE semi-axes + offset
     int roomCount = 0, doorCount = 0;
     Room rooms[kMaxRooms];
     Door doors[kMaxDoors];
@@ -55,6 +55,10 @@ struct ShipLayout {
     const Room* room(int id) const;
     // Bounding box of rooms in tiles.
     void roomBounds(int& x0, int& y0, int& x1, int& y1) const;
+    // Shield ellipse centre in grid px: room-bounds centre + ELLIPSE offset + (0, VERTICAL).
+    // UNVERIFIED fit: enemy layouts have ELLIPSE y ~ -VERTICAL, which centres the bubble on the
+    // hull only with VERTICAL added (docs/mechanics/combat.md "Projectile paths").
+    void shieldCenter(float& cx, float& cy) const;
 };
 
 // Loads data/<name>.txt and data/<name>.xml. Returns false if .txt is missing.

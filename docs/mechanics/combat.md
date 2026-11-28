@@ -37,6 +37,22 @@ Sources: weapon/drone/ship XML (stats), public FTL wiki / modding docs (rules), 
 | Zoltan shield (`ENERGY_SHIELD` aug) | 5 layers at fight start, no regen (UNVERIFIED); absorbs `damage` (min 1) from any projectile, whole beams, hack/boarding drones, blocks teleporting |
 | Shield drone (`SHIELD`) | +1 Zoltan layer per `cooldown`, max 2 (UNVERIFIED) |
 
+## Projectile paths
+
+Observed in the original (screen recording): a shot leaves the gun along the barrel and flies off its
+own view; it then re-enters the target's view from some direction, flies straight at the aim point and
+is stopped by shields where that line meets the shield bubble (a white crescent flash there). Following
+shots of a volley can come from other directions.
+
+| Rule | Value |
+|---|---|
+| Out leg | `outTime` along the mount's barrel (rotated mount: right, else up) to the edge of the shooter's view |
+| In leg | from `inAngle` (uniform 0..2π, counter hash, not the sim RNG) at `inDist` = 2·max(a,b)+120 grid px, straight to the aim point in `inTime` (UNVERIFIED angle range / speed) |
+| Shield ellipse | ELLIPSE semi-axes (a,b); centre = room-bounds centre + ELLIPSE (x, y) + (0, VERTICAL) (UNVERIFIED fit: enemy layouts have ELLIPSE y ≈ −VERTICAL) |
+| Shield check | at the ellipse crossing (`shieldF` of `inTime`): blocked there if shields would stop it (evasion rolled first, as before); otherwise resolved at the aim point. Aim points outside the bubble: checked at arrival |
+| Sprites | rotated to the flight direction (free-angle sprites); missed shots fly on along the same line |
+| Not changed | drone shots (from the drone), beams (sweep), bombs (teleport) |
+
 ## Drones
 
 Deploying costs one drone part; a deployed drone survives depower/repower until destroyed.

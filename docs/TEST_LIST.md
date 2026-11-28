@@ -2,6 +2,19 @@
 
 Newest first. Each item: commit, what to check. Copy `build/psp/EBOOT.PBP` (and `out/FTLPSP.PAK` when noted).
 
+## Projectile paths (from your recording) — copy EBOOT.PBP (PAK unchanged)
+
+- Your shots leave the gun horizontally and fly off to the right; they then come into the enemy window
+  from a random direction (any side, diagonals too) and fly straight to the targeted room.
+- All shots (yours and the enemy's) are drawn rotated along their flight direction, both legs.
+- Enemy shots leave the enemy guns upwards out of the enemy window, then arrive at your ship from
+  random directions.
+- With shields up, a shot stops where its path meets the shield bubble, with a white crescent flash
+  along the bubble at that spot (not at the room any more).
+- Enemy shield bubbles have the size of the ship's shield ellipse and sit centred on the hull
+  (before: wrong size, and e.g. the Rebel Rigger's bubble sat too high).
+- Check: rotated lasers look clean (not jagged / blurry beyond reason), frame rate stays 60 in busy fights.
+
 ## Explosion edges — copy EBOOT.PBP (PAK unchanged)
 
 - Cause of the hard vertical edges: the game's `explosion_big3` sheet has late frames wider than their 64 px

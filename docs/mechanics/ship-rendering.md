@@ -19,7 +19,9 @@ Source: observation + data files. Confidence noted per item.
   forward/right); `mirror=true` flips across the barrel axis. `mountPoint` (art px) is placed on mount (x,y),
   mount coordinates relative to the hull image. Blueprint weaponList index i -> mount i. (UNVERIFIED, looks right)
 - Weapons drawn over the hull in deployed state; retract-under-hull along `slide` when unpowered: TODO, distance unknown.
-- Shield image `img/ship/<img>_shields1.png` (2x ELLIPSE w,h) centered on room-bounds center + ELLIPSE (x,y). (UNVERIFIED)
+- Shield image `img/ship/<img>_shields1.png` (player art is exactly 2x ELLIPSE w,h; enemies share
+  `enemy_shields.png` 340x410, stretched to 2x ELLIPSE) centred on `ShipLayout::shieldCenter`: room-bounds
+  centre + ELLIPSE (x,y) + (0, VERTICAL). (UNVERIFIED; see combat.md "Projectile paths")
 - Doors open via door_sheet columns 0..4 over ~0.25 s (timing UNVERIFIED).
 - Station crew use blueprint `<slot><number>` (tile index, row-major) and `<direction>`, `*_type_<dir>` anim.
   Other crew idle on frame 0 of `*_walk_down`. Weapon art drawn at native 0.5 size like crew.

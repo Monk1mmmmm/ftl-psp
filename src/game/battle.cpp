@@ -38,6 +38,7 @@ void Battle::start(Ship* player, Ship* enemy, uint64_t seed, const data::Bluepri
     rng_ = core::Rng(seed, 77);
     proj_.clear();
     events_.clear();
+    shotSeq_ = 0;
     aiTimer_[0] = aiTimer_[1] = 0;
     aiBoardWait_[0] = aiBoardWait_[1] = 0;
     hack_[0] = hack_[1] = Hack{};
@@ -125,11 +126,55 @@ void Battle::spawnShot(int s, const data::WeaponBlueprint* bp, int room, int roo
             q.ty = p.ty + sinf(a) * d;
             q.targetRoom = target->roomAtPoint(q.tx, q.ty);
             q.inTime += 0.04f * float(k);
+            setApproach(q);
             proj_.push_back(q);
         }
         return;
     }
+    if (bp->kind != data::WeaponType::Bomb) setApproach(p);
     proj_.push_back(p);
+}
+
+// Shots re-enter the target's view from a random direction (render path) and are stopped by
+// shields where that path crosses the shield ellipse (ShipLayout ELLIPSE: semi-axes + offset
+// from the room-bounds centre). The angle comes from a counter hash and does not consume rng_.
+// UNVERIFIED: the original's angle range and approach speed.
+void Battle::setApproach(Projectile& p) {
+    p.hx = p.tx;
+    p.hy = p.ty;
+    if (p.droneSlot >= 0 && p.kind == ProjKind::Shot) return;  // drone shots start next to the target (own render path)
+    uint32_t h = (++shotSeq_ + uint32_t(p.fromSide) * 7919u) * 2654435761u;
+    h ^= h >> 15;
+    p.inAngle = float(h % 6283u) / 1000.0f;
+    const data::ShipLayout& L = side(1 - p.fromSide)->layout();
+    const float ux = cosf(p.inAngle), uy = sinf(p.inAngle);
+    float a = float(L.ellipseW), b = float(L.ellipseH);
+    p.inDist = 2.0f * (a > b ? a : b) + 120.0f;
+    if (a <= 0 || b <= 0) {
+        p.inDist = 600.0f;
+        return;
+    }
+    float cx, cy;
+    L.shieldCenter(cx, cy);
+    // Ray T + s*u against ((x-cx)/a)^2 + ((y-cy)/b)^2 = 1, positive root.
+    const float px = (p.tx - cx) / a, py = (p.ty - cy) / b, vx = ux / a, vy = uy / b;
+    const float A = vx * vx + vy * vy, B = 2 * (px * vx + py * vy), C = px * px + py * py - 1;
+    const float disc = B * B - 4 * A * C;
+    if (A <= 0 || disc < 0) return;
+    const float s = (-B + sqrtf(disc)) / (2 * A);
+    if (s <= 0 || s >= p.inDist) return;  // aim point outside the bubble: no crossing on the way in
+    p.shieldF = 1.0f - s / p.inDist;
+    p.hx = p.tx + ux * s;
+    p.hy = p.ty + uy * s;
+}
+
+bool Battle::shieldStops(const Projectile& p) const {
+    if (p.kind != ProjKind::Shot || !p.bp || p.targetRoom < 0) return false;
+    const Ship* target = side(1 - p.fromSide);
+    if (target->superShield() > 0) return true;
+    const data::WeaponBlueprint& w = *p.bp;
+    const bool bypass = w.kind == data::WeaponType::Missile || w.kind == data::WeaponType::Bomb || w.sp >= target->shieldLayers();
+    return !bypass && target->shieldLayers() > 0;
 }
 
 void Battle::spawnVolleyShots(int s, float dt) {
@@ -207,7 +252,7 @@ void Battle::resolve(Projectile& p) {
         int d = w.damage > 0 ? w.damage : 1;
         target->setSuperShield(target->superShield() - d, target->superShieldMax());
         p.hit = false;
-        pushEvent(Event::ShieldHit, ts, p.targetRoom, p.tx, p.ty, &w);
+        pushEvent(Event::ShieldHit, ts, p.targetRoom, p.hx, p.hy, &w);
         return;
     }
     bool bypass = w.kind == data::WeaponType::Missile || bomb || w.sp >= target->shieldLayers();
@@ -216,7 +261,7 @@ void Battle::resolve(Projectile& p) {
         if (w.ion > 0)
             if (const SystemState* sh = target->system(data::SYS_SHIELDS)) target->ionize(sh->room, w.ion);
         p.hit = false;
-        pushEvent(Event::ShieldHit, ts, p.targetRoom, p.tx, p.ty, &w);
+        pushEvent(Event::ShieldHit, ts, p.targetRoom, p.hx, p.hy, &w);
         return;
     }
     p.hit = true;
@@ -350,6 +395,7 @@ void Battle::tickDrones(int s, float dt) {
                 other->roomCenterPx(p.targetRoom, p.tx, p.ty);
                 p.outTime = kBoarderFlight * 0.4f;
                 p.inTime = kBoarderFlight * 0.6f;
+                setApproach(p);
                 proj_.push_back(p);
                 break;
             }
@@ -402,6 +448,7 @@ bool Battle::launchHack(int s, int roomId) {
     other->roomCenterPx(roomId, p.tx, p.ty);
     p.outTime = kHackFlight * 0.4f;
     p.inTime = kHackFlight * 0.6f;
+    setApproach(p);
     proj_.push_back(p);
     plat::log("battle: side %d launches hacking drone at room %d", s, roomId);
     return true;
@@ -786,6 +833,11 @@ void Battle::tick(float dt) {
     }
     for (Projectile& p : proj_) {
         p.t += dt;
+        // Reaching the shield bubble: blocked there (resolve() rolls evasion first, as at the hull).
+        if (!p.resolved && !p.shieldChecked && p.shieldF < 1.0f && p.t >= p.outTime + p.inTime * p.shieldF) {
+            p.shieldChecked = true;
+            if (shieldStops(p)) resolve(p);
+        }
         if (!p.resolved && p.t >= p.outTime + p.inTime) {
             if (p.kind == ProjKind::Beam) {
                 p.resolved = true;  // arrival; damage happens while sweeping

@@ -246,7 +246,7 @@ void drawSprites(TexHandle t, const Sprite* s, int n, bool linear) {
     // <=64 texel wide strips (the GE texture cache thrashes on wide sprites).
     int plain = 0, fancy = 0;
     for (int i = 0; i < n; ++i) {
-        if (s[i].rot || s[i].flipX) ++fancy;
+        if (s[i].rot || s[i].flipX || s[i].angle != 0.0f) ++fancy;
         else plain += 2 * (int((s[i].u1 - s[i].u0) / 64.0f) + 3);
     }
     const int fmt = GU_TEXTURE_32BITF | GU_COLOR_8888 | GU_VERTEX_32BITF | GU_TRANSFORM_2D;
@@ -255,7 +255,7 @@ void drawSprites(TexHandle t, const Sprite* s, int n, bool linear) {
         int k = 0;
         for (int i = 0; i < n; ++i) {
             const Sprite& sp = s[i];
-            if (sp.rot || sp.flipX) continue;
+            if (sp.rot || sp.flipX || sp.angle != 0.0f) continue;
             float du = sp.u1 - sp.u0;
             if (du <= 0.0f) continue;
             float uPerX = du / sp.w;
@@ -280,7 +280,7 @@ void drawSprites(TexHandle t, const Sprite* s, int n, bool linear) {
         int k = 0;
         for (int i = 0; i < n; ++i) {
             const Sprite& sp = s[i];
-            if (!(sp.rot || sp.flipX)) continue;
+            if (!(sp.rot || sp.flipX || sp.angle != 0.0f)) continue;
             // texture corners in order TL, TR, BR, BL
             float tu[4] = {sp.u0, sp.u1, sp.u1, sp.u0}, tv[4] = {sp.v0, sp.v0, sp.v1, sp.v1};
             if (sp.flipX) {
@@ -289,6 +289,15 @@ void drawSprites(TexHandle t, const Sprite* s, int n, bool linear) {
             }
             // screen corners TL, TR, BR, BL get texture corner (c - rot) mod 4
             float sx[4] = {sp.x, sp.x + sp.w, sp.x + sp.w, sp.x}, sy[4] = {sp.y, sp.y, sp.y + sp.h, sp.y + sp.h};
+            if (sp.angle != 0.0f) {  // free rotation around the rect centre
+                const float cx = sp.x + sp.w * 0.5f, cy = sp.y + sp.h * 0.5f;
+                const float cs = cosf(sp.angle), sn = sinf(sp.angle);
+                for (int j = 0; j < 4; ++j) {
+                    const float dx = sx[j] - cx, dy = sy[j] - cy;
+                    sx[j] = cx + dx * cs - dy * sn;
+                    sy[j] = cy + dx * sn + dy * cs;
+                }
+            }
             TVtx c[4];
             for (int j = 0; j < 4; ++j) {
                 int t = (j - sp.rot + 8) & 3;

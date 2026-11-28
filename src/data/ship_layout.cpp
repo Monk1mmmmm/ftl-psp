@@ -29,6 +29,13 @@ void ShipLayout::roomBounds(int& x0, int& y0, int& x1, int& y1) const {
     if (roomCount == 0) x0 = y0 = x1 = y1 = 0;
 }
 
+void ShipLayout::shieldCenter(float& cx, float& cy) const {
+    int x0, y0, x1, y1;
+    roomBounds(x0, y0, x1, y1);
+    cx = (x0 + x1) * 0.5f * kTile + float(ellipseX);
+    cy = (y0 + y1) * 0.5f * kTile + float(ellipseY + vertical);
+}
+
 namespace {
 
 // Whitespace tokenizer over a NUL-terminated buffer.
@@ -53,7 +60,7 @@ bool parseTxt(char* buf, ShipLayout& L) {
     while (const char* k = t.next()) {
         if (!strcmp(k, "X_OFFSET")) L.xOffset = t.num();
         else if (!strcmp(k, "Y_OFFSET")) L.yOffset = t.num();
-        else if (!strcmp(k, "VERTICAL")) L.verticalShift = t.num() != 0;
+        else if (!strcmp(k, "VERTICAL")) L.vertical = t.num();
         else if (!strcmp(k, "ELLIPSE")) {
             L.ellipseW = t.num();
             L.ellipseH = t.num();
