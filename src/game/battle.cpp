@@ -39,6 +39,7 @@ void Battle::start(Ship* player, Ship* enemy, uint64_t seed, const data::Bluepri
     proj_.clear();
     events_.clear();
     shotSeq_ = 0;
+    stats_[0] = stats_[1] = SideStats{};
     aiTimer_[0] = aiTimer_[1] = 0;
     aiBoardWait_[0] = aiBoardWait_[1] = 0;
     hack_[0] = hack_[1] = Hack{};
@@ -186,6 +187,11 @@ void Battle::spawnVolleyShots(int s, float dt) {
         if (w.shotTimer > 0) continue;
         w.shotTimer = kShotSpacing;
         --w.shotsLeft;
+        SideStats& st = stats_[s];
+        ++st.weaponShots;
+        if (w.bp->missiles > 0 || w.bp->kind == data::WeaponType::Missile || w.bp->kind == data::WeaponType::Bomb)
+            ++st.missileShots;
+        if (w.bp->name.compare(0, 9, "ARTILLERY") == 0) ++st.artilleryShots;
         spawnShot(s, w.bp, w.volleyRoom, w.volleyRoom2, i, -1);
     }
 }
@@ -488,6 +494,7 @@ int Battle::teleportSend(int s, int roomId) {
         if (other->addCrew(moved, roomId) >= 0) ++sent;
     }
     if (sent) {
+        ++stats_[s].teleports;
         plat::log("battle: side %d teleports %d crew to room %d", s, sent, roomId);
         own->consumeCharge(data::SYS_TELEPORTER);
         pushEvent(Event::Boarded, 1 - s, roomId, 0, 0, nullptr);

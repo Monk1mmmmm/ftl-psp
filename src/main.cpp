@@ -19,13 +19,16 @@
 #include <string>
 
 #include "core/pak.h"
+#include "data/achievements.h"
 #include "data/anims.h"
 #include "data/blueprints.h"
 #include "data/text_db.h"
 #include "game/battle.h"
 #include "data/events.h"
 #include "data/names.h"
+#include "game/achievements.h"
 #include "game/enemy_gen.h"
+#include "game/profile.h"
 #include "game/run.h"
 #include "game/ship_view.h"
 #include "ui/run_ui.h"
@@ -276,6 +279,7 @@ struct ShipViewer {
         lastCrewCount = -1;
         runSeed = run.seed() + 1;
         lastRunPhase = run.phase();
+        ach.reset();
         say("Run continued");
         return true;
     }
@@ -302,6 +306,7 @@ struct ShipViewer {
         runUi.wantNewRun = false;
         run.shipName = bp->name;
         run.start(bps, *events, text, &sim, runSeed++);
+        ach.reset();
         lastRunPhase = run.phase();
         runMode = runStarted = true;
         lastCrewCount = -1;
@@ -416,11 +421,11 @@ struct ShipViewer {
             default: break;
         }
     }
-    char toast[64] = "";
+    char toast[96] = "";
     float toastT = 0;
-    void say(const char* msg) {
+    void say(const char* msg, float secs = 2.0f) {
         snprintf(toast, sizeof toast, "%s", msg);
-        toastT = 2.0f;
+        toastT = secs;
         plat::log("toast: %s", msg);
     }
     // k-th own crew member (selection shortcuts skip intruders), -1 if none.
@@ -449,7 +454,7 @@ struct ShipViewer {
     char lastCmd[64] = "";
     // Menu overlay
     // Menu: page stack. Main -> Settings -> Controls settings; Controls help page.
-    enum class Page : uint8_t { Main, Settings, SettingsControls, Help, Dev, Hangar };
+    enum class Page : uint8_t { Main, Settings, SettingsControls, Help, Dev, Hangar, Achievements };
     bool menuOpen = false, controlsOpen = false;
     Page pageStack[6] = {};
     int pageSel[6] = {};
@@ -916,6 +921,7 @@ struct ShipViewer {
         }
         if (menuOpen) {
             updateMenu();
+            if (toastT > 0) toastT -= 1.0f / 60.0f;
             return;
         }
         input.setCursorSpeed(settings ? settings->cursorPxPerFrame() : 2.5f);
@@ -939,7 +945,24 @@ struct ShipViewer {
                 run.shipChanged = false;
             }
             if (run.wantsCombat()) startRunCombat();
+            // Crew lost outside a fight (in a fight Battle reports PlayerCrewDead).
+            if (ok && !enemyOk && run.active() && sim.nativeCount() == 0 && run.phase() != game::Run::Phase::GameOver) {
+                plat::log("run: all crew dead outside combat");
+                run.crewDied();
+            }
             if (!run.fighting() && enemyOk) {
+                // Own boarders come home when the fight ends (unless they went down with the ship).
+                if (!enemy.destroyed()) {
+                    const int tr = sim.teleporterRoom() >= 0 ? sim.teleporterRoom() : sim.randomRoom();
+                    int back = 0;
+                    for (int i = enemy.crewCount() - 1; i >= 0; --i) {
+                        const game::Crew& c = enemy.crew(i);
+                        if (!c.alive || c.owner != 0 || c.traits.drone) continue;
+                        game::Crew moved = enemy.removeCrew(i);
+                        if (sim.addCrew(moved, tr) >= 0 || sim.addCrew(moved, sim.randomRoom()) >= 0) ++back;
+                    }
+                    if (back) plat::log("run: %d boarders return home", back);
+                }
                 enemyOk = false;
                 battle.stop();
                 sim.setIonStorm(false);
@@ -955,6 +978,8 @@ struct ShipViewer {
                     enemyOk = false;
                     runUi.fleeTarget = -1;
                 }
+                metaTick(1.0f / 60.0f);
+                if (toastT > 0) toastT -= 1.0f / 60.0f;
                 computeView();
                 return;  // the game is paused while an overlay is open
             }
@@ -1017,6 +1042,7 @@ struct ShipViewer {
             }
             game::Battle::Result before = battle.result();
             if (enemyOk) battle.tick(1.0f / 60.0f);
+            metaTick(1.0f / 60.0f);  // reads this frame's battle events
             collectFx();
             tickFx(1.0f / 60.0f);
             battle.events().clear();
@@ -1035,16 +1061,102 @@ struct ShipViewer {
         char label[48];
         enum Kind : uint8_t { Action, Toggle, Choice, Sub } kind;
         int id;
+        bool dim = false;    // locked / not achieved
+        char note[160] = "";  // shown under the list while selected
     };
     enum : int {
         kResume, kOpenSettings, kOpenHelp, kOpenDev, kOpenSettingsControls,
         kCursorSpeed, kHintBar, kPowerBars, kControlsHelp, kDevTextures, kDevFonts,
         kDevFire, kDevBreach, kDevDamage, kDevReset, kDevNextEnemy, kDevPrevEnemy,
         kDevSector, kDevAutoplay, kDevRestart, kNewRun, kSandbox, kShipScreen, kOpenHangar, kDevOverlay, kSaveStations, kDevKillEnemy,
+        kOpenAchievements, kDevUnlockAll, kDevResetProfile,
         kHangarShip0 = 100,  // + player ship index
+        kAchievement0 = 300, // + achievement index (info only)
     };
 
-    static constexpr int kMaxItems = 40;
+    // ---- Profile: unlocks + achievements (game/profile.h) ----
+    game::Profile profile;
+    game::AchTracker ach;
+    const data::AchievementDb* achDb = nullptr;
+    float profileSaveT = 0;
+    const char* profilePath() const {
+        static char p[256];
+        if (const char* e = getenv("FTLPSP_PROFILE")) return e;
+        snprintf(p, sizeof p, "%sprofile.sav", plat::dataDir());
+        return p;
+    }
+    void loadProfile() {
+        profile.setAchievements(achDb);
+        ach.bind(&profile, achDb);
+        std::string s;
+        if (readFile(profilePath(), s) && profile.load(s))
+            plat::log("profile: %d achievements", profile.achievementCount());
+        profile.notes.clear();
+    }
+    void saveProfile() {
+        profile.dirty = false;
+        if (!saveEnabled) return;
+        const std::string s = profile.save();
+        if (FILE* f = fopen(profilePath(), "wb")) {
+            fwrite(s.data(), 1, s.size(), f);
+            fclose(f);
+        }
+    }
+    const char* shipClassName(const std::string& bpName) const {
+        const data::ShipBlueprint* sb = bps.ship(bpName.c_str());
+        if (!sb) return bpName.c_str();
+        return !sb->classId.empty() ? text.get(sb->classId.c_str()) : sb->classText.c_str();
+    }
+    int shipIndex(const std::string& bpName) const {
+        for (int i = 0; i < int(bps.playerShips().size()); ++i)
+            if (bps.playerShips()[size_t(i)] == bpName) return i;
+        return -1;
+    }
+    // How to unlock a hangar ship (the game's own hint texts).
+    std::string unlockHint(int fam, int layout) const {
+        const game::ShipFamily& f = game::Profile::family(fam);
+        char id[96];
+        if (layout == 0) snprintf(id, sizeof id, "ship_%s_unlock", f.base);
+        else snprintf(id, sizeof id, "ship_PLAYER_SHIP_%s_%d_unlock", f.alias, layout + 1);
+        std::string h = text.has(id) ? text.get(id) : "";
+        if (layout == 0 && f.quest >= 0 && h.empty()) h = "Complete this ship's quest.";
+        // Flagship win with the previous ship of the chain (alt unlock).
+        for (int i = 0; i < game::Profile::familyCount() && layout == 0; ++i)
+            if (game::Profile::family(i).winUnlocks == fam) {
+                h += h.empty() ? "" : " Or: defeat the Flagship with any layout of the ";
+                if (h.empty()) h = "Defeat the Flagship with any layout of the ";
+                h += shipClassName(game::Profile::family(i).base);
+                h += ".";
+            }
+        return h;
+    }
+    // Every frame of a run: achievements, unlocks, their toasts, profile writes.
+    void metaTick(float dt) {
+        if (!runMode || !run.active() || !ok) return;
+        ach.tick(dt, run, sim, enemyOk ? &enemy : nullptr, enemyOk ? &battle : nullptr, enemyBp.name);
+        if (!profile.notes.empty() && toastT <= 0.3f) {
+            const game::Profile::Note nt = profile.notes.front();
+            profile.notes.erase(profile.notes.begin());
+            char m[sizeof toast];
+            if (nt.kind == game::Profile::Note::Achievement) {
+                const data::AchievementDef* d = achDb ? achDb->find(nt.id) : nullptr;
+                snprintf(m, sizeof m, "Achievement Unlocked: %s", d ? d->name.c_str() : nt.id.c_str());
+            } else if (nt.kind == game::Profile::Note::Ship) {
+                snprintf(m, sizeof m, "Ship Unlocked: %s", shipClassName(nt.id));
+            } else {
+                snprintf(m, sizeof m, "Layout Unlocked: %s Type %c", shipClassName(nt.id),
+                         char('A' + game::Profile::layoutOf(nt.id)));
+            }
+            say(m, 3.5f);
+        }
+        profileSaveT -= dt;
+        if (profile.dirty && profileSaveT <= 0) {
+            saveProfile();
+            profileSaveT = 3.0f;  // at most every 3 s
+        }
+    }
+
+    static constexpr int kMaxItems = 64;
     int menuItems(Page p, Item* out) const {
         static const char* kSpeed[3] = {"Slow", "Normal", "Fast"};
         int n = 0;
@@ -1053,6 +1165,8 @@ struct ShipViewer {
             Item& it = out[n++];
             it.kind = k;
             it.id = id;
+            it.dim = false;
+            it.note[0] = 0;
             snprintf(it.label, sizeof it.label, fmt, v);
         };
         switch (p) {
@@ -1063,6 +1177,11 @@ struct ShipViewer {
                 add(Item::Action, kSaveStations, "Save crew stations (here)");
                 add(Item::Sub, kOpenHangar, "New run: choose ship");
                 add(Item::Action, kNewRun, "New run (same ship)");
+                {
+                    char s[24];
+                    snprintf(s, sizeof s, "%d/%d", profile.achievementCount(), achDb ? int(achDb->all().size()) : 0);
+                    add(Item::Sub, kOpenAchievements, "Achievements (%s)", s);
+                }
                 add(Item::Sub, kOpenSettings, "Settings");
                 add(Item::Sub, kOpenHelp, "Controls help");
                 add(Item::Sub, kOpenDev, "Developer");
@@ -1095,17 +1214,39 @@ struct ShipViewer {
                 add(Item::Toggle, kDevOverlay, "Debug info (FPS, memory): %s", settings->debugOverlay ? "On" : "Off");
                 add(Item::Action, kDevTextures, "Texture viewer");
                 add(Item::Action, kDevFonts, "Font viewer");
+                add(Item::Action, kDevUnlockAll, "Unlock all ships and layouts");
+                add(Item::Action, kDevResetProfile, "Reset unlocks and achievements");
                 break;
             case Page::Hangar:
-                for (int i = 0; i < int(bps.playerShips().size()) && n < kMaxItems; ++i) {
-                    const data::ShipBlueprint* sb = bps.ship(bps.playerShips()[size_t(i)].c_str());
-                    if (!sb) continue;
-                    const char* nm = !sb->nameId.empty() ? text.get(sb->nameId.c_str()) : sb->nameText.c_str();
-                    const char* cl = !sb->classId.empty() ? text.get(sb->classId.c_str()) : sb->classText.c_str();
-                    char lbl[48];
-                    snprintf(lbl, sizeof lbl, "%.20s (%.20s)", cl, nm);
-                    add(Item::Action, kHangarShip0 + i, "%s", lbl);
-                }
+                // By family in unlock-chain order, layouts A/B/C; locked ones dimmed with the hint.
+                for (int f = 0; f < game::Profile::familyCount(); ++f)
+                    for (int l = 0; l < game::Profile::family(f).layouts && n < kMaxItems; ++l) {
+                        const std::string bpn = game::Profile::blueprint(f, l);
+                        const int idx = shipIndex(bpn);
+                        if (idx < 0) continue;
+                        const bool open = profile.unlocked(bpn);
+                        char lbl[48];
+                        snprintf(lbl, sizeof lbl, "%.26s  Type %c%s", shipClassName(bpn), char('A' + l), open ? "" : "  (locked)");
+                        add(Item::Action, kHangarShip0 + idx, "%s", lbl);
+                        Item& it = out[n - 1];
+                        it.dim = !open;
+                        if (!open) snprintf(it.note, sizeof it.note, "%s", unlockHint(f, l).c_str());
+                    }
+                break;
+            case Page::Achievements:
+                if (achDb)
+                    for (int i = 0; i < int(achDb->all().size()) && n < kMaxItems; ++i) {
+                        const data::AchievementDef& d = achDb->all()[size_t(i)];
+                        const bool got = profile.hasAchievement(d.id);
+                        const int fam = d.ship.empty() ? -1 : game::Profile::familyOf(d.ship);
+                        char lbl[48];
+                        snprintf(lbl, sizeof lbl, "%s %.40s", got ? "+" : "-", d.name.c_str());
+                        add(Item::Action, kAchievement0 + i, "%s", lbl);
+                        Item& it = out[n - 1];
+                        it.dim = !got;
+                        snprintf(it.note, sizeof it.note, "%s%s%s", fam >= 0 ? game::Profile::family(fam).label : "",
+                                 fam >= 0 ? ": " : "", d.desc.c_str());
+                    }
                 break;
             case Page::Help: break;
         }
@@ -1119,6 +1260,7 @@ struct ShipViewer {
             case Page::SettingsControls: return "SETTINGS > CONTROLS";
             case Page::Dev: return "DEVELOPER";
             case Page::Hangar: return "NEW RUN: CHOOSE SHIP";
+            case Page::Achievements: return "ACHIEVEMENTS";
             case Page::Help: return "CONTROLS";
         }
         return "";
@@ -1160,7 +1302,7 @@ struct ShipViewer {
         }
         Page page = pageStack[pageDepth - 1];
         int& sel = pageSel[pageDepth - 1];
-        Item items[kMaxItems];
+        static Item items[kMaxItems];  // static: large rows, keep them off the stack
         int n = menuItems(page, items);
         if (n == 0) return;
         if (in.pressed & BTN_DOWN) sel = (sel + 1) % n;
@@ -1219,8 +1361,24 @@ struct ShipViewer {
                 runUi.openShip();
                 break;
             case kOpenHangar: pushPage(Page::Hangar); break;
+            case kOpenAchievements: pushPage(Page::Achievements); break;
+            case kDevUnlockAll:
+                profile.unlockAll();
+                profile.notes.clear();
+                saveProfile();
+                say("All ships and layouts unlocked");
+                break;
+            case kDevResetProfile:
+                profile.reset();
+                saveProfile();
+                say("Unlocks and achievements reset");
+                break;
             default:
                 if (it.id >= kHangarShip0 && it.id < kHangarShip0 + int(bps.playerShips().size())) {
+                    if (it.dim) {
+                        say("Locked: see the hint below");
+                        break;
+                    }
                     cur = it.id - kHangarShip0;
                     runMode = true;
                     loaded = -1;
@@ -1313,12 +1471,18 @@ struct ShipViewer {
         }
         Page page = pageStack[pageDepth - 1];
         int sel = pageSel[pageDepth - 1];
-        Item items[kMaxItems];
+        static Item items[kMaxItems];  // static: large rows, keep them off the stack
         int n = menuItems(page, items);
         font->draw(120, 30, pageTitle(page), hi);
-        // Scrolling window: rows between y=56 and the help line at 236.
-        const int rowH = font->lineHeight() + 2;
-        const int rows = rowH > 0 ? (236 - 56) / rowH : n;
+        // Scrolling window: rows between y=56 and the help line at 236 (or the note box).
+        bool notes = false;
+        for (int i = 0; i < n; ++i) notes |= items[i].note[0] != 0;
+        const int listEnd = notes ? 200 : 236;
+        // Long lists with notes (hangar, achievements) use the smaller body font: more rows.
+        const gfx::Font* lf = notes && small ? small : font;
+        const int x0 = notes ? 60 : 140;
+        const int rowH = lf == font ? lf->lineHeight() + 2 : 12;  // small font: line box has empty top
+        const int rows = rowH > 0 ? (listEnd - 56) / rowH : n;
         int first = 0;
         if (n > rows) {
             first = sel - rows / 2;
@@ -1327,14 +1491,34 @@ struct ShipViewer {
         }
         int y = 56;
         for (int i = first; i < n && i < first + rows; ++i) {
-            font->draw(140, float(y), items[i].label, i == sel ? hi : white);
+            lf->draw(float(x0), float(y), items[i].label, i == sel ? hi : items[i].dim ? dim : white);
             if (items[i].kind == Item::Sub)
-                font->draw(float(140 + font->measure(items[i].label) + 6), float(y), ">", dim);
-            if (i == sel) icons->draw("RIGHT", 5, 124, float(y + 3));
+                lf->draw(float(x0 + lf->measure(items[i].label) + 6), float(y), ">", dim);
+            if (i == sel) icons->draw("RIGHT", 5, float(x0 - 16), float(y + (lf == font ? 3 : 1)));
             y += rowH;
         }
-        if (first > 0) font->draw(120, 56, "^", dim);
-        if (first + rows < n) font->draw(120, float(56 + (rows - 1) * rowH), "v", dim);
+        if (first > 0) lf->draw(float(x0 - 20), 56, "^", dim);
+        if (first + rows < n) lf->draw(float(x0 - 20), float(56 + (rows - 1) * rowH), "v", dim);
+        if (notes && sel >= 0 && sel < n && items[sel].note[0]) {  // word-wrapped, up to 3 lines
+            const char* s = items[sel].note;
+            float ly = 204;
+            for (int line = 0; line < 3 && *s; ++line) {
+                char buf[160];
+                int len = 0, lastSpace = -1;
+                for (; s[len] && len < int(sizeof buf) - 1; ++len) {
+                    buf[len] = s[len];
+                    buf[len + 1] = 0;
+                    if (s[len] == ' ') lastSpace = len;
+                    if (small->measure(buf) > 440) break;
+                }
+                if (s[len] && lastSpace > 0) len = lastSpace;
+                buf[len] = 0;
+                small->draw(20, ly, buf, rgba(200, 205, 215));
+                s += len;
+                while (*s == ' ') ++s;
+                ly += 11;
+            }
+        }
         icons->drawRich(*small, 70, 240, "{UPDOWN} Choose  {X} Open/change  {LEFTRIGHT} Change  {O} Back  {START} Close", dim);
     }
 
@@ -2145,6 +2329,8 @@ int main(int, char**) {
     static data::NameDb names;
     names.load(pak);
     data::NameDb::setGlobal(&names);
+    static data::AchievementDb achievements;
+    achievements.load(pak, text);
     plat::log("data load %u ms, free %u KB", unsigned((plat::timeUs() - t0) / 1000), unsigned(plat::freeMemBytes() / 1024));
 
     static Viewer tv(pak);
@@ -2175,6 +2361,8 @@ int main(int, char**) {
         sv.runSeed = plat::timeUs() * 2654435761u + 1;  // new runs differ (time since boot)
     }
     if (const char* e = getenv("FTLPSP_NOSAVE")) sv.saveEnabled = atoi(e) == 0;
+    sv.achDb = &achievements;
+    sv.loadProfile();
     plat::log("after events: free %u KB", unsigned(plat::freeMemBytes() / 1024));
     // Dev/test hooks (desktop automation; harmless on PSP where getenv returns null).
     if (const char* e = getenv("FTLPSP_AUTOPLAY")) sv.autoplay = atoi(e) != 0;

@@ -2,6 +2,7 @@
 
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "data/text_db.h"
@@ -43,6 +44,8 @@ void Run::start(const data::Blueprints& bps, const data::EventDb& ev, const data
     fuel = kStartFuel;
     sector = 1;
     jumps = 0;
+    stats = RunStats{};
+    questUnlocks.clear();
     cargo.clear();
     usedSectors_.clear();
     usedUnique_.clear();
@@ -79,6 +82,11 @@ void Run::snapshot(Pending p) {
     for (const std::string& s : usedSectors_) w.key("used_sector").s(s);
     for (const std::string& s : usedUnique_) w.key("used_unique").s(s);
     for (const std::string& s : cargo) w.key("cargo").s(s);
+    const RunStats& st = stats;
+    w.key("stats").i(st.upgradedSystem).i(st.upgradedReactor).i(st.upgradedWeapons).i(st.fired).i(st.offensiveDrone)
+        .i(st.teleported).i(st.storeRepair).i(st.storeBought).i(st.usedMissiles).i(st.usedDrones).i(st.crewLost)
+        .i(st.hazardJump).i(st.oxygenHigh).i(st.hullAtOne).i(st.nebulaJumps).i(st.blueChoices).i(st.crewKilledShips)
+        .i(st.rockShipsDestroyed);
     for (const Beacon& b : beacons_) {
         w.key("beacon").f(b.x).f(b.y).i(b.event).i(b.visited).i(b.exit).i(b.store).i(b.nebula).i(b.distress).i(b.quest)
             .s(b.env).s(b.envTarget);
@@ -118,6 +126,8 @@ bool Run::restore(const std::string& blob, const data::Blueprints& bps, const da
     usedUnique_.clear();
     cargo.clear();
     store_.clear();
+    stats = RunStats{};
+    questUnlocks.clear();
     Pending pend = Pending::None;
     bool ended = false, shipOk = false, dataOk = false;
     while (r.next()) {
@@ -144,6 +154,17 @@ bool Run::restore(const std::string& blob, const data::Blueprints& bps, const da
             usedUnique_.push_back(r.s(0));
         } else if (r.is("cargo")) {
             cargo.push_back(r.s(0));
+        } else if (r.is("stats")) {
+            RunStats& st = stats;
+            bool* flags[] = {&st.upgradedSystem, &st.upgradedReactor, &st.upgradedWeapons, &st.fired, &st.offensiveDrone,
+                             &st.teleported, &st.storeRepair, &st.storeBought, &st.usedMissiles, &st.usedDrones,
+                             &st.crewLost, &st.hazardJump, &st.oxygenHigh, &st.hullAtOne};
+            const int nf = int(sizeof flags / sizeof flags[0]);
+            for (int k = 0; k < nf; ++k) *flags[k] = r.i(k) != 0;
+            st.nebulaJumps = int(r.i(nf));
+            st.blueChoices = int(r.i(nf + 1));
+            st.crewKilledShips = int(r.i(nf + 2));
+            st.rockShipsDestroyed = int(r.i(nf + 3));
         } else if (r.is("beacon")) {
             Beacon b;
             b.x = r.f(0);
@@ -332,6 +353,9 @@ bool Run::jump(int b) {
     float step = kFleetStep * (beacons_[size_t(cur_)].nebula ? 0.5f : 1.0f);
     fleetX_ += step;
     cur_ = b;
+    const Beacon& to = beacons_[size_t(b)];
+    if (to.nebula) ++stats.nebulaJumps;
+    if (to.nebula || !to.env.empty()) stats.hazardJump = true;  // environmental danger (known before the jump)
     snapshot(Pending::Arrive);
     arrive();
     return true;
@@ -610,6 +634,7 @@ void Run::enterEvent(int idx) {
     }
     const data::EventDef& e = ev_->event(idx);
     evText_ = ev_->text(e.text, *text_, rng_);
+    if (!e.unlockShip.empty()) questUnlocks.push_back(atoi(e.unlockShip.c_str()));
     std::string summary;
     char buf[96];
     for (const data::ItemMod& m : e.items) {
@@ -825,6 +850,7 @@ void Run::choose(int i) {
         return;
     }
     int ci = choices_[size_t(i)].choice;
+    if (choices_[size_t(i)].blue) ++stats.blueChoices;
     if (ci < 0 || evIdx_ < 0) {
         endDialog();
         return;
@@ -896,6 +922,16 @@ void Run::openStore() {
         store_ = b.stock;
     }
     phase_ = Phase::Store;
+}
+
+void Run::crewDied() {
+    if (!player_ || phase_ == Phase::GameOver) return;
+    phase_ = Phase::GameOver;
+    ++dialogId;
+    evSummary_.clear();
+    choices_.clear();
+    inCombatDialog_ = false;
+    evText_ = "Your crew is dead.";
 }
 
 bool Run::tickCombat(float dt, Battle& battle, Ship& enemy) {
@@ -1100,7 +1136,11 @@ bool Run::buy(int i) {
             break;
         case StoreItem::System: ok = false; break;
     }
-    if (ok) scrap -= it.price;
+    if (ok) {
+        scrap -= it.price;
+        if (it.kind == StoreItem::Repair) stats.storeRepair = true;
+        else stats.storeBought = true;
+    }
     return ok;
 }
 
@@ -1134,6 +1174,8 @@ bool Run::upgrade(data::SystemId id) {
     if (c < 0 || scrap < c) return false;
     if (!player_->upgradeSystem(id)) return false;
     scrap -= c;
+    stats.upgradedSystem = true;
+    if (id == data::SYS_WEAPONS) stats.upgradedWeapons = true;
     if (phase_ == Phase::Map) snapshot();
     return true;
 }
@@ -1149,6 +1191,7 @@ bool Run::upgradeReactor() {
     if (c < 0 || scrap < c) return false;
     player_->upgradeReactor(1);
     scrap -= c;
+    stats.upgradedReactor = true;
     if (phase_ == Phase::Map) snapshot();
     return true;
 }

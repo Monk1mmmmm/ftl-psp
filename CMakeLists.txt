@@ -20,14 +20,17 @@ set(GAME_SRC
   src/gfx/texture.cpp
   src/gfx/texture_cache.cpp
   src/gfx/font.cpp
+  src/data/achievements.cpp
   src/data/anims.cpp
   src/data/blueprints.cpp
   src/data/events.cpp
   src/data/names.cpp
   src/data/ship_layout.cpp
   src/data/text_db.cpp
+  src/game/achievements.cpp
   src/game/battle.cpp
   src/game/enemy_gen.cpp
+  src/game/profile.cpp
   src/game/run.cpp
   src/game/ship_state.cpp
   src/game/ship_view.cpp
@@ -64,7 +67,8 @@ else()
   add_executable(unit_tests tests/test_main.cpp tests/test_sim.cpp src/core/xml.cpp src/core/pak.cpp
     tests/test_combat.cpp tests/test_run.cpp src/game/ship_state.cpp src/game/battle.cpp src/game/enemy_gen.cpp
     src/game/run.cpp src/data/events.cpp src/data/text_db.cpp src/data/names.cpp
-    src/data/ship_layout.cpp src/data/blueprints.cpp tests/test_platform_stub.cpp)
+    src/data/ship_layout.cpp src/data/blueprints.cpp tests/test_platform_stub.cpp
+    tests/test_meta.cpp src/game/profile.cpp src/game/achievements.cpp src/data/achievements.cpp)
   target_include_directories(unit_tests PRIVATE src)
   target_link_libraries(unit_tests PRIVATE ZLIB::ZLIB)
   target_compile_options(unit_tests PRIVATE -fsanitize=address,undefined)

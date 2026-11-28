@@ -35,6 +35,19 @@ struct Beacon {
     std::vector<StoreItem> stock;  // store inventory, generated on the first visit
 };
 
+// Per-run progress flags for achievements (saved with the run). Run sets the ones it sees
+// (upgrades, store, jumps, choices, fight results); AchTracker sets the combat ones.
+struct RunStats {
+    bool upgradedSystem = false, upgradedReactor = false, upgradedWeapons = false;  // bought with scrap
+    bool fired = false, offensiveDrone = false, teleported = false;  // pacifist broken
+    bool storeRepair = false, storeBought = false;
+    bool usedMissiles = false, usedDrones = false;
+    bool crewLost = false, hazardJump = false;
+    bool oxygenHigh = false;  // Lanius: net O2 above 20 % after the first jump
+    bool hullAtOne = false;   // Kestrel "Tough Little Ship": hull was at 1
+    int nebulaJumps = 0, blueChoices = 0, crewKilledShips = 0, rockShipsDestroyed = 0;
+};
+
 class Run {
 public:
     enum class Phase : uint8_t { Map, Event, Combat, Store, SectorSelect, GameOver };
@@ -92,6 +105,8 @@ public:
     // Called every frame during combat. Returns true if the combat ended (phase changed).
     bool tickCombat(float dt, Battle& battle, Ship& enemy);
     bool fleeTo(int b);  // jump away mid-combat (FTL charged)
+    // All own crew died outside a fight (intruders, events, fire, suffocation): game over.
+    void crewDied();
 
     // ---- Store ----
     const std::vector<StoreItem>& store() const { return store_; }
@@ -140,6 +155,8 @@ public:
     // Set when the player ship's weapons/drones/crew changed (view must reload).
     bool shipChanged = false;
     std::string toast;  // last notable message for the HUD
+    RunStats stats;
+    std::vector<int> questUnlocks;  // <unlockShip id> reached, consumed by main.cpp (profile)
     int jumps = 0;
     int dialogId = 0;   // increments whenever a new dialog text is shown
 

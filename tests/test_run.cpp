@@ -9,6 +9,8 @@
 #include "data/events.h"
 #include "data/names.h"
 #include "data/text_db.h"
+#include "game/achievements.h"
+#include "game/profile.h"
 #include "game/run.h"
 
 extern int g_fail, g_pass;
@@ -336,5 +338,43 @@ void testRun() {
         RCHECK(!run3.restore(blob.substr(0, blob.size() / 2), bps, db, text, &ship3) && !run3.active());
         RCHECK(game::Run::savedShip(blob.substr(0, blob.size() / 2)).empty());
         RCHECK(!run3.restore("garbage", bps, db, text, &ship3));
+    }
+    {  // achievement tracker: sector rules, run stats saved, family filter, scrap counter
+        static data::Blueprints bps;
+        data::ShipBlueprint bp;
+        data::ShipLayout L;
+        makeShip(bp, L);
+        game::Ship ship;
+        ship.init(bp, L);
+        game::Run run;
+        run.start(bps, db, text, &ship, 5);
+        run.shipName = "PLAYER_SHIP_HARD";
+        game::Profile prof;
+        game::AchTracker tr;
+        tr.bind(&prof, nullptr);  // no db: every id counts, no family filter
+        tr.reset();
+        tr.tick(0.3f, run, ship, nullptr, nullptr, "");
+        run.scrap += 25;
+        run.stats.storeRepair = true;  // breaks "On a Wing and a Prayer"
+        run.sector = 5;
+        tr.tick(0.3f, run, ship, nullptr, nullptr, "");
+        RCHECK(prof.hasAchievement("ACH_SECTOR_5") && prof.hasAchievement("ACH_NO_UPGRADES"));
+        RCHECK(prof.hasAchievement("ACH_PACIFIST") && !prof.hasAchievement("ACH_NO_REPAIR"));
+        RCHECK(prof.unlocked("PLAYER_SHIP_CIRCLE"));  // Engi: sector 5 with a Kestrel
+        RCHECK(prof.scrapTotal() == 25);
+        // Run stats survive save / continue.
+        run.stats.nebulaJumps = 7;
+        run.snapshot();
+        game::Ship ship2;
+        ship2.init(bp, L);
+        game::Run run2;
+        RCHECK(run2.restore(run.saveBlob, bps, db, text, &ship2));
+        RCHECK(run2.stats.storeRepair && run2.stats.nebulaJumps == 7 && !run2.stats.storeBought);
+        // Quest unlocks reach the profile; crew death outside a fight ends the run.
+        run.questUnlocks.push_back(2);
+        tr.tick(0.3f, run, ship, nullptr, nullptr, "");
+        RCHECK(prof.unlocked("PLAYER_SHIP_MANTIS"));
+        run.crewDied();
+        RCHECK(run.phase() == game::Run::Phase::GameOver);
     }
 }

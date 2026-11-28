@@ -2,6 +2,22 @@
 
 Newest first. Each item: commit, what to check. Copy `build/psp/EBOOT.PBP` (and `out/FTLPSP.PAK` when noted).
 
+## Unlocks + achievements (M7) — copy EBOOT.PBP (PAK unchanged)
+
+- Menu ▸ "New run: choose ship": ships grouped by family in the unlock-chain order (Kestrel, Engi,
+  Federation, Zoltan, Mantis, Slug, Rock, Stealth, Lanius, Crystal), Types A/B/C. Locked ones are grey
+  with the game's hint text under the list; picking one says it is locked. Only Kestrel A is open at first.
+- Menu ▸ "Achievements (n/51)": list, description of the selected one under it.
+- During a run: "Achievement Unlocked: …", "Ship Unlocked: …", "Layout Unlocked: … Type B" toasts.
+  Easy ones to try: reach sector 5 with the Kestrel (Engi unlock + "Just Getting Started"; also no store
+  repair / no upgrades bought / no shots fired ones if you managed that), 3 drones at once (Engi only).
+- Unlocks survive power-off: `profile.sav` next to EBOOT.PBP (new file).
+- Menu ▸ Developer ▸ "Unlock all ships and layouts" / "Reset unlocks and achievements".
+- Fix: if all your crew die outside a fight (intruders from an event, fire, suffocation) the run now ends
+  ("Your crew is dead."); before, the game sat there forever.
+- Fix: crew still aboard the enemy when a fight ends (enemy crew killed, surrender) come home; before they
+  were lost. Crew aboard a ship that explodes still die.
+
 ## Projectile paths (from your recording) — copy EBOOT.PBP (PAK unchanged)
 
 - Your shots leave the gun horizontally and fly off to the right; they then come into the enemy window

@@ -76,6 +76,12 @@ public:
     int teleportRecall(int side);
     int crewAway(int side) const;  // own crew aboard the other ship
 
+    // Counters since start() (achievements): ship weapon shots by kind, teleports.
+    struct SideStats {
+        int weaponShots = 0, missileShots = 0, artilleryShots = 0, teleports = 0;
+    };
+    const SideStats& stats(int side) const { return stats_[side]; }
+
     // Events since the last clear (HUD flashes / sounds later).
     struct Event {
         enum Kind { ShieldHit, HullHit, Miss, ShotDown, Boarded } kind;
@@ -95,6 +101,7 @@ private:
     void setApproach(Projectile& p);         // entry direction + shield crossing (no rng_ use)
     bool shieldStops(const Projectile& p) const;
     uint32_t shotSeq_ = 0;                   // render-path variety, independent of rng_
+    SideStats stats_[2];
     void tickBeam(Projectile& p, float dt);
     void tickDrones(int side, float dt);
     void tickBoarders(int side);

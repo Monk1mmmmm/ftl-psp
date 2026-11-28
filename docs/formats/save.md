@@ -30,6 +30,8 @@ run <seed> <scrap> <fuel> <sector> <jumps> <beacon> <fleetX> <pending 0/1/2>
 rng <state> <inc>                run RNG (PCG32)
 sector_name <name>
 used_sector <name>*  used_unique <event>*  cargo <item>*
+stats <14 flags> <nebulaJumps> <blueChoices> <crewKilledShips> <rockShipsDestroyed>
+                                 achievement progress (game::RunStats, field order as in run.h)
 beacon <x> <y> <event> <visited> <exit> <store> <nebula> <distress> <quest> <env> <envTarget>
 links <beacon>*                  for the preceding beacon
 stock <kind> <name> <label> <price> <soldOut>   store items of the preceding beacon
@@ -42,4 +44,19 @@ crew <race> <owner> <hp> <tileX> <tileY> <stationRoom> <uid> <name> <female>
 tile <x> <y> <fire> <breach>     o2 <roomId> <percent>
 ship_end
 end                              missing => file is truncated => ignored (new run)
+```
+
+# Profile file (`profile.sav`)
+
+Unlocks, achievements and lifetime counters (docs/mechanics/unlocks.md), next to `EBOOT.PBP`
+(desktop: `FTLPSP_PROFILE=<path>`; not written with `FTLPSP_NOSAVE=1`). Written at most every 3 s while
+something changed. Same line format:
+
+```
+ftlpsp_profile 1
+layout <blueprint>*              unlocked layouts (Kestrel A is implicit)
+ach <id>*                        achievements earned
+win <blueprint>*                 Flagship victories per layout
+scrap <total>  ships <defeated>  lifetime counters
+end
 ```
