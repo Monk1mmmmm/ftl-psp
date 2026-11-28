@@ -71,6 +71,7 @@ void Blueprints::parseShip(const core::XmlNode* n) {
             d.maxPower = s->attrInt("max");
             d.start = s->attrBool("start", true);
             d.img = str(s->attr("img"));
+            d.weapon = str(s->attr("weapon"));
             if (const core::XmlNode* sl2 = s->first("slot")) {
                 d.slot = sl2->childInt("number", -1);
                 const char* dir = sl2->childText("direction");

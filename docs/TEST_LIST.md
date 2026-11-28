@@ -2,6 +2,31 @@
 
 Newest first. Each item: commit, what to check. Copy `build/psp/EBOOT.PBP` (and `out/FTLPSP.PAK` when noted).
 
+## M9 first pass: the Last Stand and the Rebel flagship — copy EBOOT.PBP (PAK unchanged)
+
+- Star map (sectors 1–7): a fainter red band shows where the Rebel fleet will be after your next jump,
+  up to a dashed red line with arrows and "WARNING". Beacons it will take get a red ring. Selecting a
+  nebula beacon moves the line back (the fleet advances less when you jump into a nebula).
+- To get there fast: Menu ▸ Developer ▸ "Run: skip to the Last Stand (sector 8)". It adds 500 scrap
+  (spend it on upgrades first). That run earns no achievements, unlocks or wins; a real win needs a
+  normal run.
+- Sector 8 opens with the war-room briefing (+10 fuel, +10 hull). Map: "FED BASE" (green frame,
+  right of centre) and "FLAGSHIP" (red diamond, right edge) with a red line to its next beacon (dashed =
+  it jumps in two moves, solid = after your next move). The line above the map shows the stage
+  (1/3..3/3) and "ATTACKING THE BASE (n/3)" when it sits on the base. 2 beacons per turn flash red and
+  are taken by the Rebels on the next turn. □ = Wait a turn (hint at the bottom).
+- Let the flagship sit on the base 3 turns: GAME OVER "...destroyed the Federation base".
+- Fight it: stage 1 has 4 guns in their own rooms (laser, missiles, beam, ion) that fire by themselves;
+  shots leave from those rooms. Killing all its crew: "advanced AI system ... taken control", the
+  fight goes on. Destroying stage 1 / 2: "it finds a way to make an FTL jump" + scrap; it jumps one
+  beacon toward the base. Stage 3 has a 12-point Zoltan shield. Destroying stage 3: the ending texts,
+  then **VICTORY**; the ship's win counts for unlocks (Type A of the next ship in the chain).
+- Federation cruiser (if unlocked): its Artillery Beam now works (fires by itself every 50 s at power
+  1, faster with more power); a small orange charge bar next to its power column.
+- Not done yet: the flagship's power surges (drone swarms / laser volleys), mind control.
+- Autoplay ("AI plays my ship"): fights intruders that board outside combat, buys upgrades
+  (shields first), keeps oxygen powered in ion storms, unpowers missile weapons with no missiles left.
+
 ## Audio (M8) — re-run the converter, copy EBOOT.PBP and the NEW FTLPSP.PAK (~159 MB now)
 
 - The converter now decodes the audio itself (22050 Hz by default; `--audio-rate 44100` for full quality,

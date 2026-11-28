@@ -116,6 +116,7 @@ struct WeaponState {
     int boost = 0;          // chain weapons: volleys fired in a row
     int chargedLevels = 0;  // AE charge weapons: stored volleys
     int volleyRoom = -1, volleyRoom2 = -1;  // target of the volley in progress
+    int sys = -1;           // artillery gun: index of its system in Ship::systems(), -1 = normal weapon
     float cooldown() const {
         if (!bp) return 1;
         float c = bp->cooldown - bp->boostAmount * float(boost);
@@ -174,6 +175,11 @@ public:
     bool autofire() const { return autofire_; }
     std::vector<WeaponState>& weaponsMut() { return weapons_; }
     const std::vector<WeaponState>& weapons() const { return weapons_; }
+    // Artillery (Federation cruiser, Rebel flagship): one gun per <artillery> system, not in a weapon
+    // slot. "Powered" while its system has power; charges faster with more power; fires on its own
+    // at a random room (docs/mechanics/combat.md "Artillery").
+    std::vector<WeaponState>& artilleryMut() { return artillery_; }
+    const std::vector<WeaponState>& artillery() const { return artillery_; }
     // Drones (power from the drones system). Deploying needs a drone part unless already deployed.
     bool setDronePowered(int i, bool on);
     std::vector<DroneState>& dronesMut() { return drones_; }
@@ -271,6 +277,10 @@ public:
     // Set by the battle each tick: opponent is cloaked -> our weapons don't charge.
     void setChargePaused(bool p) { chargePaused_ = p; }
     bool automated() const { return automated_; }  // crewless AI ship: pilot/stations count as manned
+    void setAutomated(bool on) { automated_ = on; }
+    // Flagship: losing all crew doesn't end the fight; the ship turns automated (Battle).
+    bool aiTakeover() const { return aiTakeover_; }
+    void setAiTakeover(bool on) { aiTakeover_ = on; }
     // Removes crew i and returns it (indices of later crew shift down).
     Crew removeCrew(int i);
     // Places crew (usually an intruder) on a free tile of roomId (or any room). Returns index or -1.
@@ -342,6 +352,7 @@ private:
     void nameCrew(Crew& c);
     float fireSpreadAcc_ = 0;
     std::vector<WeaponState> weapons_;
+    std::vector<WeaponState> artillery_;
     std::vector<DroneState> drones_;
     bool autofire_ = false;
     int hull_ = 0, hullMax_ = 0, missiles_ = 0, droneParts_ = 0;
@@ -352,6 +363,7 @@ private:
     int nextUid_ = 1;
     bool chargePaused_ = false;
     bool automated_ = false;
+    bool aiTakeover_ = false;
     int weaponSlots_ = 4, droneSlots_ = 2;
     float ftlCharge_ = 1.0f;
     bool ionStorm_ = false;

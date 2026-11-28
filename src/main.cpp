@@ -307,6 +307,8 @@ struct ShipViewer {
         runUi.wantNewRun = false;
         run.shipName = bp->name;
         run.start(bps, *events, text, &sim, runSeed++);
+        if (const char* e = getenv("FTLPSP_LASTSTAND"))  // tests: start in sector 8
+            if (atoi(e) != 0) run.devGotoFinal();
         ach.reset();
         lastRunPhase = run.phase();
         runMode = runStarted = true;
@@ -332,6 +334,37 @@ struct ShipViewer {
         run.combatLoaded();
         if (enemyOk) preloadFightSounds();
         plat::log("run: combat vs %s (%s)", enemyBp.name.c_str(), enemyOk ? "ok" : "LOAD FAILED");
+    }
+
+    // Autoplay upgrades: the first step of the plan that still applies is bought once affordable
+    // (keeping a scrap reserve for fuel); cheaper later steps wait for it.
+    void autoUpgrade() {
+        const int kReserve = 25;
+        for (int guard = 0; guard < 8; ++guard) {
+            int demand = 2;  // oxygen + medbay
+            for (const game::SystemState& st : sim.systems())
+                if (st.id == data::SYS_SHIELDS || st.id == data::SYS_ENGINES || st.id == data::SYS_WEAPONS) demand += st.capacity;
+            struct Step { data::SystemId id; int to; };
+            static const Step kPlan[] = {{data::SYS_SHIELDS, 4}, {data::SYS_ENGINES, 3}, {data::SYS_WEAPONS, 4},
+                                         {data::SYS_SHIELDS, 6}, {data::SYS_ENGINES, 5}, {data::SYS_PILOT, 2},
+                                         {data::SYS_WEAPONS, 6}, {data::SYS_SHIELDS, 8}};
+            bool bought = false, waiting = false;
+            if (sim.reactorBase() < demand && run.reactorCost() >= 0) {  // power what we have first
+                if (run.scrap - run.reactorCost() < kReserve) return;
+                bought = run.upgradeReactor();
+            }
+            for (const Step& s : kPlan) {
+                if (bought || waiting) break;
+                const game::SystemState* st = sim.system(s.id);
+                if (!st || st->capacity >= s.to) continue;
+                const int c = run.upgradeCost(s.id);
+                if (c < 0) continue;
+                if (run.scrap - c < kReserve) waiting = true;
+                else bought = run.upgrade(s.id);
+            }
+            if (!bought) return;
+            plat::log("auto: upgrade, scrap left %d", run.scrap);
+        }
     }
 
     // Autoplay: drives dialogs / map / stores so whole runs can be tested hands-free.
@@ -369,6 +402,18 @@ struct ShipViewer {
                         if (const game::TileState* t = sim.tile(x, y))
                             if ((t->fire > 0 || t->breach > 0) && nj < 64)
                                 jobs[nj++] = sim.roomAtPoint((x + 0.5f) * data::kTile, (y + 0.5f) * data::kTile);
+                // Intruders (event boarders, no enemy ship): everyone gangs up on the first one's room.
+                if (sim.intruderCount() > 0) {
+                    int ir = -1;
+                    for (int i = 0; i < sim.crewCount() && ir < 0; ++i)
+                        if (sim.crew(i).alive && sim.hostile(sim.crew(i))) ir = sim.crew(i).room;
+                    for (int i = 0; i < sim.crewCount() && ir >= 0; ++i) {
+                        const game::Crew& c = sim.crew(i);
+                        if (!c.alive || sim.hostile(c) || c.moving || c.fighting || c.room == ir) continue;
+                        int st0 = c.stationRoom;
+                        if (sim.moveCrew(i, ir)) sim.crewMut(i).stationRoom = st0;
+                    }
+                }
                 // Hurt crew heal first (if there is a working medbay).
                 const game::SystemState* med = sim.system(data::SYS_MEDBAY);
                 for (int i = 0; i < sim.crewCount(); ++i) {
@@ -407,6 +452,7 @@ struct ShipViewer {
                     break;
                 }
                 sim.returnToStations();
+                autoUpgrade();
                 if (run.atExit()) { run.openSectorSelect(); break; }
                 if (run.fuel <= 0) { run.waitForRescue(); break; }
                 const auto& bs = run.beacons();
@@ -962,7 +1008,15 @@ struct ShipViewer {
                 if (run.phase() == P::Map && lastRunPhase != P::Map) run.snapshot();
                 if (run.phase() == P::GameOver) {
                     run.saveReady = false;
-                    if (lastRunPhase != P::GameOver) deleteSave();
+                    if (lastRunPhase != P::GameOver) {
+                        deleteSave();
+                        if (run.won() && !run.devSkipped) {  // flagship destroyed: unlock chain, Crystal, achievements
+                            profile.victory(run.shipName);
+                            profile.award("ACH_WIN_EASY");
+                            profile.award("ACH_WIN_NORMAL");
+                            plat::log("run: victory with %s", run.shipName.c_str());
+                        }
+                    }
                 }
                 lastRunPhase = run.phase();
                 if (run.saveReady) writeSave();
@@ -1096,7 +1150,7 @@ struct ShipViewer {
         kResume, kOpenSettings, kOpenHelp, kOpenDev, kOpenSettingsControls,
         kCursorSpeed, kHintBar, kPowerBars, kControlsHelp, kDevTextures, kDevFonts,
         kDevFire, kDevBreach, kDevDamage, kDevReset, kDevNextEnemy, kDevPrevEnemy,
-        kDevSector, kDevAutoplay, kDevRestart, kNewRun, kSandbox, kShipScreen, kOpenHangar, kDevOverlay, kSaveStations, kDevKillEnemy,
+        kDevSector, kDevAutoplay, kDevRestart, kDevLastStand, kNewRun, kSandbox, kShipScreen, kOpenHangar, kDevOverlay, kSaveStations, kDevKillEnemy,
         kOpenAchievements, kDevUnlockAll, kDevResetProfile, kMusicVolume, kSoundVolume,
         kHangarShip0 = 100,  // + player ship index
         kAchievement0 = 300, // + achievement index (info only)
@@ -1206,7 +1260,8 @@ struct ShipViewer {
     // Every frame of a run: achievements, unlocks, their toasts, profile writes.
     void metaTick(float dt) {
         if (!runMode || !run.active() || !ok) return;
-        ach.tick(dt, run, sim, enemyOk ? &enemy : nullptr, enemyOk ? &battle : nullptr, enemyBp.name);
+        if (!run.devSkipped)  // a run skipped to sector 8 earns nothing
+            ach.tick(dt, run, sim, enemyOk ? &enemy : nullptr, enemyOk ? &battle : nullptr, enemyBp.name);
         if (!profile.notes.empty() && toastT <= 0.3f) {
             const game::Profile::Note nt = profile.notes.front();
             profile.notes.erase(profile.notes.begin());
@@ -1291,6 +1346,7 @@ struct ShipViewer {
                     add(Item::Choice, kDevSector, "Enemy sector: %s", s);
                 }
                 add(Item::Toggle, kDevAutoplay, "AI plays my ship: %s", autoplay ? "On" : "Off");
+                if (runMode) add(Item::Action, kDevLastStand, "Run: skip to the Last Stand (sector 8)");
                 add(Item::Toggle, kDevOverlay, "Debug info (FPS, memory): %s", settings->debugOverlay ? "On" : "Off");
                 add(Item::Action, kDevTextures, "Texture viewer");
                 add(Item::Action, kDevFonts, "Font viewer");
@@ -1487,6 +1543,13 @@ struct ShipViewer {
             case kDevAutoplay:
                 autoplay = !autoplay;
                 battle.setAi(0, autoplay);
+                break;
+            case kDevLastStand:
+                if (runMode && run.active() && !run.fighting()) {
+                    run.devGotoFinal();
+                    menuOpen = false;
+                    say("Skipped to the Last Stand (+500 scrap; this run earns no unlocks)", 3.5f);
+                }
                 break;
             case kDevPrevEnemy: enemyCur = (enemyCur + int(bps.enemyShips().size()) - 1) % int(bps.enemyShips().size()); break;
             case kDevTextures: wantMode = 1; menuOpen = false; break;
@@ -1974,7 +2037,8 @@ struct ShipViewer {
             if (!enemyOk || zoom) continue;
             float mx, my;
             float tx = target.gridToWorldX(p.tx), ty = target.gridToWorldY(p.ty);
-            if (!shooter.mountWorld(p.weaponSlot, mx, my)) shooter.roomCenter(0, mx, my);
+            if (p.artRoom >= 0) shooter.roomCenter(p.artRoom, mx, my);  // artillery: out of its room
+            else if (!shooter.mountWorld(p.weaponSlot, mx, my)) shooter.roomCenter(0, mx, my);
             float ax = sv.sx(mx), ay = sv.sy(my), bx = tv.sx(tx), by = tv.sy(ty);
             if (p.droneSlot >= 0 && p.kind != game::ProjKind::BoarderDrone) {
                 float dx, dy;

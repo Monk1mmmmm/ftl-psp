@@ -81,6 +81,14 @@ void PowerHud::draw(const game::Ship& ship, gfx::TextureCache& tc, gfx::QuadBatc
             qb.rect(bx - 1, y - 1, kBarW + 2, kBarH + 2, rim);
             qb.rect(bx, y, kBarW, kBarH, col);
         }
+        if (s->id == data::SYS_ARTILLERY && !ship.artillery().empty()) {  // gun charge, right of the bars
+            const float f = ship.artillery()[0].chargeFrac();
+            const int h = kIcon + 4 + s->capacity * (kBarH + kBarGap) - kIcon - 4;
+            const int bx = x + (kIcon + kBarW) / 2 + 2, by = kBaseY - kIcon - 2 - h;
+            qb.rect(bx - 1, by - 1, 4, h + 2, rim);
+            const int fh = int(float(h) * f);
+            qb.rect(bx, by + h - fh, 2, fh, f >= 1.0f ? rgba(255, 220, 90) : rgba(230, 160, 60));
+        }
     }
     qb.flush();
     for (int c = 0; c < count_; ++c) {

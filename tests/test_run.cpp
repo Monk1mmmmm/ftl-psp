@@ -42,6 +42,19 @@ const char* kXml =
     "  <event name=\"ANY\" min=\"4\" max=\"6\"/><event name=\"STORE\" min=\"1\" max=\"1\"/>"
     "</sectorDescription>"
     "<sectorType name=\"CIVILIAN\"><sector>CIVILIAN_SECTOR</sector></sectorType>"
+    "<event name=\"LAST_STAND_START\"><text>War room.</text><item_modify><item type=\"fuel\" min=\"10\" max=\"10\"/></item_modify></event>"
+    "<event name=\"FEDERATION_BASE\"><text>Base.</text></event>"
+    "<event name=\"BOSS_TEXT_1\"><text>The flagship!</text></event>"
+    "<event name=\"BOSS_TEXT_2\"><text>Stage two.</text></event>"
+    "<event name=\"BOSS_TEXT_3\"><text>Stage three.</text></event>"
+    "<event name=\"BOSS_ESCAPED\"><text>It escaped.</text></event>"
+    "<event name=\"BOSS_AUTOMATED\"><text>AI took over.</text></event>"
+    "<event name=\"BOSS_DESTROYED\"><text>You did it.</text></event>"
+    "<event name=\"BOSS_NEUTRAL\"><text>Quiet.</text></event>"
+    "<sectorDescription name=\"FINAL\" minSector=\"7\" unique=\"true\">"
+    "  <nameList><name id=\"sec_final\"/></nameList><startEvent>BOSS_NEUTRAL</startEvent>"
+    "  <event name=\"BOSS_NEUTRAL\" min=\"7\" max=\"10\"/><event name=\"STORE\" min=\"1\" max=\"1\"/>"
+    "</sectorDescription>"
     "</FTL>";
 
 void makeShip(data::ShipBlueprint& bp, data::ShipLayout& L) {
@@ -97,6 +110,193 @@ void testRun() {
         RCHECK(db.resolve(db.find("MISSING"), rng) == -1);
         RCHECK(db.sector("CIVILIAN_SECTOR") && db.sector("CIVILIAN_SECTOR")->events.size() == 2);
     }
+    {  // the Last Stand: base, flagship moving every 2nd turn, base falls after 3 turns there
+        static data::Blueprints bps;
+        data::ShipBlueprint bp;
+        data::ShipLayout L;
+        makeShip(bp, L);
+        game::Ship ship;
+        ship.init(bp, L);
+        game::Run run;
+        run.start(bps, db, text, &ship, 5);
+        run.choose(0);
+        const int fuel0 = run.fuel;
+        run.devGotoFinal();
+        RCHECK(run.finalSector() && run.sector == 8);
+        RCHECK(run.eventText() == "War room." && run.fuel == fuel0 + 10);
+        run.choose(0);
+        RCHECK(run.phase() == game::Run::Phase::Map);
+        const auto& bs = run.beacons();
+        const int base = run.baseBeacon();
+        RCHECK(base >= 0 && bs[size_t(base)].base);
+        int exits = 0, rightmost = 0, warned = 0;
+        for (int i = 0; i < int(bs.size()); ++i) {
+            exits += bs[size_t(i)].exit;
+            warned += bs[size_t(i)].warn;
+            if (bs[size_t(i)].x > bs[size_t(rightmost)].x) rightmost = i;
+        }
+        RCHECK(exits == 0 && warned == 2);
+        RCHECK(run.flagship() == rightmost && run.flagshipNext() >= 0);
+        RCHECK(!run.flagshipJumpsNext());
+        RCHECK(run.fleetNextX() < 0);  // no sweeping fleet band in this sector
+        // Turn 1: warned beacons fall, flagship prepares; turn 2: it jumps along its line.
+        const int next = run.flagshipNext();
+        std::vector<int> warn;
+        for (int i = 0; i < int(bs.size()); ++i) if (bs[size_t(i)].warn) warn.push_back(i);
+        run.waitTurn();
+        for (int w : warn) RCHECK(run.overtaken(w));
+        RCHECK(run.flagship() == rightmost && run.flagshipJumpsNext());
+        run.waitTurn();
+        if (run.phase() == game::Run::Phase::Map) RCHECK(run.flagship() == next);
+        // Keep waiting: it reaches the base and destroys it (unless it runs into us first).
+        bool boss = false;
+        for (int k = 0; k < 40 && run.phase() == game::Run::Phase::Map; ++k) {
+            run.waitTurn();
+            while (run.phase() == game::Run::Phase::Event && run.overtaken(run.current())) run.choose(0);  // rebel fight
+            boss |= run.bossFight();
+            if (run.phase() == game::Run::Phase::Combat) break;
+        }
+        if (!boss && run.phase() == game::Run::Phase::GameOver) RCHECK(!run.won() && run.baseTurns() >= 3);
+        else RCHECK(run.eventText() == "The flagship!");  // it came to us (no boss blueprint here)
+    }
+    {  // flagship stages: artillery charge, AI takeover, escape after stages 1-2, victory after 3
+        static data::Blueprints bps;
+        data::WeaponBlueprint art;
+        art.name = "ART_T";
+        art.kind = data::WeaponType::Laser;
+        art.damage = 1;
+        art.cooldown = 20;
+        bps.addWeaponForTest(art);
+        data::ShipBlueprint bp;
+        data::ShipLayout L;
+        makeShip(bp, L);
+        for (int ph = 1; ph <= 3; ++ph) {
+            data::ShipBlueprint boss = bp;
+            char n[32];
+            snprintf(n, sizeof n, "BOSS_%d_NORMAL_DLC", ph);
+            boss.name = n;
+            boss.crewClasses.clear();
+            boss.crewCount = 0;
+            data::ShipSystemDef a;
+            a.id = data::SYS_ARTILLERY;
+            a.room = 1;
+            a.power = 2;
+            a.start = true;
+            a.weapon = "ART_T";
+            boss.systems.push_back(a);
+            bps.addShipForTest(boss);
+        }
+        game::Ship ship;
+        ship.setSide(0);
+        ship.init(bp, L, &bps);
+        game::Run run;
+        run.start(bps, db, text, &ship, 11);
+        run.choose(0);
+        run.devGotoFinal();
+        run.choose(0);
+        // Fly at the flagship (shortest path each turn) until we meet it.
+        for (int k = 0; k < 40 && !run.bossFight(); ++k) {
+            while (run.phase() == game::Run::Phase::Event && !run.bossFight()) run.choose(0);
+            if (run.phase() != game::Run::Phase::Map) break;
+            const auto& bs = run.beacons();
+            std::vector<int> d(bs.size(), -1), q{run.flagship()};
+            d[size_t(run.flagship())] = 0;
+            for (size_t i = 0; i < q.size(); ++i)
+                for (int l : bs[size_t(q[i])].links)
+                    if (d[size_t(l)] < 0) { d[size_t(l)] = d[size_t(q[i])] + 1; q.push_back(l); }
+            int to = -1;
+            for (int l : bs[size_t(run.current())].links)
+                if (to < 0 || d[size_t(l)] < d[size_t(to)]) to = l;
+            run.jump(to);
+        }
+        RCHECK(run.bossFight() && run.eventText() == "The flagship!");
+        for (int ph = 1; ph <= 3 && run.bossFight(); ++ph) {
+            while (run.phase() == game::Run::Phase::Event) run.choose(0);
+            RCHECK(run.wantsCombat());
+            RCHECK(run.enemyBlueprint().crewCount == (ph == 1 ? 11 : run.enemyBlueprint().crewCount));
+            game::Ship enemy;
+            enemy.setSide(1);
+            enemy.init(run.enemyBlueprint(), L, &bps);
+            run.applyEnemyStatus(enemy);
+            RCHECK(enemy.aiTakeover() && enemy.artillery().size() == 1);
+            if (ph == 3) RCHECK(enemy.superShield() == 12);
+            game::Battle battle;
+            battle.start(&ship, &enemy, 5, &bps);
+            run.combatLoaded();
+            // Artillery at power 2: charges in cooldown x 1.0 = 20 s. (main.cpp ticks ships, then battle)
+            auto step = [&] {
+                ship.tick(0.1f);
+                enemy.tick(0.1f);
+                battle.tick(0.1f);
+            };
+            for (int i = 0; i < 19 * 10; ++i) step();
+            const bool early = enemy.artillery()[0].charged() || enemy.artillery()[0].shotsLeft > 0;
+            for (int i = 0; i < 2 * 10 && enemy.artillery()[0].shotsLeft == 0 && battle.projectiles().empty(); ++i) step();
+            if (ph == 1) RCHECK(!early && enemy.artillery()[0].shotsLeft + int(battle.projectiles().size()) > 0);
+            if (ph == 1) {  // all crew dead: AI takes over, the fight goes on
+                for (int i = 0; i < enemy.crewCount(); ++i) {
+                    enemy.crewMut(i).hp = 0;
+                    enemy.crewMut(i).alive = false;
+                }
+                battle.tick(0.1f);
+                RCHECK(enemy.automated() && battle.result() == game::Battle::Result::None);
+                run.tickCombat(0.1f, battle, enemy);
+                RCHECK(run.eventText() == "AI took over.");
+                run.choose(0);
+                RCHECK(run.phase() == game::Run::Phase::Combat);
+            }
+            enemy.damageHull(100);
+            battle.tick(0.1f);
+            bool ended = false;
+            for (int i = 0; i < 100 && !ended; ++i) ended = run.tickCombat(0.1f, battle, enemy);
+            RCHECK(ended);
+            if (ph < 3) {
+                RCHECK(run.eventText() == "It escaped." && run.bossPhase() == ph + 1);
+                RCHECK(run.flagship() != run.current());
+                run.choose(0);
+                // Catch it again: it is one link away (wait if it comes to us).
+                for (int k = 0; k < 40 && !run.bossFight(); ++k) {
+                    while (run.phase() == game::Run::Phase::Event && !run.bossFight()) run.choose(0);
+                    if (run.phase() != game::Run::Phase::Map) break;
+                    bool linked = false;
+                    for (int l : run.beacons()[size_t(run.current())].links) linked |= l == run.flagship();
+                    if (linked && run.fuel > 0) run.jump(run.flagship());
+                    else run.waitTurn();
+                }
+                RCHECK(run.bossFight());
+            } else {
+                RCHECK(run.won() && run.eventText() == "You did it.");
+                run.choose(0);
+                RCHECK(run.phase() == game::Run::Phase::GameOver && run.won());
+            }
+        }
+    }
+    {  // Last Stand state survives a save
+        static data::Blueprints bps;
+        data::ShipBlueprint bp;
+        data::ShipLayout L;
+        makeShip(bp, L);
+        game::Ship ship;
+        ship.init(bp, L);
+        game::Run run;
+        run.start(bps, db, text, &ship, 6);
+        run.choose(0);
+        run.devGotoFinal();
+        run.choose(0);
+        run.waitTurn();
+        run.snapshot();
+        const std::string blob = run.saveBlob;
+        game::Ship ship2;
+        ship2.init(bp, L);
+        game::Run r2;
+        RCHECK(r2.restore(blob, bps, db, text, &ship2));
+        RCHECK(r2.finalSector() && r2.flagship() == run.flagship() && r2.flagshipNext() == run.flagshipNext());
+        RCHECK(r2.flagshipJumpsNext() == run.flagshipJumpsNext() && r2.baseBeacon() == run.baseBeacon());
+        int same = 0;
+        for (size_t i = 0; i < run.beacons().size(); ++i)
+            same += r2.beacons()[i].rebel == run.beacons()[i].rebel && r2.beacons()[i].warn == run.beacons()[i].warn;
+        RCHECK(same == int(run.beacons().size()));
+    }
     {  // run: map, jump, events, store
         static data::Blueprints bps;  // empty (no loot)
         data::ShipBlueprint bp;
@@ -127,10 +327,14 @@ void testRun() {
         int fuel0 = run.fuel;
         float fleet0 = run.fleetX();
         int target = bs[size_t(run.current())].links[0];
+        const float predicted = run.fleetNextX(target);  // map preview line
+        for (int i = 0; i < int(bs.size()); ++i)          // nebula beacons slow the fleet
+            RCHECK(run.fleetStep(i) == (bs[size_t(i)].nebula ? run.fleetStep(-1) * 0.5f : run.fleetStep(-1)));
         RCHECK(run.canJump(target));
         RCHECK(run.jump(target));
         RCHECK(run.current() == target);
         RCHECK(run.fleetX() > fleet0);
+        RCHECK(run.fleetX() - predicted < 1e-6f && predicted - run.fleetX() < 1e-6f);
         RCHECK(run.phase() == game::Run::Phase::Event);
         int fuelAfterJump = fuel0 - 1;
         // Walk through dialogs choosing the first option until back on the map.

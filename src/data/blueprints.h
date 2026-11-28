@@ -29,6 +29,7 @@ struct ShipSystemDef {
     std::string img;      // interior image name, e.g. "room_pilot" (may be empty)
     int slot = -1;        // station tile index in room (row-major), -1 = default
     char slotDir = 0;     // 'u','d','l','r', 0 = default
+    std::string weapon;   // artillery: weapon blueprint it fires (one system per gun)
 };
 
 enum class WeaponType : uint8_t { Laser, Missile, Bomb, Beam, Burst, Unknown };
@@ -121,6 +122,9 @@ public:
     const std::vector<std::string>& playerShips() const { return playerShips_; }
     // Non-player ship blueprints (enemies, bosses), sorted.
     const std::vector<std::string>& enemyShips() const { return enemyShips_; }
+    // Unit tests: register a synthetic blueprint (no PAK).
+    void addShipForTest(const ShipBlueprint& b) { ships_[b.name] = b; }
+    void addWeaponForTest(const WeaponBlueprint& w) { weapons_[w.name] = w; }
 
 private:
     void parseShip(const core::XmlNode* n);

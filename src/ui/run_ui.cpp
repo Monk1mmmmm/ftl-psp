@@ -35,6 +35,16 @@ void line(gfx::QuadBatch& qb, float x0, float y0, float x1, float y1, uint32_t c
         qb.rect(int(x0 + dx * f), int(y0 + dy * f), 1, 1, c);
     }
 }
+// w px wide; dash > 0: `dash` px on, `dash` px off.
+void thickLine(gfx::QuadBatch& qb, float x0, float y0, float x1, float y1, uint32_t c, int w, int dash) {
+    float dx = x1 - x0, dy = y1 - y0;
+    int n = int(fmaxf(fabsf(dx), fabsf(dy)));
+    for (int i = 0; i <= n; ++i) {
+        if (dash > 0 && (i / dash) % 2) continue;
+        float f = n ? float(i) / float(n) : 0;
+        qb.rect(int(x0 + dx * f) - w / 2, int(y0 + dy * f) - w / 2, w, w, c);
+    }
+}
 }  // namespace
 
 namespace {
@@ -425,6 +435,10 @@ void RunUi::updateMap(game::Run& run, const plat::InputState& in) {
         return;
     }
     if (in.pressed & BTN_SQUARE && run.fuel <= 0 && run.phase() == P::Map) run.waitForRescue();
+    else if (in.pressed & BTN_SQUARE && run.canWait()) {
+        run.waitTurn();
+        if (run.phase() != P::Map) mapOpen = false;
+    }
     if (in.pressed & BTN_CROSS) {
         int target = mapSel_;
         if (run.phase() == P::Combat) {
@@ -470,8 +484,8 @@ void RunUi::draw(const game::Run& run, gfx::QuadBatch& qb, const game::Ship& shi
         case P::GameOver: {
             qb.rect(0, 0, plat::kScreenW, plat::kScreenH, rgba(0, 0, 0, 210));
             qb.flush();
-            const char* t = "GAME OVER";
-            title->draw(float(plat::kScreenW / 2 - title->measure(t) / 2), 90, t, rgba(255, 90, 70));
+            const char* t = run.won() ? "VICTORY" : "GAME OVER";
+            title->draw(float(plat::kScreenW / 2 - title->measure(t) / 2), 90, t, run.won() ? rgba(120, 230, 140) : rgba(255, 90, 70));
             body->drawWrapped(90, 115, 300, run.eventText().c_str(), rgba(230, 230, 235));
             char buf[96];
             snprintf(buf, sizeof buf, "Sector %d, %d jumps, %d scrap", run.sector, run.jumps, run.scrap);
@@ -489,6 +503,28 @@ void RunUi::drawMap(const game::Run& run, gfx::QuadBatch& qb, const game::Ship& 
     // Rebel fleet: red area from the left edge to the fleet line.
     float fx = run.fleetX();
     if (fx > 0) qb.rect(int(kMapX) - 6, int(kMapY) - 6, int(fminf(fx, 1.0f) * kMapW) + 6, int(kMapH) + 12, rgba(200, 30, 30, 90));
+    // Next jump: where the fleet will be (fainter band up to a dashed "WARNING" line). Follows the
+    // selected beacon, since jumping into a nebula slows the fleet.
+    const game::Beacon& here = run.beacons()[size_t(run.current())];
+    int to = -1;
+    for (int l : here.links) if (l == mapSel_) to = l;
+    const float nx = run.fleetNextX(to);
+    int warnX = -1;
+    if (nx > 0 && fx < 1.0f) {
+        const int x0 = fx > 0 ? int(kMapX + fx * kMapW) : int(kMapX) - 6;
+        const int x1 = int(kMapX + fminf(nx, 1.0f) * kMapW);
+        if (x1 > x0) qb.rect(x0, int(kMapY) - 6, x1 - x0, int(kMapH) + 12, rgba(200, 30, 30, 40));
+        if (nx < 1.0f) {
+            warnX = x1;
+            for (int y = int(kMapY) - 6; y < int(kMapY + kMapH) + 6; y += 6)
+                qb.rect(x1, y, 1, 3, rgba(255, 90, 70, 200));
+            for (int y = int(kMapY) + 20; y < int(kMapY + kMapH) - 10; y += 40)  // arrows: the way it moves
+                for (int k = 0; k < 4; ++k) {
+                    qb.rect(x1 - 6 + k, y - 3 + k, 1, 1, rgba(255, 90, 70, 220));
+                    qb.rect(x1 - 6 + k, y + 3 - k, 1, 1, rgba(255, 90, 70, 220));
+                }
+        }
+    }
     const auto& bs = run.beacons();
     const game::Beacon& cur = bs[size_t(run.current())];
     for (int i = 0; i < int(bs.size()); ++i)
@@ -496,12 +532,30 @@ void RunUi::drawMap(const game::Run& run, gfx::QuadBatch& qb, const game::Ship& 
             if (l > i) line(qb, mx(bs[size_t(i)].x), my(bs[size_t(i)].y), mx(bs[size_t(l)].x), my(bs[size_t(l)].y), rgba(80, 90, 120));
     for (int l : cur.links)  // reachable routes brighter
         line(qb, mx(cur.x), my(cur.y), mx(bs[size_t(l)].x), my(bs[size_t(l)].y), rgba(150, 200, 255));
+    // Last Stand: the flagship's next jump, solid when it jumps at the end of the next turn.
+    const int fs = run.flagship(), fn = run.flagshipNext();
+    if (fs >= 0 && fn >= 0 && fn != fs) {
+        const float x0 = mx(bs[size_t(fs)].x), y0 = my(bs[size_t(fs)].y), x1 = mx(bs[size_t(fn)].x), y1 = my(bs[size_t(fn)].y);
+        if (run.flagshipJumpsNext()) thickLine(qb, x0, y0, x1, y1, rgba(255, 60, 50), 2, 0);
+        else thickLine(qb, x0, y0, x1, y1, rgba(255, 90, 70, 220), 2, 4);
+    }
     qb.flush();
     for (int i = 0; i < int(bs.size()); ++i) {
         const game::Beacon& b = bs[size_t(i)];
         int x = int(mx(b.x)), y = int(my(b.y));
         uint32_t c = run.overtaken(i) ? rgba(230, 70, 60) : b.visited ? rgba(120, 125, 140) : rgba(235, 235, 240);
         if (b.nebula) qb.rect(x - 7, y - 7, 15, 15, rgba(120, 70, 160, 90));
+        if (!run.overtaken(i) && b.x < nx) frame(qb, x - 4, y - 4, 9, 9, 0, rgba(255, 90, 70));  // lost next jump
+        if (b.warn && (plat::timeUs() / 400000) % 2 == 0) frame(qb, x - 4, y - 4, 9, 9, 0, rgba(255, 90, 70));  // flashing
+        if (b.base) frame(qb, x - 7, y - 7, 15, 15, 0, rgba(120, 230, 140));
+        if (i == fs) {  // the flagship: red diamond around the beacon
+            for (int k = 0; k < 9; ++k) {
+                qb.rect(x - 9 + k, y - k, 1, 1, rgba(255, 60, 50));
+                qb.rect(x - 9 + k, y + k, 1, 1, rgba(255, 60, 50));
+                qb.rect(x + 9 - k, y - k, 1, 1, rgba(255, 60, 50));
+                qb.rect(x + 9 - k, y + k, 1, 1, rgba(255, 60, 50));
+            }
+        }
         qb.rect(x - 3, y - 3, 7, 7, rgba(0, 0, 0));
         qb.rect(x - 2, y - 2, 5, 5, c);
         if (i == run.current()) frame(qb, x - 6, y - 6, 13, 13, 0, rgba(255, 210, 60));
@@ -511,18 +565,36 @@ void RunUi::drawMap(const game::Run& run, gfx::QuadBatch& qb, const game::Ship& 
     for (int i = 0; i < int(bs.size()); ++i) {
         const game::Beacon& b = bs[size_t(i)];
         float x = mx(b.x), y = my(b.y);
-        const char* tag = b.exit ? "EXIT" : b.store ? "STORE" : b.quest ? "QUEST" : b.distress ? "DISTRESS" : nullptr;
-        if (tag) small->draw(x - float(small->measure(tag)) / 2, y + 4, tag, b.exit ? rgba(255, 210, 60) : rgba(120, 230, 140));
+        const char* tag = i == fs ? "FLAGSHIP" : b.base ? "FED BASE" : b.exit ? "EXIT" : b.store ? "STORE"
+                          : b.quest ? "QUEST" : b.distress ? "DISTRESS" : nullptr;
+        const uint32_t tc = i == fs ? rgba(255, 90, 70) : b.exit ? rgba(255, 210, 60) : rgba(120, 230, 140);
+        if (tag) small->draw(x - float(small->measure(tag)) / 2, y + 4, tag, tc);
+    }
+    if (warnX >= 0) {
+        const char* w = "WARNING";
+        const int ww = small->measure(w);
+        const float wx = warnX - ww - 3 >= int(kMapX) - 4 ? float(warnX - ww - 3) : float(warnX + 3);
+        small->draw(wx, kMapY + kMapH - 4, w, rgba(255, 110, 90));
     }
     char hdr[128];
     snprintf(hdr, sizeof hdr, "SECTOR %d: %s", run.sector, run.sectorTitle().c_str());
     title->draw(10, 12, hdr, rgba(255, 200, 60));
     drawResources(run, ship, float(20 + title->measure(hdr)), 8);
+    if (run.finalSector() && run.flagship() >= 0) {
+        char st[96];
+        if (run.baseTurns() > 0)
+            snprintf(st, sizeof st, "Flagship stage %d/3 - ATTACKING THE BASE (%d/3)", run.bossPhase(), run.baseTurns());
+        else
+            snprintf(st, sizeof st, "Flagship stage %d/3 - %s", run.bossPhase(),
+                     run.flagshipJumpsNext() ? "jumps after your next move" : "jumps in two moves");
+        small->draw(kMapX - 2, kMapY - 4, st, run.baseTurns() > 0 ? rgba(255, 90, 70) : rgba(255, 150, 130));
+    }
     const bool combat = run.phase() == game::Run::Phase::Combat;
     char hint[160];
     snprintf(hint, sizeof hint, "{DPAD} Choose beacon  {X} %s  {O} Close%s%s", combat ? "Jump away (escape)" : "Jump (1 fuel)",
              run.atExit() && !combat ? "  {TRI} Next sector" : "",
-             run.canOpenStore() ? "  {SQ} Store" : run.fuel <= 0 && !combat ? "  {SQ} Distress call" : "");
+             run.canOpenStore() ? "  {SQ} Store" : run.fuel <= 0 && !combat ? "  {SQ} Distress call"
+                                                   : run.canWait() ? "  {SQ} Wait" : "");
     qb.rect(0, plat::kScreenH - 16, plat::kScreenW, 16, rgba(0, 0, 0, 220));
     qb.flush();
     icons->drawRich(*small, 6, plat::kScreenH - 17, hint, rgba(225, 225, 230));

@@ -31,6 +31,8 @@ struct Beacon {
     std::vector<int> links;
     int event = -1;      // resolved event pool index
     bool visited = false, exit = false, store = false, nebula = false, distress = false, quest = false;
+    // Last Stand: Federation base; taken by the Rebels; warned (taken at the end of the next turn).
+    bool base = false, rebel = false, warn = false;
     std::string env, envTarget;  // hazard from <environment> (asteroid / sun / pulsar / storm / PDS / nebula)
     std::vector<StoreItem> stock;  // store inventory, generated on the first visit
 };
@@ -68,7 +70,10 @@ public:
     const std::vector<Beacon>& beacons() const { return beacons_; }
     int current() const { return cur_; }
     float fleetX() const { return fleetX_; }
-    bool overtaken(int b) const { return b >= 0 && beacons_[size_t(b)].x < fleetX_; }
+    // Fleet advance when jumping to beacon `to` (-1 = a normal beacon), and where it ends up.
+    float fleetStep(int to = -1) const;
+    float fleetNextX(int to = -1) const { return fleetX_ + fleetStep(to); }
+    bool overtaken(int b) const { return b >= 0 && (beacons_[size_t(b)].x < fleetX_ || beacons_[size_t(b)].rebel); }
     bool canJump(int b) const;
     bool jump(int b);
     bool atExit() const { return cur_ >= 0 && beacons_[size_t(cur_)].exit; }
@@ -76,6 +81,23 @@ public:
     const std::string& sectorTitle() const { return sectorTitle_; }
     const std::string& sectorName() const { return sectorName_; }  // sectorDescription name
     void waitForRescue();  // out of fuel: fleet advances, small fuel gain / random event
+
+    // ---- The Last Stand (sector 8, M9; docs/mechanics/flagship.md) ----
+    // The flagship moves one beacon toward the Federation base every second player turn (jump or
+    // wait); 3 turns at the base loses the run. Rebels take single warned beacons each turn.
+    bool finalSector() const { return sectorName_ == "FINAL"; }
+    int flagship() const { return flagship_; }          // beacon, -1 = none
+    int flagshipNext() const { return flagNext_; }      // beacon it jumps to next
+    bool flagshipJumpsNext() const { return flagTimer_ <= 1; }  // ... at the end of the next turn
+    int baseBeacon() const;
+    int baseTurns() const { return baseTurns_; }
+    int bossPhase() const { return bossPhase_; }  // 1..3, 4 = destroyed
+    bool bossFight() const { return bossFight_; }
+    bool won() const { return won_; }
+    bool canWait() const { return finalSector() && phase_ == Phase::Map && fuel > 0; }
+    void waitTurn();  // Last Stand: stay at this beacon for a turn
+    void devGotoFinal();  // developer menu / tests: skip to sector 8 (+500 scrap)
+    bool devSkipped = false;  // run used devGotoFinal: no achievements / unlocks / wins (saved)
 
     // ---- Event dialog ----
     struct ChoiceView {
@@ -174,6 +196,16 @@ private:
     void setupEncounter(const std::string& shipName, bool hostile);
     void genStore();
     int scrapScale(int base);
+    void finalTurn();                         // one Last Stand turn: rebels advance, flagship moves
+    void warnBeacons();                       // pick the beacons the Rebels take next turn
+    int stepToward(int from, int to) const;   // neighbour of `from` on a shortest path to `to`
+    void startBoss();                         // flagship phase dialog + encounter
+    void bossBeaten(const Ship& enemy);       // phase cleared: escape or victory
+
+    // Last Stand
+    int flagship_ = -1, flagNext_ = -1, flagTimer_ = 2, baseTurns_ = 0;
+    int bossPhase_ = 1, bossCrew_ = 0, bossCrewNow_ = 0;
+    bool bossFight_ = false, bossAuto_ = false, won_ = false;
 
     const data::Blueprints* bps_ = nullptr;
     const data::EventDb* ev_ = nullptr;

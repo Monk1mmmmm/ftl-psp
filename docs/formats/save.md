@@ -32,13 +32,17 @@ sector_name <name>
 used_sector <name>*  used_unique <event>*  cargo <item>*
 stats <14 flags> <nebulaJumps> <blueChoices> <crewKilledShips> <rockShipsDestroyed>
                                  achievement progress (game::RunStats, field order as in run.h)
-beacon <x> <y> <event> <visited> <exit> <store> <nebula> <distress> <quest> <env> <envTarget>
+final <flagship> <flagNext> <flagTimer> <baseTurns> <bossPhase> <bossCrew> <won>
+                                 Last Stand only (docs/mechanics/flagship.md); flagship -1 = gone
+beacon <x> <y> <event> <visited> <exit> <store> <nebula> <distress> <quest> <env> <envTarget> [<base> <rebel> <warn>]
+                                 last three: Last Stand; older saves without them still load
 links <beacon>*                  for the preceding beacon
 stock <kind> <name> <label> <price> <soldOut>   store items of the preceding beacon
 ship_begin
 ship <hull> <missiles> <droneParts> <reactor> <autofire> <superShield> <superShieldMax> <nextUid>
 aug <name>*
 sys <system> <capacity> <damage> <wantedPower> <limit>
+                                 several of a kind (artillery): n-th record = n-th system
 wpn <name> <powered>             drn <name> <powered> <deployed>
 crew <race> <owner> <hp> <tileX> <tileY> <stationRoom> <uid> <name> <female>
 tile <x> <y> <fire> <breach>     o2 <roomId> <percent>

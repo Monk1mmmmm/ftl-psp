@@ -21,6 +21,7 @@ struct Projectile {
     const data::WeaponBlueprint* bp = nullptr;  // null for drone carriers
     int fromSide = 0;    // 0 player, 1 enemy (shooter)
     int weaponSlot = -1; // launching weapon (render origin), -1 = drone
+    int artRoom = -1;    // artillery shot: room of the gun on the shooter (render origin)
     int droneSlot = -1;  // launching drone (render origin)
     int targetRoom = -1;
     float tx = 0, ty = 0;  // aim point in target-ship grid px

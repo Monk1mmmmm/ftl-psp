@@ -121,6 +121,7 @@ bool Ship::init(const data::ShipBlueprint& bp, const data::ShipLayout& layout, c
     chargePaused_ = false;
     nextUid_ = side_ * 1000 + 1;
     weapons_.clear();
+    artillery_.clear();
     drones_.clear();
     if (bps) {
         for (const std::string& wn : bp.weapons)
@@ -172,6 +173,13 @@ bool Ship::init(const data::ShipBlueprint& bp, const data::ShipLayout& layout, c
             s.stationSlot = d.slot >= 0 && d.slot < n ? d.slot : (n ? 0 : -1);
             s.stationDir = facingFromChar(d.slotDir ? d.slotDir : 'd');
         }
+        if (d.id == data::SYS_ARTILLERY && bps)
+            if (const data::WeaponBlueprint* w = bps->weapon(d.weapon.c_str())) {
+                WeaponState a;
+                a.bp = w;
+                a.sys = int(systems_.size());
+                artillery_.push_back(a);
+            }
         systems_.push_back(s);
     }
     // Initial power: subsystems full; main systems filled in blueprint order while the
@@ -223,6 +231,7 @@ bool Ship::init(const data::ShipBlueprint& bp, const data::ShipLayout& layout, c
         }
     }
     automated_ = crew_.empty() && side_ != 0;
+    aiTakeover_ = false;
     return true;
 }
 
@@ -548,7 +557,8 @@ bool Ship::powerUp(data::SystemId id) {
     }
     for (SystemState& s : systems_) {
         if (s.id != id || s.subsystem) continue;
-        if (s.power >= s.usable() || reactorFree() <= 0) return false;
+        if (reactorFree() <= 0) return false;
+        if (s.power >= s.usable()) continue;  // full: next system of the same kind (artillery)
         ++s.power;
         s.want = s.power;
         return true;
@@ -808,6 +818,24 @@ void Ship::tickCombatSystems(float dt) {
         } else {
             w.charge = fminf(cd, w.charge + dt * rate);
         }
+    }
+    // Artillery: charge time = cooldown x (1.5 - 0.25 x system power), e.g. 50/40/30/20 s for the
+    // Federation cruiser's beam (cooldown 40), 25/20/15/10 s for the flagship laser (cooldown 20)
+    // (FTL wiki tables). No console, no manning bonus; unpowered drains fast; hacked drains.
+    for (WeaponState& a : artillery_) {
+        const SystemState& s = systems_[size_t(a.sys)];
+        a.powered = s.power > 0;
+        if (!a.powered) {
+            a.charge = fmaxf(0.0f, a.charge - dt * 2.0f);
+            continue;
+        }
+        if (s.hacked > 0) {
+            a.charge = fmaxf(0.0f, a.charge - dt);
+            continue;
+        }
+        if (chargePaused_ || a.shotsLeft > 0) continue;
+        const float f = fmaxf(0.25f, 1.5f - 0.25f * float(s.power));
+        a.charge = fminf(a.cooldown(), a.charge + dt / f);
     }
 }
 
@@ -1452,6 +1480,11 @@ void Ship::resetForCombat() {
         w.chargedLevels = 0;
         w.targetRoom = w.targetRoom2 = -1;
     }
+    for (WeaponState& a : artillery_) {
+        a.charge = 0;
+        a.shotsLeft = 0;
+        a.targetRoom = a.targetRoom2 = -1;
+    }
     for (DroneState& d : drones_) {
         d.launched = false;
         d.crewUid = 0;
@@ -1512,6 +1545,7 @@ bool Ship::loadState(core::SaveReader& r, const data::Blueprints& bps) {
     for (RoomState& rs : rooms_) rs.oxygen = 100;
     struct Pw { bool powered, deployed; };
     std::vector<Pw> wpw, dpw;
+    std::vector<int> sysSeen;
     bool sawShip = false;
     while (r.next()) {
         if (r.is("ship_end")) break;
@@ -1531,7 +1565,14 @@ bool Ship::loadState(core::SaveReader& r, const data::Blueprints& bps) {
         } else if (r.is("sys")) {
             data::SystemId id = data::systemFromName(r.s(0).c_str());
             if (id == data::SYS_NONE) continue;
-            SystemState* s = systemMut(id);
+            // n-th record of a kind = n-th system of that kind (several artillery systems)
+            int nth = 0;
+            for (int k : sysSeen) nth += k == int(id);
+            sysSeen.push_back(int(id));
+            SystemState* s = nullptr;
+            for (SystemState& x : systems_)
+                if (x.id == id && nth-- == 0) { s = &x; break; }
+            if (!s && systemMut(id)) continue;  // more records than systems: ignore
             if (!s && bp_)  // installed during the run (event / store)
                 if (const data::ShipSystemDef* d = bp_->system(id))
                     if (installSystem(*d, 1)) s = systemMut(id);

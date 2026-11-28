@@ -78,6 +78,17 @@ void Battle::fireReady(int s) {
         if (w.bp->boostCount > 0 && w.boost < w.bp->boostCount) ++w.boost;
         if (!ai_[s] && !sh->autofire()) w.targetRoom = w.targetRoom2 = -1;  // manual: one volley per target
     }
+    // Artillery fires by itself when charged, at a room of its own choosing (can't be aimed).
+    for (WeaponState& a : sh->artilleryMut()) {
+        if (a.shotsLeft > 0 || !a.powered || !a.charged()) continue;
+        const int room = pickTarget(s, a.bp);
+        if (room < 0) continue;
+        a.volleyRoom = room;
+        a.volleyRoom2 = a.bp->kind == data::WeaponType::Beam ? side(1 - s)->randomRoom() : -1;
+        a.shotsLeft = a.bp->kind == data::WeaponType::Beam ? 1 : (a.bp->shots > 0 ? a.bp->shots : 1);
+        a.shotTimer = 0;
+        a.charge = 0;
+    }
 }
 
 void Battle::spawnShot(int s, const data::WeaponBlueprint* bp, int room, int room2, int weaponSlot, int droneSlot) {
@@ -194,6 +205,21 @@ void Battle::spawnVolleyShots(int s, float dt) {
         if (w.bp->name.compare(0, 9, "ARTILLERY") == 0) ++st.artilleryShots;
         pushEvent(Event::Fired, s, -1, 0, 0, w.bp);
         spawnShot(s, w.bp, w.volleyRoom, w.volleyRoom2, i, -1);
+    }
+    Ship* sh = side(s);
+    for (WeaponState& a : sh->artilleryMut()) {
+        if (a.shotsLeft <= 0) continue;
+        a.shotTimer -= dt;
+        if (a.shotTimer > 0) continue;
+        a.shotTimer = kShotSpacing;
+        --a.shotsLeft;
+        ++stats_[s].weaponShots;
+        ++stats_[s].artilleryShots;
+        if (a.bp->kind == data::WeaponType::Missile) ++stats_[s].missileShots;
+        pushEvent(Event::Fired, s, -1, 0, 0, a.bp);
+        const size_t n0 = proj_.size();
+        spawnShot(s, a.bp, a.volleyRoom, a.volleyRoom2, -1, -1);
+        for (size_t k = n0; k < proj_.size(); ++k) proj_[k].artRoom = sh->systems()[size_t(a.sys)].room;
     }
 }
 
@@ -615,6 +641,11 @@ void Battle::ai(int s, float dt) {
         while (sh->powerUp(data::SYS_SHIELDS)) {}
     }
     for (int i = 0; i < int(sh->weapons().size()); ++i) {
+        // Out of missiles: the weapon can't fire, its power is better spent elsewhere.
+        if (sh->weapons()[size_t(i)].bp->missiles > sh->missiles()) {
+            if (sh->weapons()[size_t(i)].powered) sh->setWeaponPowered(i, false);
+            continue;
+        }
         if (sh->weapons()[size_t(i)].powered || sh->setWeaponPowered(i, true)) continue;
         // Short on reactor: borrow from medbay (nobody hurt) and oxygen (air is fine), then retry.
         bool hurt = false;
@@ -643,6 +674,15 @@ void Battle::ai(int s, float dt) {
             hurt |= sh->crew(k).alive && !sh->hostile(sh->crew(k)) && sh->crew(k).hp < sh->crew(k).traits.maxHp * 0.8f;
         const SystemState* ox = sh->system(data::SYS_OXYGEN);
         if (ox && (ox->power == 0 || o2 < 60)) sh->powerUp(data::SYS_OXYGEN);
+        // Air getting dangerous and no power for oxygen (full reactor, ion storm): weapons give way.
+        if (ox && ox->power == 0 && ox->usable() > 0 && o2 < 35)
+            for (int i = int(sh->weapons().size()) - 1; i >= 0 && ox->power == 0; --i)
+                if (sh->weapons()[size_t(i)].powered) {
+                    sh->setWeaponPowered(i, false);
+                    sh->powerUp(data::SYS_OXYGEN);
+                }
+        if (ox && ox->power == 0 && ox->usable() > 0 && o2 < 35 && sh->powerDown(data::SYS_ENGINES))
+            sh->powerUp(data::SYS_OXYGEN);  // then engines (ion storm: half reactor)
         const SystemState* md = sh->system(data::SYS_MEDBAY);
         if (md && (md->power == 0 || hurt)) sh->powerUp(data::SYS_MEDBAY);
     }
@@ -810,10 +850,19 @@ void Battle::checkResult() {
     if (player_->destroyed()) result_ = Result::PlayerDestroyed;
     else if (enemy_->destroyed()) result_ = Result::EnemyDestroyed;
     else if (player_->nativeCount() == 0 && crewAway(0) == 0) result_ = Result::PlayerCrewDead;
-    else if (!enemy_->automated() && enemy_->nativeCount() == 0 && crewAway(1) == 0) result_ = Result::EnemyCrewDead;
+    else if (!enemy_->automated() && enemy_->nativeCount() == 0 && crewAway(1) == 0) {
+        if (enemy_->aiTakeover()) {
+            enemy_->setAutomated(true);
+            plat::log("battle: enemy crew dead, its AI takes over");
+        } else {
+            result_ = Result::EnemyCrewDead;
+        }
+    }
     if (result_ != Result::None) {
         for (WeaponState& w : player_->weaponsMut()) w.shotsLeft = 0;
         for (WeaponState& w : enemy_->weaponsMut()) w.shotsLeft = 0;
+        for (WeaponState& w : player_->artilleryMut()) w.shotsLeft = 0;
+        for (WeaponState& w : enemy_->artilleryMut()) w.shotsLeft = 0;
         proj_.clear();
     }
 }

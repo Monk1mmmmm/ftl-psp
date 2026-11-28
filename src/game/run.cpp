@@ -18,6 +18,11 @@ constexpr float kLinkDist = 1.65f;      // in cell units
 constexpr float kFleetStep = 1.0f / 7.5f;  // map width per jump
 constexpr int kStartFuel = 16, kStartScrap = 10;
 constexpr float kOutcomeDelay = 2.8f;  // s between a fight's end and its dialog (explosion)
+// Last Stand (FTL wiki "Rebel Flagship" / "The Last Stand"; docs/mechanics/flagship.md).
+constexpr int kBossCrew = 11;       // phase 1: 11 humans (not in the blueprint)
+constexpr int kFlagshipEvery = 2;   // player turns per flagship jump
+constexpr int kBaseTurnsLost = 3;   // turns at the base until it falls
+constexpr int kWarnPerTurn = 2;     // beacons the Rebels mark per turn (UNVERIFIED)
 const char* const kRaces[] = {"human", "engi", "mantis", "rock", "energy", "slug", "anaerobic"};
 Run::ChoiceView plainChoice(const char* text) {
     Run::ChoiceView v;
@@ -52,6 +57,10 @@ void Run::start(const data::Blueprints& bps, const data::EventDb& ev, const data
     encounter_ = nullptr;
     hostile_ = false;
     inCombatDialog_ = false;
+    flagship_ = flagNext_ = -1;
+    bossFight_ = bossAuto_ = won_ = false;
+    bossPhase_ = 1;
+    devSkipped = false;
     genSector("CIVILIAN_SECTOR");
     snapshot(Pending::SectorStart);
     enterSectorStart();
@@ -59,7 +68,10 @@ void Run::start(const data::Blueprints& bps, const data::EventDb& ev, const data
 
 void Run::enterSectorStart() {
     const data::SectorDesc* d = ev_->sector(sectorName_.c_str());
-    int idx = ev_->resolve(ev_->find(d && !d->startEvent.empty() ? d->startEvent.c_str() : "START_BEACON"), rng_);
+    // The Last Stand opens with the war-room briefing (fuel, repairs); its sector startEvent is a
+    // plain neutral beacon ("STUPID" says the data's own comment).
+    const char* start = finalSector() ? "LAST_STAND_START" : d && !d->startEvent.empty() ? d->startEvent.c_str() : "START_BEACON";
+    int idx = ev_->resolve(ev_->find(start), rng_);
     enterEvent(idx);
 }
 
@@ -82,6 +94,9 @@ void Run::snapshot(Pending p) {
     for (const std::string& s : usedSectors_) w.key("used_sector").s(s);
     for (const std::string& s : usedUnique_) w.key("used_unique").s(s);
     for (const std::string& s : cargo) w.key("cargo").s(s);
+    if (devSkipped) w.key("dev_skipped");
+    if (flagship_ >= 0 || won_)
+        w.key("final").i(flagship_).i(flagNext_).i(flagTimer_).i(baseTurns_).i(bossPhase_).i(bossCrew_).i(won_);
     const RunStats& st = stats;
     w.key("stats").i(st.upgradedSystem).i(st.upgradedReactor).i(st.upgradedWeapons).i(st.fired).i(st.offensiveDrone)
         .i(st.teleported).i(st.storeRepair).i(st.storeBought).i(st.usedMissiles).i(st.usedDrones).i(st.crewLost)
@@ -89,7 +104,7 @@ void Run::snapshot(Pending p) {
         .i(st.rockShipsDestroyed);
     for (const Beacon& b : beacons_) {
         w.key("beacon").f(b.x).f(b.y).i(b.event).i(b.visited).i(b.exit).i(b.store).i(b.nebula).i(b.distress).i(b.quest)
-            .s(b.env).s(b.envTarget);
+            .s(b.env).s(b.envTarget).i(b.base).i(b.rebel).i(b.warn);
         w.key("links");
         for (int l : b.links) w.i(l);
         for (const StoreItem& it : b.stock) w.key("stock").i(int(it.kind)).s(it.name).s(it.label).i(it.price).i(it.soldOut);
@@ -128,6 +143,13 @@ bool Run::restore(const std::string& blob, const data::Blueprints& bps, const da
     store_.clear();
     stats = RunStats{};
     questUnlocks.clear();
+    flagship_ = flagNext_ = -1;
+    flagTimer_ = kFlagshipEvery;
+    baseTurns_ = 0;
+    bossPhase_ = 1;
+    bossCrew_ = kBossCrew;
+    bossFight_ = bossAuto_ = won_ = false;
+    devSkipped = false;
     Pending pend = Pending::None;
     bool ended = false, shipOk = false, dataOk = false;
     while (r.next()) {
@@ -179,7 +201,22 @@ bool Run::restore(const std::string& blob, const data::Blueprints& bps, const da
             b.quest = r.i(8) != 0;
             b.env = r.s(9);
             b.envTarget = r.s(10);
+            if (r.count() > 13) {
+                b.base = r.i(11) != 0;
+                b.rebel = r.i(12) != 0;
+                b.warn = r.i(13) != 0;
+            }
             beacons_.push_back(b);
+        } else if (r.is("dev_skipped")) {
+            devSkipped = true;
+        } else if (r.is("final")) {
+            flagship_ = int(r.i(0));
+            flagNext_ = int(r.i(1));
+            flagTimer_ = int(r.i(2));
+            baseTurns_ = int(r.i(3));
+            bossPhase_ = int(r.i(4));
+            bossCrew_ = int(r.i(5));
+            won_ = r.i(6) != 0;
         } else if (r.is("links") && !beacons_.empty()) {
             for (int k = 0; k < r.count(); ++k) beacons_.back().links.push_back(int(r.i(k)));
         } else if (r.is("stock") && !beacons_.empty()) {
@@ -335,7 +372,47 @@ void Run::genSector(const std::string& name) {
     cur_ = start;
     beacons_[size_t(start)].visited = true;
     fleetX_ = -0.12f;
+    flagship_ = flagNext_ = -1;
+    if (name == "FINAL") {
+        // No exit: the Federation base sits a little right of centre, the flagship starts at the
+        // right edge (where the exit would be). The Rebel band is replaced by single beacons.
+        beacons_[size_t(exit)].exit = false;
+        beacons_[size_t(exit)].event = pick("BOSS_NEUTRAL");
+        int base = -1;
+        float bd = 1e9f;
+        for (int i = 0; i < n; ++i) {
+            if (i == start || i == exit) continue;
+            const float dx = beacons_[size_t(i)].x - 0.6f, dy = (beacons_[size_t(i)].y - 0.5f) * 0.6f;
+            if (dx * dx + dy * dy < bd) {
+                bd = dx * dx + dy * dy;
+                base = i;
+            }
+        }
+        if (base >= 0) {
+            Beacon& b = beacons_[size_t(base)];
+            b.base = true;
+            b.store = b.nebula = false;
+            b.event = pick("FEDERATION_BASE");
+        }
+        fleetX_ = -100.0f;
+        flagship_ = exit;
+        flagTimer_ = kFlagshipEvery;
+        baseTurns_ = 0;
+        bossPhase_ = 1;
+        bossCrew_ = kBossCrew;
+        bossFight_ = bossAuto_ = won_ = false;
+        flagNext_ = stepToward(flagship_, base);
+        warnBeacons();
+    }
     plat::log("run: sector %d %s (%s), %d beacons", sector, name.c_str(), sectorTitle_.c_str(), n);
+}
+
+float Run::fleetStep(int to) const {
+    // Jumping into a nebula beacon slows the fleet: half the advance, or 4/5 of it in a nebula
+    // sector (FTL wiki, "Rebel Fleet"; exact numbers UNVERIFIED).
+    if (to < 0 || to >= int(beacons_.size()) || !beacons_[size_t(to)].nebula) return kFleetStep;
+    const bool nebulaSector = sectorName_.find("NEBULA") != std::string::npos || sectorName_.find("SLUG") != std::string::npos;
+    return kFleetStep * (nebulaSector ? 0.8f : 0.5f);
 }
 
 bool Run::canJump(int b) const {
@@ -350,12 +427,15 @@ bool Run::jump(int b) {
     if (!canJump(b)) return false;
     --fuel;
     player_->clearPowerLimits();  // event status effects only last at their beacon
-    float step = kFleetStep * (beacons_[size_t(cur_)].nebula ? 0.5f : 1.0f);
-    fleetX_ += step;
+    fleetX_ += fleetStep(b);
     cur_ = b;
     const Beacon& to = beacons_[size_t(b)];
     if (to.nebula) ++stats.nebulaJumps;
     if (to.nebula || !to.env.empty()) stats.hazardJump = true;  // environmental danger (known before the jump)
+    if (finalSector()) {
+        finalTurn();
+        if (phase_ == Phase::GameOver) return true;
+    }
     snapshot(Pending::Arrive);
     arrive();
     return true;
@@ -366,6 +446,10 @@ bool Run::fleeTo(int b) {
     bool linked = false;
     for (int l : beacons_[size_t(cur_)].links) linked |= l == b;
     if (!linked) return false;
+    if (bossFight_) {  // the flagship repairs; its crew is replaced only in phase 1 (FTL wiki)
+        bossFight_ = false;
+        bossCrew_ = bossPhase_ == 1 ? kBossCrew : bossCrewNow_;
+    }
     encounter_ = nullptr;
     hostile_ = false;
     phase_ = Phase::Map;
@@ -380,12 +464,176 @@ void Run::waitForRescue() {
     char m[96];
     snprintf(m, sizeof m, "A passing trader answers your distress call: +%d fuel. The fleet draws closer.", f);
     toast = m;
-    if (overtaken(cur_)) {
+    if (finalSector()) {
+        finalTurn();
+        if (phase_ == Phase::GameOver) return;
+    }
+    if (overtaken(cur_) || (finalSector() && cur_ == flagship_)) {
         snapshot(Pending::Arrive);
         arrive();
     } else {
         snapshot();
     }
+}
+
+// ---------------------------------------------------------------------------
+// The Last Stand (docs/mechanics/flagship.md)
+
+int Run::baseBeacon() const {
+    for (int i = 0; i < int(beacons_.size()); ++i)
+        if (beacons_[size_t(i)].base) return i;
+    return -1;
+}
+
+int Run::stepToward(int from, int to) const {
+    const int n = int(beacons_.size());
+    if (from < 0 || to < 0 || from >= n || to >= n || from == to) return from;
+    std::vector<int> d(size_t(n), -1), q{to};
+    d[size_t(to)] = 0;
+    for (size_t i = 0; i < q.size(); ++i)
+        for (int l : beacons_[size_t(q[i])].links)
+            if (d[size_t(l)] < 0) {
+                d[size_t(l)] = d[size_t(q[i])] + 1;
+                q.push_back(l);
+            }
+    int best = from;
+    for (int l : beacons_[size_t(from)].links)
+        if (d[size_t(l)] >= 0 && (best == from || d[size_t(l)] < d[size_t(best)])) best = l;
+    return best;
+}
+
+void Run::warnBeacons() {
+    std::vector<int> pool;
+    for (int i = 0; i < int(beacons_.size()); ++i) {
+        const Beacon& b = beacons_[size_t(i)];
+        if (!b.base && !b.rebel && !b.warn && i != cur_ && i != flagship_) pool.push_back(i);
+    }
+    for (int k = 0; k < kWarnPerTurn && !pool.empty(); ++k) {
+        const size_t j = rng_.below(uint32_t(pool.size()));
+        beacons_[size_t(pool[j])].warn = true;
+        pool.erase(pool.begin() + long(j));
+    }
+}
+
+void Run::finalTurn() {
+    for (Beacon& b : beacons_)
+        if (b.warn) {
+            b.warn = false;
+            b.rebel = !b.base;
+        }
+    warnBeacons();
+    if (flagship_ < 0 || bossPhase_ > 3) return;
+    const int base = baseBeacon();
+    if (--flagTimer_ <= 0) {
+        flagship_ = flagNext_ >= 0 ? flagNext_ : flagship_;
+        flagTimer_ = kFlagshipEvery;
+        flagNext_ = stepToward(flagship_, base);
+    }
+    beacons_[size_t(flagship_)].warn = false;
+    if (flagship_ != base) {
+        baseTurns_ = 0;
+        return;
+    }
+    if (++baseTurns_ < kBaseTurnsLost) {
+        char m[96];
+        snprintf(m, sizeof m, "The flagship is attacking the Federation base! (%d/%d)", baseTurns_, kBaseTurnsLost);
+        toast = m;
+        return;
+    }
+    phase_ = Phase::GameOver;
+    ++dialogId;
+    evSummary_.clear();
+    choices_.clear();
+    inCombatDialog_ = false;
+    evText_ = "The Rebel flagship has destroyed the Federation base. The war is lost.";  // our own text
+    plat::log("run: the flagship destroyed the base");
+}
+
+void Run::waitTurn() {
+    if (!canWait()) return;
+    finalTurn();
+    if (phase_ == Phase::GameOver) return;
+    toast = "You hold position for a turn.";
+    if (cur_ == flagship_ || overtaken(cur_)) {
+        snapshot(Pending::Arrive);
+        arrive();
+    } else {
+        snapshot();
+    }
+}
+
+void Run::devGotoFinal() {
+    if (!player_ || phase_ == Phase::Combat || phase_ == Phase::GameOver) return;
+    sector = 8;
+    devSkipped = true;  // no profile progress from this run (main.cpp / AchTracker)
+    scrap += 500;       // roughly what a run has earned by now, to spend on upgrades
+    inCombatDialog_ = false;
+    encounter_ = nullptr;
+    hostile_ = false;
+    genSector("FINAL");
+    snapshot(Pending::SectorStart);
+    enterSectorStart();
+}
+
+void Run::startBoss() {
+    static const char* const kText[] = {"BOSS_TEXT_1", "BOSS_TEXT_2", "BOSS_TEXT_3"};
+    const int ph = bossPhase_ < 1 ? 1 : bossPhase_ > 3 ? 3 : bossPhase_;
+    enterEvent(ev_->resolve(ev_->find(kText[ph - 1]), rng_));
+    char bn[32];
+    snprintf(bn, sizeof bn, "BOSS_%d_NORMAL_DLC", ph);  // AE content, normal difficulty
+    const data::ShipBlueprint* bp = bps_->ship(bn);
+    if (!bp) {
+        snprintf(bn, sizeof bn, "BOSS_%d_NORMAL", ph);
+        bp = bps_->ship(bn);
+    }
+    if (!bp) {
+        plat::log("run: no flagship blueprint %s", bn);
+        return;
+    }
+    enemyBp_ = *bp;  // as is: the flagship is not scaled by sector
+    enemyBp_.crewClasses.assign(size_t(bossCrew_ > 0 ? bossCrew_ : 0), "human");
+    enemyBp_.crewCount = bossCrew_;
+    encounter_ = nullptr;
+    hostile_ = true;
+    bossFight_ = true;
+    bossAuto_ = false;
+    bossCrewNow_ = bossCrew_;
+    combatLoaded_ = false;
+    surrenderAt_ = escapeAt_ = -1;
+    surrenderOffered_ = escaping_ = false;
+    if (choices_.empty()) choices_.push_back(plainChoice("Battle stations!"));
+    plat::log("run: flagship phase %d (%s), crew %d", ph, bn, bossCrew_);
+}
+
+void Run::bossBeaten(const Ship& enemy) {
+    bossFight_ = false;
+    hostile_ = false;
+    bossCrew_ = enemy.nativeCount();
+    player_->setFtlCharge(1.0f);
+    if (bossPhase_ >= 3) {
+        bossPhase_ = 4;
+        won_ = true;
+        flagship_ = flagNext_ = -1;
+        plat::log("run: flagship destroyed - victory");
+        enterEvent(ev_->resolve(ev_->find("BOSS_DESTROYED"), rng_));
+        return;
+    }
+    ++bossPhase_;
+    // It jumps away: toward the base, or off the base for a turn before coming back.
+    const int base = baseBeacon();
+    const Beacon& here = beacons_[size_t(flagship_)];
+    if (flagship_ == base && !here.links.empty()) {
+        flagship_ = here.links[rng_.below(uint32_t(here.links.size()))];
+        flagNext_ = base;
+    } else {
+        flagship_ = stepToward(flagship_, base);
+        flagNext_ = stepToward(flagship_, base);
+    }
+    flagTimer_ = kFlagshipEvery;
+    baseTurns_ = 0;
+    beacons_[size_t(flagship_)].warn = false;
+    plat::log("run: flagship phase cleared, now phase %d at beacon %d, crew %d", bossPhase_, flagship_, bossCrew_);
+    enterEvent(ev_->resolve(ev_->find("BOSS_ESCAPED"), rng_));
 }
 
 void Run::arrive() {
@@ -399,6 +647,11 @@ void Run::arrive() {
     hostile_ = false;
     enemyStatus_.clear();
     Beacon& b = beacons_[size_t(cur_)];
+    if (finalSector() && cur_ == flagship_ && bossPhase_ <= 3) {
+        b.visited = true;
+        startBoss();
+        return;
+    }
     if (overtaken(cur_)) {
         // Our own text (the original hardcodes this encounter).
         evIdx_ = -1;
@@ -787,6 +1040,11 @@ void Run::applyEnemyStatus(Ship& enemy) const {
         int cap = applyStatus(enemy, st);
         if (cap >= 0) plat::log("run: enemy %s limited to %d", st.system.c_str(), cap);
     }
+    if (bossFight_) {
+        enemy.setAiTakeover(true);                         // crew dead: AI flies it (BOSS_AUTOMATED)
+        if (bossPhase_ == 3) enemy.setSuperShield(12, 12);  // Zoltan shield, 12 points (FTL wiki)
+        if (bossCrew_ <= 0) enemy.setAutomated(true);
+    }
 }
 
 // Shows what a choice is known to cost / give: only for outcomes that are a single event
@@ -878,9 +1136,16 @@ void Run::choose(int i) {
 
 void Run::endDialog() {
     choices_.clear();
+    if (won_ && !fighting()) {  // after the flagship's last dialog: the victory screen
+        phase_ = Phase::GameOver;
+        ++dialogId;
+        evSummary_.clear();
+        evText_ = "The Rebel flagship is destroyed and the Federation is saved. Your crew are heroes.";  // our own text
+        return;
+    }
     if (inCombatDialog_) {
         inCombatDialog_ = false;
-        if (!hostile_ || !encounter_) {  // surrender accepted / peace
+        if (!hostile_ || (!encounter_ && !bossFight_)) {  // surrender accepted / peace
             encounter_ = nullptr;
             phase_ = Phase::Map;
             player_->setFtlCharge(1.0f);
@@ -890,7 +1155,7 @@ void Run::endDialog() {
         }
         return;
     }
-    if (encounter_ && hostile_) {
+    if ((encounter_ || bossFight_) && hostile_) {
         phase_ = Phase::Combat;
         combatLoaded_ = false;
         combatTime_ = 0;
@@ -951,6 +1216,19 @@ bool Run::tickCombat(float dt, Battle& battle, Ship& enemy) {
     if (r == R::PlayerDestroyed || r == R::PlayerCrewDead) {
         phase_ = Phase::GameOver;
         evText_ = r == R::PlayerDestroyed ? "Your ship was destroyed." : "Your crew is dead.";
+        return true;
+    }
+    if (bossFight_) {
+        if (r == R::None) {
+            bossCrewNow_ = enemy.nativeCount();
+            if (enemy.automated() && !bossAuto_) {  // crew dead: its AI takes over (Battle)
+                bossAuto_ = true;
+                inCombatDialog_ = true;
+                enterEvent(ev_->resolve(ev_->find("BOSS_AUTOMATED"), rng_));
+            }
+            return false;
+        }
+        bossBeaten(enemy);
         return true;
     }
     if (r == R::EnemyDestroyed || r == R::EnemyCrewDead) {
