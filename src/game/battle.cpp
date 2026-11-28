@@ -557,6 +557,40 @@ int Battle::teleportRecall(int s) {
 
 int Battle::pickTarget(int s, const data::WeaponBlueprint* bp) {
     Ship* t = side(1 - s);
+    if (s == 1) {
+        // Enemy ships aim by difficulty (FTL wiki "Piloting" / "Enemy Ships", from the game's AI):
+        // Easy 4/5 random room, 1/5 random system; Normal 2/3 room, 1/3 system; Hard 1/2 room,
+        // 1/4 system, 1/4 a "priority" system (below). Rolled out of 60.
+        const auto& sys = t->systems();
+        const uint32_t roll = rng_.below(60);
+        const uint32_t roomCut = difficulty_ == 0 ? 48 : difficulty_ == 2 ? 30 : 40;
+        const uint32_t sysCut = difficulty_ == 2 ? 45 : 60;
+        if (roll < roomCut || sys.empty()) return t->randomRoom();
+        if (roll >= sysCut) {
+            int pool[data::SYS_COUNT], n = 0;
+            float o2 = 0;
+            const int rooms = t->layout().roomCount;
+            for (int r = 0; r < rooms; ++r) o2 += t->roomOxygen(r);
+            o2 = rooms > 0 ? o2 / float(rooms) : 100.0f;
+            for (const SystemState& q : sys) {
+                bool want = false;
+                switch (q.id) {
+                    case data::SYS_SHIELDS: case data::SYS_WEAPONS: case data::SYS_DRONES: want = q.power > 0; break;
+                    case data::SYS_PILOT: case data::SYS_ENGINES: want = t->evasion() > 25; break;
+                    case data::SYS_OXYGEN: want = o2 < 50.0f; break;
+                    case data::SYS_TELEPORTER: want = crewAway(1 - s) > 0; break;  // its boarders on us
+                    case data::SYS_CLOAKING: want = q.capacity > 0 && q.charge >= 1.0f; break;
+                    case data::SYS_HACKING: want = hack_[1 - s].attached; break;
+                    case data::SYS_DOORS: want = t->intruderCount() > 0; break;
+                    default: break;
+                }
+                if (want && q.room >= 0 && n < data::SYS_COUNT) pool[n++] = q.room;
+            }
+            if (n > 0) return pool[rng_.below(uint32_t(n))];
+        }
+        return sys[rng_.below(uint32_t(sys.size()))].room;
+    }
+    // Player side (autoplay / tests): focus shields and weapons.
     const SystemState* sh = t->system(data::SYS_SHIELDS);
     const SystemState* wp = t->system(data::SYS_WEAPONS);
     uint32_t roll = rng_.below(100);
@@ -972,8 +1006,7 @@ bool Battle::aiMindTarget(int s, int& onShip, int& room) {
 // Rebel flagship power surge (FTL wiki "The Rebel Flagship"; Normal difficulty numbers)
 
 namespace {
-constexpr int kSurgeDrones = 6;      // Easy 4, Normal 6, Hard 7
-constexpr int kSurgeLasers = 7;
+constexpr int kSurgeLasers = 7;  // all difficulties
 constexpr int kSurgeDroneShots = 2;  // then the drone leaves
 float surgeDelay(core::Rng& r) { return 20.0f + float(r.below(101)) / 10.0f; }  // 20-30 s
 }  // namespace
@@ -989,7 +1022,7 @@ void Battle::setPowerSurge(Surge s) {
     surgeCount_ = 0;
     surgeDrones_.clear();
     surgeTimer_ = surgeDelay(rng_);
-    surgeBeams_ = int(rng_.below(kSurgeDrones + 1));  // random split, fixed for the fight (UNVERIFIED how)
+    surgeBeams_ = int(rng_.below(uint32_t(surgeDroneCount() + 1)));  // random split, fixed for the fight (UNVERIFIED how)
     if (s == Surge::Lasers) {
         const data::WeaponBlueprint* h = bps_ ? bps_->weapon("LASER_HEAVY_1") : nullptr;
         if (h) {
@@ -1037,14 +1070,15 @@ void Battle::tickSurge(float dt) {
         surgeDrones_.clear();
         const data::DroneBlueprint* cb = bps_ ? bps_->drone("COMBAT_1") : nullptr;
         const data::DroneBlueprint* bb = bps_ ? bps_->drone("COMBAT_BEAM") : nullptr;
-        for (int k = 0; k < kSurgeDrones; ++k) {
+        const int nDrones = surgeDroneCount();
+        for (int k = 0; k < nDrones; ++k) {
             const data::DroneBlueprint* b = k < surgeBeams_ ? bb : cb;
             if (!b) b = cb ? cb : bb;
             if (!b) break;
             DroneState d;
             d.bp = b;
             d.powered = d.deployed = true;
-            d.angle = float(k) * (6.2832f / float(kSurgeDrones)) + float(rng_.below(60)) / 100.0f;
+            d.angle = float(k) * (6.2832f / float(nDrones)) + float(rng_.below(60)) / 100.0f;
             d.timer = -(0.6f + float(rng_.below(16)) / 10.0f);  // flying in
             surgeDrones_.push_back(d);
         }

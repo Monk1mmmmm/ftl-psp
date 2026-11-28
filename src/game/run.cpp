@@ -16,7 +16,7 @@ namespace {
 constexpr int kCols = 6, kRows = 4, kSkip = 3;
 constexpr float kLinkDist = 1.65f;      // in cell units
 constexpr float kFleetStep = 1.0f / 7.5f;  // map width per jump
-constexpr int kStartFuel = 16, kStartScrap = 10;
+constexpr int kStartFuel = 16;  // all difficulties; starting scrap depends on difficulty
 constexpr float kOutcomeDelay = 2.8f;  // s between a fight's end and its dialog (explosion)
 // Last Stand (FTL wiki "Rebel Flagship" / "The Last Stand"; docs/mechanics/flagship.md).
 constexpr int kBossCrew = 11;       // phase 1: 11 humans (not in the blueprint)
@@ -31,10 +31,32 @@ Run::ChoiceView plainChoice(const char* text) {
 }
 }  // namespace
 
-int Run::scrapScale(int base) {
-    float s = float(base) * (1.0f + 0.2f * float(sector - 1));
-    float jitter = 0.8f + 0.4f * float(rng_.below(101)) / 100.0f;
-    return int(s * jitter + 0.5f);
+// Scrap reward of a tier (0 low, 1 medium, 2 high) at the current "scrap sector": the sector on
+// Easy, one less on Normal, two less on Hard (min 0). Ranges from the FTL wiki
+// (Template:Scrap rewards (Easy/Normal/Hard)); uniform within the range (the original makes the
+// extremes slightly rarer).
+int Run::scrapReward(int tier) {
+    static const int16_t kScrap[9][3][2] = {
+        {{7, 10}, {12, 19}, {19, 23}},  {{10, 14}, {16, 27}, {27, 32}}, {{13, 18}, {21, 35}, {35, 41}},
+        {{16, 23}, {26, 42}, {42, 51}}, {{19, 27}, {31, 50}, {50, 60}}, {{22, 31}, {36, 58}, {58, 69}},
+        {{25, 35}, {40, 66}, {66, 79}}, {{28, 39}, {45, 74}, {74, 88}}, {{31, 44}, {50, 81}, {81, 97}},
+    };
+    int ss = sector - (difficulty == kEasy ? 0 : difficulty == kHard ? 2 : 1);
+    ss = ss < 0 ? 0 : ss > 8 ? 8 : ss;
+    tier = tier < 0 ? 0 : tier > 2 ? 2 : tier;
+    return rng_.range(kScrap[ss][tier][0], kScrap[ss][tier][1]);
+}
+
+// Resource amounts by tier, the same on every difficulty (FTL wiki, Template:Resources rewards).
+int Run::resourceReward(char kind, int tier) {
+    static const int8_t kRes[3][3][2] = {
+        {{1, 3}, {2, 4}, {3, 6}},  // fuel
+        {{1, 2}, {2, 4}, {4, 8}},  // missiles
+        {{1, 1}, {1, 1}, {1, 2}},  // drone parts
+    };
+    const int k = kind == 'f' ? 0 : kind == 'm' ? 1 : 2;
+    tier = tier < 0 ? 0 : tier > 2 ? 2 : tier;
+    return rng_.range(kRes[k][tier][0], kRes[k][tier][1]);
 }
 
 void Run::start(const data::Blueprints& bps, const data::EventDb& ev, const data::TextDb& text, Ship* player,
@@ -45,7 +67,8 @@ void Run::start(const data::Blueprints& bps, const data::EventDb& ev, const data
     player_ = player;
     seed_ = seed;
     rng_ = core::Rng(seed, 31);
-    scrap = kStartScrap;
+    if (difficulty < kEasy || difficulty > kHard) difficulty = kNormal;
+    scrap = difficulty == kEasy ? 30 : difficulty == kHard ? 0 : 10;  // FTL wiki "Score"
     fuel = kStartFuel;
     sector = 1;
     jumps = 0;
@@ -88,6 +111,7 @@ void Run::snapshot(Pending p) {
     w.key("ftlpsp_save").i(kSaveVersion);
     w.key("data").i(ev_->eventCount());
     w.key("ship_bp").s(shipName);
+    w.key("difficulty").i(difficulty);
     w.key("run").u64(seed_).i(scrap).i(fuel).i(sector).i(jumps).i(cur_).f(fleetX_).i(int(p));
     w.key("rng").u64(rng_.state()).u64(rng_.increment());
     w.key("sector_name").s(sectorName_);
@@ -150,6 +174,7 @@ bool Run::restore(const std::string& blob, const data::Blueprints& bps, const da
     bossCrew_ = kBossCrew;
     bossFight_ = bossAuto_ = won_ = false;
     devSkipped = false;
+    difficulty = kNormal;  // saves from before difficulty select
     Pending pend = Pending::None;
     bool ended = false, shipOk = false, dataOk = false;
     while (r.next()) {
@@ -157,6 +182,9 @@ bool Run::restore(const std::string& blob, const data::Blueprints& bps, const da
             dataOk = r.i(0) == ev.eventCount();
         } else if (r.is("ship_bp")) {
             shipName = r.s(0);
+        } else if (r.is("difficulty")) {
+            difficulty = int(r.i(0));
+            if (difficulty < kEasy || difficulty > kHard) difficulty = kNormal;
         } else if (r.is("run")) {
             seed_ = r.u64(0);
             scrap = int(r.i(1));
@@ -399,12 +427,13 @@ void Run::genSector(const std::string& name) {
         flagTimer_ = kFlagshipEvery;
         baseTurns_ = 0;
         bossPhase_ = 1;
-        bossCrew_ = kBossCrew;
+        bossCrew_ = kBossCrew + (difficulty == kHard ? 2 : 0);  // Hard: 2 more in the main body (wiki)
         bossFight_ = bossAuto_ = won_ = false;
         flagNext_ = stepToward(flagship_, base);
         warnBeacons();
     }
-    plat::log("run: sector %d %s (%s), %d beacons", sector, name.c_str(), sectorTitle_.c_str(), n);
+    plat::log("run: sector %d %s (%s), %d beacons, scrap %d, fuel %d", sector, name.c_str(), sectorTitle_.c_str(), n,
+              scrap, fuel);
 }
 
 float Run::fleetStep(int to) const {
@@ -579,11 +608,17 @@ void Run::startBoss() {
     static const char* const kText[] = {"BOSS_TEXT_1", "BOSS_TEXT_2", "BOSS_TEXT_3"};
     const int ph = bossPhase_ < 1 ? 1 : bossPhase_ > 3 ? 3 : bossPhase_;
     enterEvent(ev_->resolve(ev_->find(kText[ph - 1]), rng_));
+    // AE content: BOSS_<n>_<EASY|NORMAL|HARD>_DLC (Hard: weapon rooms joined to the hull).
+    const char* dn = difficulty == kEasy ? "EASY" : difficulty == kHard ? "HARD" : "NORMAL";
     char bn[32];
-    snprintf(bn, sizeof bn, "BOSS_%d_NORMAL_DLC", ph);  // AE content, normal difficulty
+    snprintf(bn, sizeof bn, "BOSS_%d_%s_DLC", ph, dn);
     const data::ShipBlueprint* bp = bps_->ship(bn);
     if (!bp) {
-        snprintf(bn, sizeof bn, "BOSS_%d_NORMAL", ph);
+        snprintf(bn, sizeof bn, "BOSS_%d_%s", ph, dn);
+        bp = bps_->ship(bn);
+    }
+    if (!bp) {
+        snprintf(bn, sizeof bn, "BOSS_%d_NORMAL_DLC", ph);
         bp = bps_->ship(bn);
     }
     if (!bp) {
@@ -785,7 +820,14 @@ void Run::setupEncounter(const std::string& shipName, bool hostile) {
         hostile_ = false;
         return;
     }
-    enemyBp_ = generateEnemy(*bp, *bps_, sector, rng_);
+    enemyBp_ = generateEnemy(*bp, *bps_, sector, rng_, difficulty);
+    {
+        const data::ShipSystemDef* sh = enemyBp_.system(data::SYS_SHIELDS);
+        const data::ShipSystemDef* wp = enemyBp_.system(data::SYS_WEAPONS);
+        plat::log("run: enemy %s (sector %d, %s): hull %d, shields %d, weapons %d, crew %d", enemyBp_.name.c_str(), sector,
+                  difficultyName(difficulty), enemyBp_.health, sh && sh->start ? sh->power : 0,
+                  wp && wp->start ? wp->power : 0, enemyBp_.crewCount);
+    }
     if (encounter_->hasSurrender && rng_.below(100) < uint32_t(encounter_->surrenderChance * 100))
         surrenderAt_ = rng_.range(encounter_->surrenderMin, encounter_->surrenderMax);
     if (encounter_->hasEscape && encounter_->escapeTimer <= 0 && rng_.below(100) < uint32_t(encounter_->escapeChance * 100))
@@ -836,43 +878,48 @@ void Run::reward(const std::string& level0, const std::string& type, std::string
         static const char* kL[] = {"LOW", "MED", "HIGH"};
         level = kL[rng_.below(3)];
     }
-    int base = level == "HIGH" ? 30 : level == "MED" ? 20 : 10;
+    // Auto-rewards (FTL wiki "Rewards"): T = this reward's tier.
+    const int t = level == "HIGH" ? 2 : level == "MED" ? 1 : 0;
     int sc = 0, fu = 0, mi = 0, dr = 0;
-    if (type == "standard") {
-        sc = scrapScale(base);
-        switch (rng_.below(6)) {
-            case 0: fu = rng_.range(1, 3); break;
-            case 1: mi = rng_.range(1, 2); break;
-            case 2: dr = rng_.range(1, 2); break;
-            default: break;
-        }
+    // Two different random resources out of fuel / missiles / drone parts, at tier `rt`.
+    auto twoResources = [&](int rt) {
+        const int skip = int(rng_.below(3));  // the one left out
+        if (skip != 0) fu = resourceReward('f', rt);
+        if (skip != 1) mi = resourceReward('m', rt);
+        if (skip != 2) dr = resourceReward('d', rt);
+    };
+    // Bonus weapon / augment / drone (equal odds), percent chance. True if given.
+    auto bonusItem = [&](uint32_t pct) {
+        if (rng_.below(100) >= pct) return false;
+        static const char kKinds[3] = {'w', 'a', 'd'};
+        giveItem("RANDOM", kKinds[rng_.below(3)], summary);
+        return true;
+    };
+    if (type == "standard") {  // T scrap + low resources + ~3% item
+        sc = scrapReward(t);
+        twoResources(0);
+        bonusItem(3);
+    } else if (type == "stuff") {  // T resources + low scrap (T scrap with the ~6% item)
+        twoResources(t);
+        sc = scrapReward(bonusItem(6) ? t : 0);
     } else if (type == "scrap_only") {
-        sc = scrapScale(base);
-    } else if (type == "fuel" || type == "fuel_only") {
-        if (type == "fuel") sc = scrapScale(base / 2);
-        fu = rng_.range(2, level == "HIGH" ? 6 : 4);
+        sc = scrapReward(t);
+    } else if (type == "fuel") {
+        sc = scrapReward(t);
+        fu = resourceReward('f', t);
+    } else if (type == "fuel_only") {
+        fu = resourceReward('f', t);
     } else if (type == "missiles") {
-        sc = scrapScale(base / 2);
-        mi = rng_.range(2, level == "HIGH" ? 5 : 3);
+        sc = scrapReward(t);
+        mi = resourceReward('m', t);
     } else if (type == "droneparts") {
-        sc = scrapScale(base / 2);
-        dr = rng_.range(1, 3);
-    } else if (type == "stuff") {
-        fu = rng_.range(0, 3);
-        mi = rng_.range(0, 2);
-        dr = rng_.range(0, 2);
-        if (!fu && !mi && !dr) fu = 1;
-    } else if (type == "weapon") {
-        sc = scrapScale(base / 2);
-        giveItem("RANDOM", 'w', summary);
-    } else if (type == "drone") {
-        sc = scrapScale(base / 2);
-        giveItem("RANDOM", 'd', summary);
-    } else if (type == "augment") {
-        sc = scrapScale(base / 2);
-        giveItem("RANDOM", 'a', summary);
+        sc = scrapReward(t);
+        dr = resourceReward('d', t);
+    } else if (type == "weapon" || type == "drone" || type == "augment") {
+        sc = scrapReward(t);
+        giveItem("RANDOM", type == "weapon" ? 'w' : type == "drone" ? 'd' : 'a', summary);
     } else {
-        sc = scrapScale(base);
+        sc = scrapReward(t);
     }
     scrap += sc;
     fuel += fu;

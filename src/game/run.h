@@ -56,6 +56,10 @@ public:
 
     void start(const data::Blueprints& bps, const data::EventDb& ev, const data::TextDb& text, Ship* player,
                uint64_t seed);
+    // Difficulty (docs/mechanics/difficulty.md): set before start(); saved with the run.
+    enum : int { kEasy = 0, kNormal = 1, kHard = 2 };
+    int difficulty = kNormal;
+    static const char* difficultyName(int d) { return d == kEasy ? "Easy" : d == kHard ? "Hard" : "Normal"; }
     bool active() const { return player_ != nullptr; }
     const Ship* player() const { return player_; }
     const std::string& environment() const { static const std::string none; return cur_ >= 0 ? beacons_[size_t(cur_)].env : none; }
@@ -198,7 +202,8 @@ private:
     void previewChoice(const data::ChoiceDef& c, ChoiceView& v) const;
     void setupEncounter(const std::string& shipName, bool hostile);
     void genStore();
-    int scrapScale(int base);
+    int scrapReward(int tier);                  // tier 0 low, 1 medium, 2 high (sector + difficulty)
+    int resourceReward(char kind, int tier);    // kind 'f' fuel, 'm' missiles, 'd' drone parts
     void finalTurn();                         // one Last Stand turn: rebels advance, flagship moves
     void warnBeacons();                       // pick the beacons the Rebels take next turn
     int stepToward(int from, int to) const;   // neighbour of `from` on a shortest path to `to`

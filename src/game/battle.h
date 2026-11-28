@@ -65,13 +65,18 @@ public:
 
     // AI per side (enemy always on by default; player side for autoplay / tests).
     void setAi(int side, bool on) { ai_[side] = on; }
+    // Difficulty 0 Easy, 1 Normal, 2 Hard: the enemy's weapon targeting (random room / random
+    // system / Hard-only priority systems) and the stage-2 flagship surge (4 / 6 / 7 drones).
+    void setDifficulty(int d) { difficulty_ = d < 0 ? 0 : d > 2 ? 2 : d; }
+    int difficulty() const { return difficulty_; }
+    int surgeDroneCount() const { return difficulty_ == 0 ? 4 : difficulty_ == 2 ? 7 : 6; }
     // Beacon hazard: "", nebula, asteroid, sun, pulsar, storm, PDS (target: player/enemy/all).
     void setEnvironment(const std::string& env, const std::string& target);
     const std::string& environment() const { return env_; }
     float hazardTimer() const { return envTimer_; }
 
     // Rebel flagship power surge (docs/mechanics/flagship.md), fired by the enemy side every 20-30 s
-    // regardless of its systems: Drones = 6 extra combat / beam drones that fire 2 shots each
+    // regardless of its systems: Drones = 4/6/7 (by difficulty) combat / beam drones that fire 2 shots each
     // (stage 2), Lasers = 7 one-damage heavy laser shots, every 4th surge restores the Zoltan shield
     // instead (stage 3). Call after start().
     enum class Surge : uint8_t { None, Drones, Lasers };
@@ -146,6 +151,7 @@ private:
     const data::Blueprints* bps_ = nullptr;
     bool active_ = false;
     bool ai_[2] = {false, true};
+    int difficulty_ = 1;
     Result result_ = Result::None;
     core::Rng rng_;
     std::vector<Projectile> proj_;

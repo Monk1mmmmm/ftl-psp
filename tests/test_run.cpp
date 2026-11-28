@@ -10,6 +10,7 @@
 #include "data/names.h"
 #include "data/text_db.h"
 #include "game/achievements.h"
+#include "game/enemy_gen.h"
 #include "game/profile.h"
 #include "game/run.h"
 
@@ -527,6 +528,69 @@ void testRun() {
         RCHECK(r.s(0) == "a b%c\nd" && r.s(1).empty() && r.i(2) == -5 && r.f(3) == 0.25f &&
                r.u64(4) == 18000000000000000000ull);
         RCHECK(!r.next());
+    }
+    {  // difficulty: starting scrap, saved with the run
+        static data::Blueprints bps;
+        data::ShipBlueprint bp;
+        data::ShipLayout L;
+        makeShip(bp, L);
+        const int want[3] = {30, 10, 0};
+        for (int d = 0; d < 3; ++d) {
+            game::Ship ship;
+            ship.init(bp, L);
+            game::Run run;
+            run.shipName = "TEST";
+            run.difficulty = d;
+            run.start(bps, db, text, &ship, 77);
+            RCHECK(run.scrap == want[d] && run.fuel == 16);
+            game::Ship ship2;
+            ship2.init(bp, L);
+            game::Run run2;
+            RCHECK(run2.restore(run.saveBlob, bps, db, text, &ship2) && run2.difficulty == d);
+        }
+    }
+    {  // enemy generation by sector and difficulty (enemy_gen.cpp rules)
+        static data::Blueprints bps;
+        data::ShipBlueprint e;
+        e.name = "TEST_ENEMY";
+        e.health = 10;
+        e.crewCount = 3;
+        e.crewMax = 6;
+        e.crewClasses = {"human", "human", "human"};
+        auto sys = [&](data::SystemId id, int power, int max, bool start) {
+            data::ShipSystemDef s;
+            s.id = id;
+            s.room = int(e.systems.size());
+            s.power = power;
+            s.maxPower = max;
+            s.start = start;
+            e.systems.push_back(s);
+        };
+        sys(data::SYS_SHIELDS, 2, 8, true);
+        sys(data::SYS_WEAPONS, 2, 8, true);
+        sys(data::SYS_ENGINES, 2, 5, true);
+        sys(data::SYS_PILOT, 1, 3, true);
+        sys(data::SYS_MEDBAY, 1, 2, false);
+        core::Rng r(3, 3);
+        RCHECK(game::progressionSector(1, 0) == 0 && game::progressionSector(1, 1) == 1 && game::progressionSector(8, 2) == 8);
+        RCHECK(game::upgradeBudgetMax(4, 1) == 11 && game::upgradeBudgetMax(4, 2) == 12 && game::upgradeBudgetMax(0, 0) == 0);
+        bool easyMin = true, s1Ok = true, s4Ok = true, s8Ok = true;
+        for (int k = 0; k < 50; ++k) {
+            data::ShipBlueprint a = game::generateEnemy(e, bps, 1, r, 0);  // Easy sector 1: Sp 0, no budget
+            easyMin &= a.health == 9 && a.systems[0].power == 2 && a.systems[1].power == 2 && !a.systems[4].start &&
+                       a.crewCount == 3;
+            data::ShipBlueprint b = game::generateEnemy(e, bps, 1, r, 1);  // Normal sector 1: one shield layer
+            s1Ok &= b.health == 10 && b.systems[0].power >= 2 && b.systems[0].power <= 3 && b.systems[1].power <= 3;
+            data::ShipBlueprint c = game::generateEnemy(e, bps, 4, r, 1);  // the wiki's Sp 4 example
+            s4Ok &= c.health == 13 && c.systems[0].power >= 4 && c.systems[0].power <= 6 && c.systems[2].power >= 3 &&
+                    c.systems[2].power <= 5 && c.systems[3].power >= 1 && c.systems[3].power <= 3;
+            data::ShipBlueprint d = game::generateEnemy(e, bps, 8, r, 1);
+            s8Ok &= d.health == 17 && d.systems[0].power >= 7 && d.crewCount == 5;  // crew never reaches max
+        }
+        RCHECK(easyMin);
+        RCHECK(s1Ok);
+        RCHECK(s4Ok);
+        RCHECK(s8Ok);
     }
     {  // save / continue: a checkpoint taken on a jump replays the same beacon event
         static data::Blueprints bps;

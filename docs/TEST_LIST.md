@@ -2,6 +2,23 @@
 
 Newest first. Each item: commit, what to check. Copy `build/psp/EBOOT.PBP` (and `out/FTLPSP.PAK` when noted).
 
+## Difficulty select + balance from the wiki — copy EBOOT.PBP (PAK unchanged)
+
+- NEW GAME: the first row is "Difficulty: Normal"; Left/Right (or X) switches Easy / Normal / Hard,
+  with a one-line explanation below. The choice is remembered for the next run.
+- Starting scrap: Easy 30, Normal 10, Hard 0.
+- Enemies get tougher with each sector now (hull too: e.g. a Rebel fighter has 10 hull in sector 1,
+  about 13 in sector 4). Easy enemies are one sector behind; sector-1 Easy Zoltan ships have no
+  Zoltan shield.
+- Enemies no longer focus your shields and weapons all the time: on Easy / Normal they mostly hit
+  random rooms. On Hard they sometimes go for key systems (shields, weapons, piloting when you
+  dodge a lot, oxygen when it's low...).
+- Scrap rewards follow the game's tables: Easy gives noticeably more, Hard less (sector 1-2 on Hard
+  pay the same).
+- Flagship: the Easy / Normal / Hard versions of the ship are used; stage 2 surge sends 4 / 6 / 7
+  drones; on Hard the flagship has 2 more crew.
+- A saved run continues on the difficulty it was started with.
+
 ## XMB hover music — copy EBOOT.PBP (PAK unchanged)
 
 - In the XMB, highlight the game: after a moment the title music plays (28 s, fades out at the

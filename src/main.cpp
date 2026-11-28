@@ -306,6 +306,8 @@ struct ShipViewer {
         runUi.mapOpen = false;
         runUi.wantNewRun = false;
         run.shipName = bp->name;
+        run.difficulty = settings ? settings->difficulty : game::Run::kNormal;
+        if (const char* e = getenv("FTLPSP_DIFFICULTY")) run.difficulty = atoi(e);  // tests
         run.start(bps, *events, text, &sim, runSeed++);
         if (const char* e = getenv("FTLPSP_LASTSTAND"))  // tests: start in sector 8
             if (atoi(e) != 0) run.devGotoFinal();
@@ -327,6 +329,7 @@ struct ShipViewer {
         if (enemyOk) {
             run.applyEnemyStatus(enemy);
             battle.start(&sim, &enemy, run.seed() * 977 + uint64_t(run.jumps), &bps);
+            battle.setDifficulty(run.difficulty);
             battle.setAi(0, autoplay);
             battle.setEnvironment(run.environment(), run.environmentTarget());
             battle.setPowerSurge(game::Battle::surgeForShip(enemyBp.name));
@@ -1063,8 +1066,10 @@ struct ShipViewer {
                         deleteSave();
                         if (run.won() && !run.devSkipped) {  // flagship destroyed: unlock chain, Crystal, achievements
                             profile.victory(run.shipName);
+                            // "Beat the boss on Easy / Normal". A win on a harder difficulty also
+                            // counts for the easier ones (UNVERIFIED: the original may not).
                             profile.award("ACH_WIN_EASY");
-                            profile.award("ACH_WIN_NORMAL");
+                            if (run.difficulty >= game::Run::kNormal) profile.award("ACH_WIN_NORMAL");
                             plat::log("run: victory with %s", run.shipName.c_str());
                         }
                     }
@@ -1127,7 +1132,7 @@ struct ShipViewer {
             if (eb) {
                 core::Rng grng(1234 + uint64_t(enemyCur) * 7919 + uint64_t(sector), 11);
                 // Flagship: as in the Last Stand, unscaled
-                enemyBp = eb->name.compare(0, 5, "BOSS_") == 0 ? *eb : game::generateEnemy(*eb, bps, sector, grng);
+                enemyBp = eb->name.compare(0, 5, "BOSS_") == 0 ? *eb : game::generateEnemy(*eb, bps, sector, grng, sandboxDifficulty());
                 if (eb->name.compare(0, 5, "BOSS_") == 0 && eb->name.size() > 5 && enemyBp.crewClasses.empty()) {
                     const int n = 12 - (eb->name[5] - '0');  // 11 / 10 / 9: no losses but the lost gunners
                     enemyBp.crewClasses.assign(size_t(n > 0 ? n : 0), "human");
@@ -1146,6 +1151,7 @@ struct ShipViewer {
             aim = Aim::None;
             if (ok && enemyOk) {
                 battle.start(&sim, &enemy, 1234 + uint64_t(enemyCur), &bps);
+                battle.setDifficulty(sandboxDifficulty());
                 battle.setAi(0, autoplay);
                 battle.setPowerSurge(game::Battle::surgeForShip(enemyBp.name));
                 preloadFightSounds();
@@ -1218,7 +1224,7 @@ struct ShipViewer {
         kCursorSpeed, kHintBar, kPowerBars, kControlsHelp, kDevTextures, kDevFonts,
         kDevFire, kDevBreach, kDevDamage, kDevReset, kDevNextEnemy, kDevPrevEnemy,
         kDevSector, kDevAutoplay, kDevRestart, kDevLastStand, kNewRun, kSandbox, kShipScreen, kOpenHangar, kDevOverlay, kSaveStations, kDevKillEnemy,
-        kOpenAchievements, kDevUnlockAll, kDevResetProfile, kMusicVolume, kSoundVolume, kMainMenu,
+        kOpenAchievements, kDevUnlockAll, kDevResetProfile, kMusicVolume, kSoundVolume, kMainMenu, kDifficulty,
         kHangarShip0 = 100,  // + player ship index
         kAchievement0 = 300, // + achievement index (info only)
     };
@@ -1428,6 +1434,15 @@ struct ShipViewer {
                 add(Item::Action, kDevResetProfile, "Reset unlocks and achievements");
                 break;
             case Page::Hangar:
+                add(Item::Choice, kDifficulty, "Difficulty: %s", game::Run::difficultyName(settings->difficulty));
+                {
+                    static const char* const kDiffNote[3] = {
+                        "Easy: 30 starting scrap, more scrap from rewards, weaker enemies (one sector behind).",
+                        "Normal: 10 starting scrap. The standard game.",
+                        "Hard: no starting scrap, less scrap from rewards, enemies get extra upgrades and aim "
+                        "at your key systems."};
+                    snprintf(out[n - 1].note, sizeof out[n - 1].note, "%s", kDiffNote[settings->difficulty]);
+                }
                 // By family in unlock-chain order, layouts A/B/C; locked ones dimmed with the hint.
                 for (int f = 0; f < game::Profile::familyCount(); ++f)
                     for (int l = 0; l < game::Profile::family(f).layouts && n < kMaxItems; ++l) {
@@ -1549,6 +1564,10 @@ struct ShipViewer {
             }
             case kPowerBars:
                 settings->selectPowerBars = !settings->selectPowerBars;
+                settings->save();
+                break;
+            case kDifficulty:
+                settings->difficulty = (settings->difficulty + (dir ? dir : 1) + 3) % 3;
                 settings->save();
                 break;
             case kDevKillEnemy:
@@ -2374,6 +2393,11 @@ struct ShipViewer {
         batch.rect(bx - 4, 9, bw + 8, 14, rgba(0, 0, 0, 170));
         batch.flush();
         icons->drawRich(*small, float(bx), 8, badge, rgba(120, 220, 255));
+    }
+
+    int sandboxDifficulty() const {
+        if (const char* e = getenv("FTLPSP_DIFFICULTY")) return atoi(e);
+        return settings ? settings->difficulty : game::Run::kNormal;
     }
 
     // ---- Backdrop: space background + planet behind the ships (docs/mechanics/events.md) ----
