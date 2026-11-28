@@ -59,6 +59,7 @@ public:
     bool canJump(int b) const;
     bool jump(int b);
     bool atExit() const { return cur_ >= 0 && beacons_[size_t(cur_)].exit; }
+    bool inNebula() const { return cur_ >= 0 && beacons_[size_t(cur_)].nebula; }  // sensors blind
     const std::string& sectorTitle() const { return sectorTitle_; }
     void waitForRescue();  // out of fuel: fleet advances, small fuel gain / random event
 
@@ -84,6 +85,10 @@ public:
     bool fighting() const { return phase_ == Phase::Combat || (phase_ == Phase::Event && inCombatDialog_); }
     const data::ShipBlueprint& enemyBlueprint() const { return enemyBp_; }
     void combatLoaded() { combatLoaded_ = true; }
+    // Event <status target="enemy"> limits of this beacon (call after the enemy ship is init()'d).
+    void applyEnemyStatus(Ship& enemy) const;
+    // Applies one <status> to a ship; returns the power cap set, -1 for clear / no such system.
+    static int applyStatus(Ship& ship, const data::EventStatus& st);
     // Called every frame during combat. Returns true if the combat ended (phase changed).
     bool tickCombat(float dt, Battle& battle, Ship& enemy);
     bool fleeTo(int b);  // jump away mid-combat (FTL charged)
@@ -181,6 +186,7 @@ private:
     float combatTime_ = 0;
     float outcomeDelay_ = 0;
     std::vector<StoreItem> store_;
+    std::vector<data::EventStatus> enemyStatus_;
 };
 
 }  // namespace game

@@ -111,7 +111,7 @@ Each milestone verified on **real hardware** before closing (emulator alone is n
 |---|---|---|
 | M0–M4 | done (HW verified) | |
 | M5 | code complete, desktop + PPSSPP verified, **awaiting HW** | mind control, crystal lockdown not implemented (docs/mechanics/combat.md) |
-| M6 | code complete except: `<status>` system limits, sensors/nebula effects, secret sector, quest polish | docs/mechanics/events.md |
+| M6 | code complete except: secret sector, quest polish, sensors level 3/4 displays | docs/mechanics/events.md, sensors.md |
 | M7 | in progress: ship screen (upgrades/cargo/crew rename), hangar list, save/continue (checkpoints, docs/formats/save.md), crew names | missing: unlocks, achievements, layout unlock rules, settings for audio |
 | M8–M10 | not started | |
 

@@ -121,8 +121,14 @@ private:
     float destroyedT_ = 0;  // seconds since the hull reached 0 (gibs drift apart)
     void drawGibs(const View& v) const;
 
+    std::vector<char> hidden_;  // per layout room index: no sensor vision (dark, crew/fires hidden)
+    bool hiddenRoom(int roomId) const;
+    bool hiddenTile(const Ship& ship, int tx, int ty) const;
+
 public:
     float destroyedTime() const { return destroyedT_; }
+    // Sensor vision (main.cpp computes the rule): one flag per layout room index; empty = all visible.
+    void setHiddenRooms(const std::vector<char>& h) { hidden_ = h; }
 };
 
 }  // namespace game

@@ -373,6 +373,7 @@ void Run::arrive() {
     pendingStore_ = false;
     encounter_ = nullptr;
     hostile_ = false;
+    enemyStatus_.clear();
     Beacon& b = beacons_[size_t(cur_)];
     if (overtaken(cur_)) {
         // Our own text (the original hardcodes this encounter).
@@ -682,19 +683,15 @@ void Run::enterEvent(int idx) {
             summary += buf;
         }
     }
-    for (const data::EventStatus& st : e.status) {  // player-side system limits at this beacon
-        if (st.target != "player") continue;  // enemy-side limits: TODO (applied when the enemy loads)
-        data::SystemId sid = data::systemFromName(st.system.c_str());
-        const SystemState* s = player_->system(sid);
-        if (!s) continue;
-        int cap = -1;
-        if (st.type == "limit") cap = st.amount;
-        else if (st.type == "divide") cap = st.amount > 0 ? s->capacity / st.amount : s->capacity;
-        else if (st.type == "loss") cap = s->capacity - st.amount;
-        if (st.type == "clear") player_->setPowerLimit(sid, -1);
-        else if (cap >= 0) {
-            player_->setPowerLimit(sid, cap < 0 ? 0 : cap);
-            snprintf(buf, sizeof buf, "  %s limited to %d", st.system.c_str(), cap < 0 ? 0 : cap);
+    for (const data::EventStatus& st : e.status) {  // system power limits at this beacon
+        if (st.target == "enemy") {  // applied when the enemy ship loads (applyEnemyStatus)
+            enemyStatus_.push_back(st);
+            continue;
+        }
+        if (st.target != "player") continue;
+        int cap = applyStatus(*player_, st);
+        if (cap >= 0) {
+            snprintf(buf, sizeof buf, "  %s limited to %d", st.system.c_str(), cap);
             summary += buf;
         }
     }
@@ -740,6 +737,31 @@ void Run::enterEvent(int idx) {
         choices_.push_back(v);
     }
     if (choices_.empty()) choices_.push_back(plainChoice("Continue."));
+}
+
+int Run::applyStatus(Ship& ship, const data::EventStatus& st) {
+    data::SystemId sid = data::systemFromName(st.system.c_str());
+    const SystemState* s = ship.system(sid);
+    if (!s) return -1;
+    if (st.type == "clear") {
+        ship.setPowerLimit(sid, -1);
+        return -1;
+    }
+    int cap = -1;
+    if (st.type == "limit") cap = st.amount;
+    else if (st.type == "divide") cap = st.amount > 0 ? s->capacity / st.amount : s->capacity;
+    else if (st.type == "loss") cap = s->capacity - st.amount;
+    else return -1;
+    if (cap < 0) cap = 0;
+    ship.setPowerLimit(sid, cap);
+    return cap;
+}
+
+void Run::applyEnemyStatus(Ship& enemy) const {
+    for (const data::EventStatus& st : enemyStatus_) {
+        int cap = applyStatus(enemy, st);
+        if (cap >= 0) plat::log("run: enemy %s limited to %d", st.system.c_str(), cap);
+    }
 }
 
 // Shows what a choice is known to cost / give: only for outcomes that are a single event

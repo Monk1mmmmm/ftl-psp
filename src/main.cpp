@@ -316,6 +316,7 @@ struct ShipViewer {
         fx.clear();
         wasDestroyed[1] = false;
         if (enemyOk) {
+            run.applyEnemyStatus(enemy);
             battle.start(&sim, &enemy, run.seed() * 977 + uint64_t(run.jumps), &bps);
             battle.setAi(0, autoplay);
             battle.setEnvironment(run.environment(), run.environmentTarget());
@@ -474,6 +475,43 @@ struct ShipViewer {
             if (fit < 1.0f) eview.scale *= fit;  // big enemies (bosses) shrink to fit the panel
             eview.ox = floorf(kEnemyPanelX + kEnemyPanelW / 2 - (x0 + x1) / 2 * eview.scale);
             eview.oy = floorf(kEnemyPanelY + kEnemyPanelH / 2 - (y0 + y1) / 2 * eview.scale);
+        }
+    }
+
+    // ---- Sensor vision (docs/mechanics/sensors.md; render only) ----
+    // Sensors level >= 1: all own rooms visible, else only rooms with own crew. Level >= 2: enemy
+    // interior visible, else only enemy rooms where our crew are. Nebula beacons blind sensors.
+    int sensorLevel() const {
+        if (runMode && run.active() && run.inNebula()) return 0;
+        const game::SystemState* s = sim.system(data::SYS_SENSORS);
+        if (!s) return 0;
+        int p = s->power < s->usable() ? s->power : s->usable();
+        return p > 0 ? p : 0;
+    }
+    static void hiddenRooms(const game::Ship& sh, std::vector<char>& out) {
+        const data::ShipLayout& L = sh.layout();
+        out.assign(size_t(L.roomCount), 1);
+        for (int c = 0; c < sh.crewCount(); ++c) {
+            const game::Crew& cr = sh.crew(c);
+            if (!cr.alive || cr.owner != 0) continue;
+            for (int i = 0; i < L.roomCount; ++i)
+                if (L.rooms[i].id == cr.room) out[size_t(i)] = 0;
+        }
+    }
+    std::vector<char> visTmp;
+    void updateVision() {
+        static const std::vector<char> kAll;
+        const int lvl = sensorLevel();
+        if (lvl >= 1) ship.setHiddenRooms(kAll);
+        else {
+            hiddenRooms(sim, visTmp);
+            ship.setHiddenRooms(visTmp);
+        }
+        if (!enemyOk) return;
+        if (lvl >= 2) enemyView.setHiddenRooms(kAll);
+        else {
+            hiddenRooms(enemy, visTmp);
+            enemyView.setHiddenRooms(visTmp);
         }
     }
 
@@ -900,6 +938,7 @@ struct ShipViewer {
         ship.setHoverRoom(h >= 0 && targets.items[h].kind == ui::TargetKind::Room ? targets.items[h].id : -1);
         if (h >= 0 && targets.items[h].kind == ui::TargetKind::Room) lastRoom = targets.items[h].id;
         ship.setHoverDoor(h >= 0 && targets.items[h].kind == ui::TargetKind::Door ? targets.items[h].id : -1);
+        if (ok) updateVision();
         if (!paused && ok) {
             t += 1.0f / 60.0f;
             sim.tick(1.0f / 60.0f);

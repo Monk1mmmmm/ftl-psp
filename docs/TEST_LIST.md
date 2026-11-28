@@ -2,6 +2,16 @@
 
 Newest first. Each item: commit, what to check. Copy `build/psp/EBOOT.PBP` (and `out/FTLPSP.PAK` when noted).
 
+## Sensors vision + enemy event limits — copy EBOOT.PBP
+
+- Sensors now matter (docs/mechanics/sensors.md): with sensors level 1 (Kestrel start) the enemy interior is dark —
+  you see rooms, doors and system icons (with damage colours) but not enemy crew, fires or breaches. Upgrade
+  sensors to 2 (Menu ▸ Ship) and the enemy interior shows. Rooms with your boarders are always visible.
+- Sensors damaged / unpowered (or a ship without sensors): your own rooms without crew go dark too.
+- Nebula beacons: sensors don't work (both ships dark except rooms with your crew).
+- Events that limit the enemy (e.g. Mantis freighter "weapons -2", engines disabled) now apply to the enemy ship.
+- Check: dark rooms readable; aiming at dark enemy rooms still works; no FPS drop.
+
 ## Save / continue + crew names — copy EBOOT.PBP (PAK unchanged)
 
 The game now writes `run.sav` next to EBOOT.PBP and resumes it on boot (format and checkpoints:

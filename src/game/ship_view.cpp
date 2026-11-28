@@ -158,6 +158,17 @@ const ShipView::RaceGfx* ShipView::race(const std::string& name) const {
     return &races_.back();
 }
 
+bool ShipView::hiddenRoom(int roomId) const {
+    if (hidden_.empty()) return false;
+    for (int i = 0; i < layout_.roomCount && i < int(hidden_.size()); ++i)
+        if (layout_.rooms[i].id == roomId) return hidden_[size_t(i)] != 0;
+    return false;
+}
+
+bool ShipView::hiddenTile(const Ship& ship, int tx, int ty) const {
+    return !hidden_.empty() && hiddenRoom(ship.roomAtPoint((tx + 0.5f) * data::kTile, (ty + 0.5f) * data::kTile));
+}
+
 void ShipView::drawTileAnims(const View& v, const Ship& ship) const {
     struct Fx {
         const char* anim;
@@ -182,7 +193,7 @@ void ShipView::drawTileAnims(const View& v, const Ship& ship) const {
         for (int ty = y0; ty < y1 && n < 96; ++ty)
             for (int tx = x0; tx < x1 && n < 96; ++tx) {
                 const TileState* ts = ship.tile(tx, ty);
-                if (!ts || (fx.fire ? ts->fire : ts->breach) <= 0) continue;
+                if (!ts || (fx.fire ? ts->fire : ts->breach) <= 0 || hiddenTile(ship, tx, ty)) continue;
                 float cx = v.sx(gx + (tx + 0.5f) * data::kTile), cy = v.sy(gy + (ty + 0.5f) * data::kTile);
                 float w = fu * k, h = fv * k;
                 uint32_t tint = 0xFFFFFFFF;
@@ -205,7 +216,7 @@ void ShipView::drawTileAnims(const View& v, const Ship& ship) const {
         for (int ty = y0; ty < y1 && n < 96; ++ty)
             for (int tx = x0; tx < x1 && n < 96; ++tx) {
                 const TileState* ts = ship.tile(tx, ty);
-                if (!ts || ts->fire <= 0) continue;
+                if (!ts || ts->fire <= 0 || hiddenTile(ship, tx, ty)) continue;
                 float ph = fmodf(animClock_ * 0.8f + float((tx * 7 + ty * 3) % 10) / 10.0f, 1.0f);  // 0..1 life
                 int frame = int(ph * frames) % frames;
                 float cx = v.sx(gx + (tx + 0.5f) * data::kTile), cy = v.sy(gy + (ty + 0.5f) * data::kTile) - ph * 10.0f * k;
@@ -397,7 +408,7 @@ void ShipView::draw(const View& v, gfx::QuadBatch& qb, const Ship& ship) const {
     for (int i = 0; i < layout_.roomCount; ++i) {
         const data::Room& r = layout_.rooms[i];
         float o2 = ship.roomOxygen(r.id);
-        if (o2 >= 99.0f) continue;
+        if (o2 >= 99.0f || (i < int(hidden_.size()) && hidden_[size_t(i)])) continue;
         int a = int((100.0f - o2) * 1.6f);
         if (a > 160) a = 160;
         float x = v.sx(gx + r.x * data::kTile), y = v.sy(gy + r.y * data::kTile);
@@ -417,6 +428,14 @@ void ShipView::draw(const View& v, gfx::QuadBatch& qb, const Ship& ship) const {
         const data::Room& r = layout_.rooms[i];
         drawTex(roomGfx_[i].interior, v, gx + r.x * data::kTile, gy + r.y * data::kTile);
     }
+    // No sensor vision: rooms go dark (walls, doors and system icons stay visible).
+    for (int i = 0; i < layout_.roomCount && i < int(hidden_.size()); ++i) {
+        if (!hidden_[size_t(i)]) continue;
+        const data::Room& r = layout_.rooms[i];
+        float x = v.sx(gx + r.x * data::kTile), y = v.sy(gy + r.y * data::kTile);
+        qb.rect(int(lroundf(x)), int(lroundf(y)), int(lroundf(r.w * T)), int(lroundf(r.h * T)), rgba(28, 32, 40, 225));
+    }
+    qb.flush();
 
     // Walls: room outlines.
     const int wall = v.scale >= 0.7f ? 2 : 1;
@@ -505,7 +524,7 @@ void ShipView::draw(const View& v, gfx::QuadBatch& qb, const Ship& ship) const {
     const float k = v.scale >= 0.7f ? 2.0f : 1.0f;
     for (int i = 0; i < ship.crewCount(); ++i) {
         const Crew& c = ship.crew(i);
-        if (!c.alive) continue;
+        if (!c.alive || hiddenRoom(c.room)) continue;
         static const std::string kFemale = "female";
         const RaceGfx* rg = race(c.female ? kFemale : c.race);
         const bool busy = c.manning || c.fighting || (c.working && !c.moving);
@@ -540,7 +559,7 @@ void ShipView::draw(const View& v, gfx::QuadBatch& qb, const Ship& ship) const {
     }
     // Internal drones (repair / anti-personnel): small marker in their room (art TODO).
     for (const DroneState& d : ship.drones()) {
-        if (!d.deployed || !d.powered || d.room < 0) continue;
+        if (!d.deployed || !d.powered || d.room < 0 || hiddenRoom(d.room)) continue;
         const data::Room* r = layout_.room(d.room);
         if (!r) continue;
         int x = int(v.sx(gx + (r->x + r->w * 0.5f) * data::kTile)), y = int(v.sy(gy + (r->y + r->h * 0.5f) * data::kTile));
