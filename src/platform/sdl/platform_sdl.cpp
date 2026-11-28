@@ -8,6 +8,8 @@
 //   SDL_VIDEODRIVER=dummy  headless (software renderer, straight-alpha fallback)
 #include <SDL.h>
 #include <fenv.h>
+#include <sys/stat.h>
+#include <sys/types.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -326,6 +328,81 @@ void drawSprites(TexHandle t, const Sprite* s, int n, bool linear) {
         SDL_FRect dst{sp.x + (sp.w - w) / 2, sp.y + (sp.h - h) / 2, w, h};
         SDL_RenderCopyExF(g_ren, tex, &src, &dst, 90.0 * sp.rot + double(sp.angle) * 57.29577951, nullptr, sp.flipX ? SDL_FLIP_HORIZONTAL : SDL_FLIP_NONE);
     }
+}
+
+// ---- Audio (SDL callback thread). FTLPSP_AUDIO=0 disables it. ----
+namespace {
+SDL_AudioDeviceID g_adev = 0;
+AudioMixFn g_mix = nullptr;
+void* g_mixUser = nullptr;
+void sdlAudio(void*, Uint8* stream, int len) { g_mix(reinterpret_cast<int16_t*>(stream), len / 4, g_mixUser); }
+}  // namespace
+
+bool audioStart(AudioMixFn mix, void* user) {
+    if (g_adev || !mix) return false;
+    if (const char* e = getenv("FTLPSP_AUDIO"))
+        if (atoi(e) == 0) return false;
+    if (SDL_InitSubSystem(SDL_INIT_AUDIO) != 0) {
+        log("audio: %s", SDL_GetError());
+        return false;
+    }
+    g_mix = mix;
+    g_mixUser = user;
+    SDL_AudioSpec want{}, have{};
+    want.freq = kAudioRate;
+    want.format = AUDIO_S16SYS;
+    want.channels = 2;
+    want.samples = 1024;
+    want.callback = sdlAudio;
+    g_adev = SDL_OpenAudioDevice(nullptr, 0, &want, &have, 0);
+    if (!g_adev) {
+        log("audio: %s", SDL_GetError());
+        return false;
+    }
+    SDL_PauseAudioDevice(g_adev, 0);
+    return true;
+}
+
+void audioStop() {
+    if (!g_adev) return;
+    SDL_CloseAudioDevice(g_adev);
+    g_adev = 0;
+}
+
+namespace {
+struct ThreadArgs {
+    ThreadFn fn;
+    void* user;
+};
+int sdlThread(void* p) {
+    ThreadArgs* a = static_cast<ThreadArgs*>(p);
+    SDL_SetThreadPriority(SDL_THREAD_PRIORITY_LOW);  // applies to the calling (new) thread
+    a->fn(a->user);
+    delete a;
+    return 0;
+}
+}  // namespace
+
+uintptr_t threadStart(ThreadFn fn, void* user, int, const char* name) {
+    ThreadArgs* a = new ThreadArgs{fn, user};
+    SDL_Thread* t = SDL_CreateThread(sdlThread, name, a);
+    if (!t) {
+        delete a;
+        return 0;
+    }
+    return reinterpret_cast<uintptr_t>(t);
+}
+
+void threadJoin(uintptr_t t) {
+    if (t) SDL_WaitThread(reinterpret_cast<SDL_Thread*>(t), nullptr);
+}
+
+void sleepMs(int ms) { SDL_Delay(Uint32(ms)); }
+
+bool makeDir(const char* path) {
+    struct stat st;
+    if (stat(path, &st) == 0) return true;
+    return mkdir(path, 0777) == 0;
 }
 
 uint32_t freeMemBytes() { return 0; }

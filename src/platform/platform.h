@@ -71,6 +71,23 @@ struct Sprite {
 };
 void drawSprites(TexHandle t, const Sprite* s, int n, bool linear);
 
+// ---- Audio ----
+// Output is 44100 Hz interleaved stereo int16. `mix` is called on the audio thread and must
+// fill `frames` frames (it must not allocate, lock or do I/O on the game's behalf). False if
+// there is no audio device (the game runs silent).
+constexpr int kAudioRate = 44100;
+using AudioMixFn = void (*)(int16_t* out, int frames, void* user);
+bool audioStart(AudioMixFn mix, void* user);
+void audioStop();
+
+// ---- Threads (background loading) ----
+// Low priority: on the PSP it only runs while the main thread waits (vsync). Returns 0 on failure.
+using ThreadFn = void (*)(void* user);
+uintptr_t threadStart(ThreadFn fn, void* user, int stackKB, const char* name);
+void threadJoin(uintptr_t t);
+void sleepMs(int ms);
+bool makeDir(const char* path);  // true if it exists afterwards
+
 // Free user memory in bytes (0 if unknown).
 uint32_t freeMemBytes();
 

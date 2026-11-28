@@ -19,6 +19,7 @@
 #include <string>
 
 #include "core/pak.h"
+#include "audio/audio.h"
 #include "data/achievements.h"
 #include "data/anims.h"
 #include "data/blueprints.h"
@@ -329,6 +330,7 @@ struct ShipViewer {
             if (!run.environment().empty()) plat::log("run: hazard %s", run.environment().c_str());
         }
         run.combatLoaded();
+        if (enemyOk) preloadFightSounds();
         plat::log("run: combat vs %s (%s)", enemyBp.name.c_str(), enemyOk ? "ok" : "LOAD FAILED");
     }
 
@@ -588,15 +590,27 @@ struct ShipViewer {
     }
 
     void collectFx() {
-        for (const game::Battle::Event& e : battle.events()) {
-            if (e.kind == game::Battle::Event::HullHit) spawnFx(e.side, e.gx, e.gy, explosionFor(e.bp, fxRand(3)));
-            else if (e.kind == game::Battle::Event::ShieldHit) spawnFx(e.side, e.gx, e.gy, nullptr);
+        using E = game::Battle::Event;
+        for (const E& e : battle.events()) {
+            if (e.kind == E::HullHit) spawnFx(e.side, e.gx, e.gy, explosionFor(e.bp, fxRand(3)));
+            else if (e.kind == E::ShieldHit) spawnFx(e.side, e.gx, e.gy, nullptr);
+            // Sounds: weapon launch at the shooter, hits / misses at the target (player left, enemy right).
+            if (!audio || !e.bp) continue;
+            const float pan = e.side == 0 ? -0.4f : 0.5f;
+            if (e.kind == E::Fired) audio->playOne(e.bp->launchSounds, pan);
+            else if (e.kind == E::HullHit) audio->playOne(e.bp->hitShipSounds, pan);
+            else if (e.kind == E::ShieldHit) audio->playOne(e.bp->hitShieldSounds, pan);
+            else if (e.kind == E::Miss) audio->playOne(e.bp->missSounds, pan);
         }
         // Ship destroyed: a chain of big explosions over its rooms (then ShipView shows the gibs).
         for (int s = 0; s < 2; ++s) {
             game::Ship& sh = s ? enemy : sim;
             if (s == 1 && !enemyOk) continue;
             bool d = sh.destroyed();
+            if (d && !wasDestroyed[s]) {
+                sfx(fxRand(2) ? "explosion1" : "explosion3", s == 0 ? -0.4f : 0.5f);
+                sfx("explosion2", s == 0 ? -0.4f : 0.5f);
+            }
             if (d && !wasDestroyed[s])
                 for (int k = 0; k < 8; ++k) {
                     float x, y;
@@ -786,6 +800,7 @@ struct ShipViewer {
                         break;
                     case Aim::Teleport: {
                         int n = battle.teleportSend(0, c.a);
+                        if (n) sfx("teleport");
                         char m[48];
                         snprintf(m, sizeof m, n ? "Teleported %d crew" : "Teleport failed", n);
                         say(m);
@@ -798,6 +813,7 @@ struct ShipViewer {
                 break;
             case ui::Cmd::ToggleAutofire:
                 sim.setAutofire(!sim.autofire());
+                sfx(sim.autofire() ? "autofireOn" : "autofireOff");
                 say(sim.autofire() ? "Autofire ON" : "Autofire OFF");
                 break;
             case ui::Cmd::ToggleDrone: {
@@ -811,10 +827,12 @@ struct ShipViewer {
             case ui::Cmd::Cloak:
                 if (!sim.system(data::SYS_CLOAKING)) say("No cloaking system");
                 else if (!sim.activateCloak()) say("Cloak not ready");
+                else sfx("cloak");
                 break;
             case ui::Cmd::Battery:
                 if (!sim.system(data::SYS_BATTERY)) say("No backup battery");
                 else if (!sim.activateBattery()) say("Battery not ready");
+                else sfx("batteryStart");
                 break;
             case ui::Cmd::Hack:
                 if (!sim.system(data::SYS_HACKING)) say("No hacking system");
@@ -836,7 +854,7 @@ struct ShipViewer {
                     aim = Aim::Teleport;
                     say("Teleport: pick an enemy room");
                 } else if (battle.crewAway(0) > 0) {
-                    battle.teleportRecall(0);
+                    if (battle.teleportRecall(0) > 0) sfx("teleport");
                     say("Crew recalled");
                 } else {
                     say("Move crew into the teleporter room first");
@@ -881,11 +899,20 @@ struct ShipViewer {
                 }
                 break;
             }
-            case ui::Cmd::ToggleDoor: sim.toggleDoor(c.a); break;
-            case ui::Cmd::OpenAllDoors: sim.setAllDoors(true); break;
-            case ui::Cmd::CloseAllDoors: sim.setAllDoors(false); break;
-            case ui::Cmd::PowerUp: sim.powerUp(data::SystemId(c.a)); break;
-            case ui::Cmd::PowerDown: sim.powerDown(data::SystemId(c.a)); break;
+            case ui::Cmd::ToggleDoor:
+                sim.toggleDoor(c.a);
+                sfx(sim.doorOpen(c.a) ? "doorOpen" : "doorClose");
+                break;
+            case ui::Cmd::OpenAllDoors:
+                sim.setAllDoors(true);
+                sfx("doorOpen");
+                break;
+            case ui::Cmd::CloseAllDoors:
+                sim.setAllDoors(false);
+                sfx("doorClose");
+                break;
+            case ui::Cmd::PowerUp: sfx(sim.powerUp(data::SystemId(c.a)) ? "powerUpSystem" : "powerUpFail"); break;
+            case ui::Cmd::PowerDown: sfx(sim.powerDown(data::SystemId(c.a)) ? "powerDownSystem" : "powerUpFail"); break;
             default: break;  // other commands need the sim (M4+)
         }
     }
@@ -893,6 +920,7 @@ struct ShipViewer {
     void update() {
         const int n = int(bps.playerShips().size());
         if (n == 0) return;
+        tickAudio(1.0f / 60.0f);
         // Dev: Select + L/R = previous/next ship.
         if (in.held & plat::BTN_SELECT) {
             if (in.pressed & plat::BTN_R) cur = (cur + 1) % n;
@@ -1069,10 +1097,55 @@ struct ShipViewer {
         kCursorSpeed, kHintBar, kPowerBars, kControlsHelp, kDevTextures, kDevFonts,
         kDevFire, kDevBreach, kDevDamage, kDevReset, kDevNextEnemy, kDevPrevEnemy,
         kDevSector, kDevAutoplay, kDevRestart, kNewRun, kSandbox, kShipScreen, kOpenHangar, kDevOverlay, kSaveStations, kDevKillEnemy,
-        kOpenAchievements, kDevUnlockAll, kDevResetProfile,
+        kOpenAchievements, kDevUnlockAll, kDevResetProfile, kMusicVolume, kSoundVolume,
         kHangarShip0 = 100,  // + player ship index
         kAchievement0 = 300, // + achievement index (info only)
     };
+
+    // ---- Audio (audio/audio.h): sounds by sounds.xml name, sector music ----
+    audio::Audio* audio = nullptr;
+    void sfx(const char* name, float pan = 0) {
+        if (audio) audio->play(name, pan);
+    }
+    std::string musicKey;  // sector the current track was picked for
+    int lastJumps = -1, lastSector = -1;
+    bool lastFtlReady = false;
+    void tickAudio(float dt) {
+        if (!audio) return;
+        audio->tick(dt);
+        if (settings) audio->setVolumes(settings->musicVolume, settings->soundVolume);
+        // Music: a random track of the sector's <trackList> (sandbox: the first civilian one).
+        char key[96];
+        if (runMode && run.active()) snprintf(key, sizeof key, "%s#%d", run.sectorName().c_str(), run.sector);
+        else snprintf(key, sizeof key, "sandbox");
+        if (musicKey != key) {
+            musicKey = key;
+            std::string tr = "civilian";
+            if (runMode && run.active() && events)
+                if (const data::SectorDesc* d = events->sector(run.sectorName().c_str()))
+                    if (!d->tracks.empty()) tr = d->tracks[size_t(fxRand(int(d->tracks.size())))];
+            audio->playTrack(tr);
+        }
+        audio->setBattle(enemyOk && !enemy.destroyed() && battle.result() == game::Battle::Result::None);
+        if (runMode && run.active()) {
+            if (lastJumps >= 0 && (run.jumps != lastJumps || run.sector != lastSector)) sfx("jumpLeave");
+            lastJumps = run.jumps;
+            lastSector = run.sector;
+        }
+        const bool ready = enemyOk && sim.ftlReady();
+        if (ready && !lastFtlReady) sfx("jumpReady");
+        lastFtlReady = ready;
+    }
+    // Weapon sounds of a fight decoded up front (first play would decode mid-fight).
+    void preloadFightSounds() {
+        if (!audio) return;
+        for (const game::Ship* s : {static_cast<const game::Ship*>(&sim), static_cast<const game::Ship*>(&enemy)})
+            for (const game::WeaponState& w : s->weapons()) {
+                if (!w.bp) continue;
+                for (const auto* l : {&w.bp->launchSounds, &w.bp->hitShipSounds, &w.bp->hitShieldSounds, &w.bp->missSounds})
+                    for (const std::string& n : *l) audio->preload(n);
+            }
+    }
 
     // ---- Profile: unlocks + achievements (game/profile.h) ----
     game::Profile profile;
@@ -1148,6 +1221,7 @@ struct ShipViewer {
                          char('A' + game::Profile::layoutOf(nt.id)));
             }
             say(m, 3.5f);
+            sfx(nt.kind == game::Profile::Note::Achievement ? "achievement" : "unlock");
         }
         profileSaveT -= dt;
         if (profile.dirty && profileSaveT <= 0) {
@@ -1186,9 +1260,15 @@ struct ShipViewer {
                 add(Item::Sub, kOpenHelp, "Controls help");
                 add(Item::Sub, kOpenDev, "Developer");
                 break;
-            case Page::Settings:
+            case Page::Settings: {
                 add(Item::Sub, kOpenSettingsControls, "Controls");
+                char v[8];
+                snprintf(v, sizeof v, "%d", settings->musicVolume);
+                add(Item::Choice, kMusicVolume, "Music volume: %s", v);
+                snprintf(v, sizeof v, "%d", settings->soundVolume);
+                add(Item::Choice, kSoundVolume, "Sound volume: %s", v);
                 break;
+            }
             case Page::SettingsControls:
                 add(Item::Choice, kCursorSpeed, "Cursor speed: %s", kSpeed[settings->cursorSpeed]);
                 add(Item::Toggle, kHintBar, "Hint bar: %s", settings->showHints ? "On" : "Off");
@@ -1328,6 +1408,14 @@ struct ShipViewer {
                 settings->showHints = !settings->showHints;
                 settings->save();
                 break;
+            case kMusicVolume:
+            case kSoundVolume: {
+                int& v = it.id == kMusicVolume ? settings->musicVolume : settings->soundVolume;
+                v = (v + (dir ? dir : 1) + 11) % 11;  // 0..10, wraps
+                settings->save();
+                if (it.id == kSoundVolume) sfx("powerUpSystem");  // sample at the new volume
+                break;
+            }
             case kPowerBars:
                 settings->selectPowerBars = !settings->selectPowerBars;
                 settings->save();
@@ -2199,6 +2287,9 @@ struct ShipViewer {
                                 unsigned(plat::freeMemBytes() / 1024), unsigned(fps), ok ? "" : "LOAD FAILED");
         }
         if (dbg) gfx::debugTextf(batch, 250, 3, rgba(120, 125, 140), 1, "%s", lastCmd);
+        if (dbg && audio)
+            gfx::debugTextf(batch, 4, 24, white, 1, "AUDIO %d%% CPU  %d VOICES  SFX %uKB  %s", int(audio->mixLoad() * 100),
+                            audio->voices(), unsigned(audio->cacheBytes() / 1024), audio->track().c_str());
         batch.flush();
         const bool overlay = runMode && runUi.active(run);
         if (!menuOpen && !overlay) drawResultAndToast();
@@ -2363,6 +2454,15 @@ int main(int, char**) {
     if (const char* e = getenv("FTLPSP_NOSAVE")) sv.saveEnabled = atoi(e) == 0;
     sv.achDb = &achievements;
     sv.loadProfile();
+    static audio::Audio sound;
+    {
+        char pakPath[256];
+        snprintf(pakPath, sizeof pakPath, "%sFTLPSP.PAK", plat::dataDir());
+        if (sound.init(pak, pakPath)) {
+            sv.audio = &sound;
+            sv.runUi.audio = &sound;
+        }
+    }
     plat::log("after events: free %u KB", unsigned(plat::freeMemBytes() / 1024));
     // Dev/test hooks (desktop automation; harmless on PSP where getenv returns null).
     if (const char* e = getenv("FTLPSP_AUTOPLAY")) sv.autoplay = atoi(e) != 0;
@@ -2432,10 +2532,13 @@ int main(int, char**) {
             fps = frames;
             frames = 0;
             fpsT0 = now;
+            static int fpsLog = 0;
+            if (++fpsLog % 10 == 0) plat::log("perf: %u fps, free %u KB", unsigned(fps), unsigned(plat::freeMemBytes() / 1024));
         }
     }
     gfx::freeTexture(tv.tex);
     sv.cache.clear();
+    sound.shutdown();
     plat::shutdown();
     return 0;
 }

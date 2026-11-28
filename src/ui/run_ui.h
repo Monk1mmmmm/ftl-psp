@@ -1,6 +1,7 @@
 // Run overlays (M6): star map, event dialog, store, sector select, game over.
 // PSP-native layouts at 480x272; text via the game's bitmap fonts. Controls: docs/controls.md.
 #pragma once
+#include "audio/audio.h"
 #include "game/run.h"
 #include "gfx/button_icons.h"
 #include "gfx/debug_text.h"
@@ -19,6 +20,7 @@ public:
     gfx::Font* small = nullptr;  // 8
     gfx::ButtonIcons* icons = nullptr;
     gfx::TextureCache* tc = nullptr;
+    audio::Audio* audio = nullptr;  // UI sounds (store, upgrades); may be null
 
     // Resource art from the game (statusUI counter boxes). kind: 0 scrap, 1 fuel, 2 missiles, 3 drone parts.
     // Box with the value printed in its right part (FTL top-bar style); returns width.

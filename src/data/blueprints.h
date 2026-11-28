@@ -56,6 +56,8 @@ struct WeaponBlueprint {
     bool lockdown = false;
     bool droneTargetable = false;
     int cost = 0, rarity = 0;
+    // Sound names (data/sounds.xml); one is picked at random per event.
+    std::vector<std::string> launchSounds, hitShipSounds, hitShieldSounds, missSounds;
 };
 
 // Purchasable things without a richer struct: crew races, augments, systems.

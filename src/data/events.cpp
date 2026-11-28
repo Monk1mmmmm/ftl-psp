@@ -181,6 +181,9 @@ void EventDb::addDocument(const core::XmlNode* root) {
                     d.shortId = str(nm->attr("short"));
                 }
             d.startEvent = str(n->childText("startEvent"));
+            if (const core::XmlNode* tl = n->first("trackList"))
+                for (const core::XmlNode* t = tl->first("track"); t; t = t->nextNamed("track"))
+                    if (t->text && *t->text) d.tracks.push_back(t->text);
             for (const core::XmlNode* e = n->first("event"); e; e = e->nextNamed("event")) {
                 SectorEventCount c;
                 c.name = str(e->attr("name"));

@@ -132,8 +132,10 @@ void testCombat() {
         f.addWeapon(f.a, &laser);
         f.a.setWeaponTarget(0, 1);
         float shieldF = 1, inTime = 0, t = 0;
-        bool sawShot = false;
-        for (int i = 0; i < 60 * 8 && f.battle.events().empty(); ++i) {
+        bool sawShot = false, sawFired = false;
+        game::Battle::Event hit{};
+        bool gotHit = false;
+        for (int i = 0; i < 60 * 8 && !gotHit; ++i) {
             f.a.tick(1.0f / 60);
             f.b.tick(1.0f / 60);
             f.battle.tick(1.0f / 60);
@@ -143,13 +145,21 @@ void testCombat() {
                 inTime = p.outTime + p.inTime;
                 t = p.t;
             }
+            for (const game::Battle::Event& e : f.battle.events()) {
+                sawFired |= e.kind == game::Battle::Event::Fired && e.side == 0;
+                if (e.kind == game::Battle::Event::ShieldHit) {
+                    hit = e;
+                    gotHit = true;
+                }
+            }
+            f.battle.events().clear();
         }
-        CCHECK(sawShot);
+        CCHECK(sawShot && sawFired);
         CCHECK(shieldF < 0.9f);
         CCHECK(t < inTime);  // blocked before reaching the room
-        CCHECK(!f.battle.events().empty() && f.battle.events()[0].kind == game::Battle::Event::ShieldHit);
-        if (!f.battle.events().empty()) {
-            const game::Battle::Event& e = f.battle.events()[0];
+        CCHECK(gotHit);
+        if (gotHit) {
+            const game::Battle::Event& e = hit;
             // Room bounds 8x2 tiles: centre (140, 35).
             const float u = (e.gx - 140.0f) / 200.0f, v = (e.gy - 35.0f) / 100.0f;
             CCHECK(fabsf(u * u + v * v - 1.0f) < 0.02f);

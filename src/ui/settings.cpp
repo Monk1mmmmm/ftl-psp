@@ -27,6 +27,8 @@ bool Settings::load() {
         else if (!strcmp(line, "show_hints")) showHints = v != 0;
         else if (!strcmp(line, "select_power_bars")) selectPowerBars = v != 0;
         else if (!strcmp(line, "debug_overlay")) debugOverlay = v != 0;
+        else if (!strcmp(line, "music_volume")) musicVolume = v < 0 ? 0 : v > 10 ? 10 : v;
+        else if (!strcmp(line, "sound_volume")) soundVolume = v < 0 ? 0 : v > 10 ? 10 : v;
     }
     fclose(f);
     return true;
@@ -40,8 +42,8 @@ bool Settings::save() const {
         plat::log("settings: cannot write %s", p);
         return false;
     }
-    fprintf(f, "cursor_speed=%d\nshow_hints=%d\nselect_power_bars=%d\ndebug_overlay=%d\n", cursorSpeed, showHints ? 1 : 0,
-            selectPowerBars ? 1 : 0, debugOverlay ? 1 : 0);
+    fprintf(f, "cursor_speed=%d\nshow_hints=%d\nselect_power_bars=%d\ndebug_overlay=%d\nmusic_volume=%d\nsound_volume=%d\n",
+            cursorSpeed, showHints ? 1 : 0, selectPowerBars ? 1 : 0, debugOverlay ? 1 : 0, musicVolume, soundVolume);
     fclose(f);
     return true;
 }

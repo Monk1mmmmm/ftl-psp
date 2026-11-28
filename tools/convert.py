@@ -130,6 +130,7 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--jobs", type=int, default=os.cpu_count() or 1)
     ap.add_argument("--preview", help="write decoded textures as PNG here for inspection")
     ap.add_argument("--only", help="glob: only include matching entries (debug)")
+    ap.add_argument("--no-music", action="store_true", help="leave out the music (~130 MB)")
     a = ap.parse_args(argv)
 
     t0 = time.time()
@@ -158,8 +159,14 @@ def main(argv: list[str]) -> int:
             w.add(n, pak.TYPE_FONT, fnt, compress=True)
             for i, tex in enumerate(pages):
                 w.add(f"{n}#{i}", pak.TYPE_TEX, tex, compress=True)
+        elif n.startswith("audio/waves/") and (n.endswith(".ogg") or n.endswith(".wav")):
+            # Sound effects: Ogg Vorbis kept as is (decoded by the engine on load); WAV zlib-packed.
+            w.add(n, pak.TYPE_SOUND, dat.read(e), compress=n.endswith(".wav"))
+        elif n.startswith("audio/music/") and n.endswith(".ogg") and not a.no_music:
+            # Music: stored uncompressed so the engine can stream it straight from the PAK file.
+            w.add(n, pak.TYPE_MUSIC, dat.read(e), compress=False)
         else:
-            report["skipped"].append(n)  # audio etc.: later milestones
+            report["skipped"].append(n)
 
     with ProcessPoolExecutor(max_workers=a.jobs, initializer=_init_worker, initargs=(a.ftl_dat,)) as ex:
         for i, (name, payload, info, err) in enumerate(ex.map(_convert_image, img_jobs, chunksize=8)):
@@ -194,7 +201,7 @@ def main(argv: list[str]) -> int:
     print(f"wrote {a.out}: {s['entries']} entries, {s['pak_bytes'] / 1048576:.1f} MB in {s['seconds']} s")
     for k, v in s["textures_by_psm"].items():
         print(f"  {k:5s} {v['count']:5d} textures {v['kb']:7d} KB (uncompressed)")
-    print(f"  skipped {len(report['skipped'])} (audio etc.), errors {len(report['errors'])}")
+    print(f"  skipped {len(report['skipped'])}, errors {len(report['errors'])}")
     for e in report["errors"][:20]:
         print(f"  ERROR {e['name']}: {e['error']}")
     print(f"report: {rep_path}")

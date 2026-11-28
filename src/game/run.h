@@ -74,6 +74,7 @@ public:
     bool atExit() const { return cur_ >= 0 && beacons_[size_t(cur_)].exit; }
     bool inNebula() const { return cur_ >= 0 && beacons_[size_t(cur_)].nebula; }  // sensors blind
     const std::string& sectorTitle() const { return sectorTitle_; }
+    const std::string& sectorName() const { return sectorName_; }  // sectorDescription name
     void waitForRescue();  // out of fuel: fleet advances, small fuel gain / random event
 
     // ---- Event dialog ----

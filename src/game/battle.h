@@ -84,8 +84,8 @@ public:
 
     // Events since the last clear (HUD flashes / sounds later).
     struct Event {
-        enum Kind { ShieldHit, HullHit, Miss, ShotDown, Boarded } kind;
-        int side;  // ship that was targeted
+        enum Kind { ShieldHit, HullHit, Miss, ShotDown, Boarded, Fired } kind;
+        int side;  // ship that was targeted (Fired: the shooter)
         int room;
         float gx = 0, gy = 0;  // impact point in the target ship's grid px
         const data::WeaponBlueprint* bp = nullptr;

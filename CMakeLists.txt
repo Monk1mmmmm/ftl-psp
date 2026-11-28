@@ -39,7 +39,12 @@ set(GAME_SRC
   src/ui/power_hud.cpp
   src/ui/run_ui.cpp
   src/gfx/button_icons.cpp
+  src/audio/audio.cpp
+  src/third_party/stb_vorbis.c
 )
+# Third-party Ogg Vorbis decoder (public domain): quiet, optimized, not sanitized.
+set_source_files_properties(src/third_party/stb_vorbis.c PROPERTIES
+  COMPILE_OPTIONS "-w;-O2;-DSTB_VORBIS_NO_PUSHDATA_API;-fno-sanitize=all")
 
 if(PSP)
   add_executable(ftlpsp ${GAME_SRC} src/platform/psp/platform_psp.cpp)

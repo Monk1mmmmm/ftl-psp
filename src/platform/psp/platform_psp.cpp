@@ -1,5 +1,6 @@
 #include "platform/platform.h"
 
+#include <pspaudio.h>
 #include <pspctrl.h>
 #include <pspdisplay.h>
 #include <pspgu.h>
@@ -308,6 +309,101 @@ void drawSprites(TexHandle t, const Sprite* s, int n, bool linear) {
         }
         sceGuDrawArray(GU_TRIANGLES, fmt, k, nullptr, v);
     }
+}
+
+// ---- Audio: one hardware channel fed by a high-priority thread (double buffered). ----
+namespace {
+constexpr int kAudioFrames = 1024;
+AudioMixFn g_mix = nullptr;
+void* g_mixUser = nullptr;
+volatile bool g_audioRun = false;
+SceUID g_audioThread = -1;
+int g_audioCh = -1;
+alignas(64) int16_t g_abuf[2][kAudioFrames * 2];
+
+int audioThread(SceSize, void*) {
+    int cur = 0;
+    while (g_audioRun) {
+        g_mix(g_abuf[cur], kAudioFrames, g_mixUser);
+        sceAudioOutputBlocking(g_audioCh, PSP_AUDIO_VOLUME_MAX, g_abuf[cur]);
+        cur ^= 1;
+    }
+    return 0;
+}
+}  // namespace
+
+bool audioStart(AudioMixFn mix, void* user) {
+    if (g_audioRun || !mix) return false;
+    g_audioCh = sceAudioChReserve(PSP_AUDIO_NEXT_CHANNEL, kAudioFrames, PSP_AUDIO_FORMAT_STEREO);
+    if (g_audioCh < 0) {
+        log("audio: no channel (%d)", g_audioCh);
+        return false;
+    }
+    g_mix = mix;
+    g_mixUser = user;
+    g_audioRun = true;
+    // Priority above the main thread (0x20) so output never starves; 96 KB stack for the
+    // Vorbis decoder's temporary buffers (alloca).
+    g_audioThread = sceKernelCreateThread("audio", audioThread, 0x12, 96 * 1024, THREAD_ATTR_USER, nullptr);
+    if (g_audioThread < 0 || sceKernelStartThread(g_audioThread, 0, nullptr) < 0) {
+        log("audio: thread failed (%d)", int(g_audioThread));
+        g_audioRun = false;
+        sceAudioChRelease(g_audioCh);
+        g_audioCh = -1;
+        return false;
+    }
+    return true;
+}
+
+void audioStop() {
+    if (!g_audioRun) return;
+    g_audioRun = false;
+    sceKernelWaitThreadEnd(g_audioThread, nullptr);
+    sceKernelDeleteThread(g_audioThread);
+    sceAudioChRelease(g_audioCh);
+    g_audioThread = -1;
+    g_audioCh = -1;
+}
+
+namespace {
+struct ThreadArgs {
+    ThreadFn fn;
+    void* user;
+};
+int threadTrampoline(SceSize, void* argp) {
+    ThreadArgs a = *static_cast<ThreadArgs*>(argp);
+    a.fn(a.user);
+    return 0;
+}
+}  // namespace
+
+uintptr_t threadStart(ThreadFn fn, void* user, int stackKB, const char* name) {
+    // Priority 0x30: below the main thread (0x20) and audio (0x12).
+    SceUID t = sceKernelCreateThread(name, threadTrampoline, 0x30, stackKB * 1024, THREAD_ATTR_USER, nullptr);
+    if (t < 0) {
+        log("thread %s: create failed (%d)", name, int(t));
+        return 0;
+    }
+    ThreadArgs a{fn, user};  // copied onto the new thread's stack by StartThread
+    if (sceKernelStartThread(t, sizeof a, &a) < 0) {
+        sceKernelDeleteThread(t);
+        return 0;
+    }
+    return uintptr_t(t);
+}
+
+void threadJoin(uintptr_t t) {
+    if (!t) return;
+    sceKernelWaitThreadEnd(SceUID(t), nullptr);
+    sceKernelDeleteThread(SceUID(t));
+}
+
+void sleepMs(int ms) { sceKernelDelayThread(SceUInt(ms) * 1000u); }
+
+bool makeDir(const char* path) {
+    SceIoStat st;
+    if (sceIoGetstat(path, &st) >= 0) return true;
+    return sceIoMkdir(path, 0777) >= 0;
 }
 
 uint32_t freeMemBytes() {

@@ -192,6 +192,7 @@ void Battle::spawnVolleyShots(int s, float dt) {
         if (w.bp->missiles > 0 || w.bp->kind == data::WeaponType::Missile || w.bp->kind == data::WeaponType::Bomb)
             ++st.missileShots;
         if (w.bp->name.compare(0, 9, "ARTILLERY") == 0) ++st.artilleryShots;
+        pushEvent(Event::Fired, s, -1, 0, 0, w.bp);
         spawnShot(s, w.bp, w.volleyRoom, w.volleyRoom2, i, -1);
     }
 }

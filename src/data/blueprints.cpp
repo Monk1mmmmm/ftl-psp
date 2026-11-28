@@ -165,6 +165,15 @@ void Blueprints::parseWeapon(const core::XmlNode* n) {
     w.hullBust = n->childInt("hullBust") != 0;
     w.lockdown = n->childInt("lockdown") != 0;
     w.droneTargetable = n->childInt("drone_targetable") != 0;
+    auto sounds = [&](const char* tag, std::vector<std::string>& out) {
+        if (const core::XmlNode* l = n->first(tag))
+            for (const core::XmlNode* s = l->first("sound"); s; s = s->nextNamed("sound"))
+                if (s->text && *s->text) out.push_back(s->text);
+    };
+    sounds("launchSounds", w.launchSounds);
+    sounds("hitShipSounds", w.hitShipSounds);
+    sounds("hitShieldSounds", w.hitShieldSounds);
+    sounds("missSounds", w.missSounds);
     if (w.image.empty() && !w.burstImage.empty()) w.image = w.burstImage;
     weapons_[w.name] = w;
 }

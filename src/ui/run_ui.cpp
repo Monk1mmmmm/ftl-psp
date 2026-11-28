@@ -238,6 +238,7 @@ void RunUi::updateShip(game::Run& run, const plat::InputState& in) {
             return;
     }
     if (!ok && run.toast.empty()) run.toast = "Can't do that (scrap, max level or no space).";
+    if (audio) audio->play(ok ? (r.kind <= 1 ? "upgradeSystem" : "acceptUpgrades") : "powerUpFail");
     int n2 = shipRows(run, rows, 64);
     if (sel_ >= n2) sel_ = n2 - 1;
 }
@@ -350,8 +351,15 @@ void RunUi::update(game::Run& run, const plat::InputState& in) {
             if (in.pressed & BTN_UP) sel_ = (sel_ + n - 1) % n;
             if (in.pressed & BTN_CROSS) {
                 int ns = int(run.store().size());
-                if (sel_ < ns) run.buy(sel_);
-                else run.sellWeapon(sel_ - ns);
+                bool ok;
+                if (sel_ < ns) {
+                    const bool repair = run.store()[size_t(sel_)].kind == game::StoreItem::Repair;
+                    ok = run.buy(sel_);
+                    if (audio) audio->play(ok ? (repair ? "repairShip" : "buy") : "powerUpFail");
+                } else {
+                    ok = run.sellWeapon(sel_ - ns);
+                    if (audio) audio->play(ok ? "sell" : "powerUpFail");
+                }
                 if (sel_ >= storeRows(run, ship)) sel_ = storeRows(run, ship) - 1;
                 if (sel_ < 0) sel_ = 0;
             }

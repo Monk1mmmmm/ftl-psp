@@ -99,6 +99,7 @@ struct SectorDesc {
     bool unique = false;
     std::string startEvent;
     std::vector<SectorEventCount> events;
+    std::vector<std::string> tracks;  // <trackList> music track names (data/sounds.xml <music>)
 };
 
 class EventDb {

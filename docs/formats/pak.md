@@ -28,6 +28,10 @@ Writer: `tools/pak.py`. Reader: `src/core/pak.cpp`. All integers **little-endian
 | 20 | u16 | type: 0 raw, 1 texture, 2 data (xml/txt), 3 font, 4 sound, 5 music |
 | 22 | u16 | flags: bit0 = zlib |
 
+Sound entries (type 4) are the original `.ogg` / `.wav` bytes (WAV zlib-packed); music entries (type 5)
+are the original `.ogg` stored **uncompressed**, so the engine streams them from `offset` with its own
+file handle (docs/mechanics/audio.md).
+
 Names keep original archive paths (`img/ship/kestral_base.png`, `data/blueprints.xml`) so XML references resolve unchanged.
 
 ## TEX entry payload
