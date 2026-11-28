@@ -554,9 +554,11 @@ struct ShipViewer {
     }
 
     static const char* explosionFor(const data::WeaponBlueprint* bp, int r) {
-        static const char* kRandom[] = {"explosion_big1", "explosion_big2", "explosion_big3"};
+        // explosion_big3's later frames are wider than their 64 px cell, so the source art itself is
+        // cut flat on both sides; random / destruction explosions use big1 and big2 only.
+        static const char* kRandom[] = {"explosion_big1", "explosion_big2"};
         if (!bp) return "explosion1";
-        if (bp->explosion == "explosion_random") return kRandom[r % 3];
+        if (bp->explosion == "explosion_random") return kRandom[r % 2];
         if (!bp->explosion.empty()) return bp->explosion.c_str();
         if (bp->kind == data::WeaponType::Missile || bp->kind == data::WeaponType::Bomb) return "explosion_missile1";
         if (bp->ion > 0) return "explosion_small_ion";
@@ -577,8 +579,8 @@ struct ShipViewer {
                 for (int k = 0; k < 8; ++k) {
                     float x, y;
                     if (!sh.roomCenterPx(sh.randomRoom(), x, y)) continue;
-                    static const char* kBig[] = {"explosion_big1", "explosion_big2", "explosion_big3"};
-                    spawnFx(s, x + float(fxRand(30) - 15), y + float(fxRand(30) - 15), kBig[fxRand(3)], float(k) * 0.15f);
+                    static const char* kBig[] = {"explosion_big1", "explosion_big2"};
+                    spawnFx(s, x + float(fxRand(30) - 15), y + float(fxRand(30) - 15), kBig[fxRand(2)], float(k) * 0.15f);
                 }
             wasDestroyed[s] = d;
         }
@@ -621,8 +623,13 @@ struct ShipViewer {
             if (frame >= len) frame = len - 1;
             int col = f.a->x + frame, row = f.rows - 1 - f.a->y;
             float w = fu * k, h = fv * k;
+            // Fade over the last 40 %: several sheets (explosion1, big2) have late frames whose
+            // smoke touches the cell edge, which reads as a hard vertical cut at full opacity.
+            const float life = f.t / dur;
+            int al = life < 0.6f ? 255 : int(255.0f * (1.0f - (life - 0.6f) / 0.4f));
+            al = al < 0 ? 0 : al;
             plat::Sprite sp{floorf(x - w / 2), floorf(y - h / 2), w, h, col * fu, row * fv, (col + 1) * fu, (row + 1) * fv,
-                            0xFFFFFFFF};
+                            uint32_t(al) * 0x01010101u};
             plat::drawSprites(f.tex->handle, &sp, 1, false);
         }
     }

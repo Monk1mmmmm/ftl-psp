@@ -2,6 +2,13 @@
 
 Newest first. Each item: commit, what to check. Copy `build/psp/EBOOT.PBP` (and `out/FTLPSP.PAK` when noted).
 
+## Explosion edges — copy EBOOT.PBP (PAK unchanged)
+
+- Cause of the hard vertical edges: the game's `explosion_big3` sheet has late frames wider than their 64 px
+  cell (cut flat in the source art); `explosion_big2` and `explosion1` have a few frames touching the cell edge.
+  Destruction chains and "random" weapon explosions now use big1/big2 only, and every explosion fades out over
+  its last 40 %. Check: ship destruction and laser hits show round explosions without straight sides.
+
 ## HW feedback 2: text alignment, names, hints — copy EBOOT.PBP (PAK unchanged)
 
 - Numbers no longer sit high: counters, scrap, reward box, evade/O2, HULL/FTL labels are centred on the
