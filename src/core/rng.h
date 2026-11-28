@@ -30,6 +30,11 @@ public:
     int32_t range(int32_t lo, int32_t hi) { return lo + int32_t(below(uint32_t(hi - lo) + 1)); }
 
     uint64_t state() const { return state_; }
+    uint64_t increment() const { return inc_; }
+    void restore(uint64_t state, uint64_t inc) {  // save files
+        state_ = state;
+        inc_ = inc | 1u;
+    }
 
 private:
     void seed_(uint64_t seed, uint64_t stream) {

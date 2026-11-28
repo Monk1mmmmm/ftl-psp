@@ -2,6 +2,28 @@
 
 Newest first. Each item: commit, what to check. Copy `build/psp/EBOOT.PBP` (and `out/FTLPSP.PAK` when noted).
 
+## Save / continue + crew names — copy EBOOT.PBP (PAK unchanged)
+
+The game now writes `run.sav` next to EBOOT.PBP and resumes it on boot (format and checkpoints:
+docs/formats/save.md).
+- Play a few jumps, then quit with HOME ▸ Exit (or power off). Restart: "Run continued" appears and you are at the
+  same beacon with the same scrap / fuel / missiles / hull / crew / upgrades / cargo / map (visited beacons,
+  fleet position).
+- Quit while an event dialog or fight is open, then restart: the same beacon event plays again from its start
+  (same text and enemy; the fight starts over).
+- Stores keep their stock per beacon: buy something, leave, press {SQ} "Store" on the star map at that beacon:
+  the item is still sold out. Also after a restart.
+- Game over deletes the save (the next boot starts a fresh run). New runs now get different maps each boot
+  (seeded from the clock); before every boot was the same map.
+- The game boots with the Kestrel (it booted the Kruos before).
+- Check: no hitch or crash when saving on a jump (~11 ms in the emulator); `run.sav` is ~2 KB; nothing odd if
+  the memory stick is write-protected / full (the run just isn't saved).
+- Crew have names from the game's name list (all races; humans can be female and use the female sprite: check
+  the sprite looks right in both ships' rooms and while walking / manning).
+- Hovering a crew member shows "Select <name> (<race>, hp/max HP)" in the hint line.
+- Menu ▸ Ship: crew rows at the bottom; ✕ opens a rename keyboard ({DPAD} key, ✕ type, {SQ} delete, START done,
+  ◯ cancel). The name survives a restart.
+
 ## Effects + resource icons — copy EBOOT.PBP
 
 - Hits: each weapon's explosion anim at the impact point (lasers small, missiles/bombs bigger, ion blue, weapons with

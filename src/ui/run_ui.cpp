@@ -134,11 +134,68 @@ int RunUi::shipRows(const game::Run& run, ShipRow* out, int max) const {
     for (int i = 0; i < int(s.weapons().size()); ++i) add(2, i);
     for (int i = 0; i < int(s.drones().size()); ++i) add(3, i);
     for (int i = 0; i < int(run.cargo.size()); ++i) add(4, i);
+    for (int i = 0; i < s.crewCount(); ++i)
+        if (s.crew(i).alive && !s.hostile(s.crew(i)) && !s.crew(i).traits.drone) add(5, i);
     return n;
+}
+
+namespace {
+// Rename keyboard: 5 rows x 13 keys; last row ends with space.
+const char* const kKeys[5] = {"ABCDEFGHIJKLM", "NOPQRSTUVWXYZ", "abcdefghijklm", "nopqrstuvwxyz", "0123456789-' "};
+constexpr int kKeyCols = 13, kKeyRows = 5, kNameMax = 14;
+}  // namespace
+
+void RunUi::updateRename(game::Run& run, const plat::InputState& in) {
+    using namespace plat;
+    if (in.pressed & BTN_LEFT) keyX_ = (keyX_ + kKeyCols - 1) % kKeyCols;
+    if (in.pressed & BTN_RIGHT) keyX_ = (keyX_ + 1) % kKeyCols;
+    if (in.pressed & BTN_UP) keyY_ = (keyY_ + kKeyRows - 1) % kKeyRows;
+    if (in.pressed & BTN_DOWN) keyY_ = (keyY_ + 1) % kKeyRows;
+    if ((in.pressed & BTN_CROSS) && int(nameBuf_.size()) < kNameMax) nameBuf_ += kKeys[keyY_][keyX_];
+    if ((in.pressed & BTN_SQUARE) && !nameBuf_.empty()) nameBuf_.pop_back();
+    if (in.pressed & BTN_CIRCLE) renameCrew_ = -1;  // cancel
+    if (in.pressed & (BTN_START | BTN_TRIANGLE)) {
+        // Trim spaces; an empty name keeps the old one.
+        size_t a = nameBuf_.find_first_not_of(' '), b = nameBuf_.find_last_not_of(' ');
+        if (a != std::string::npos) run.renameCrew(renameCrew_, nameBuf_.substr(a, b - a + 1));
+        renameCrew_ = -1;
+    }
+}
+
+void RunUi::drawRename(gfx::QuadBatch& qb) const {
+    const int kw = 24, kh = 18;
+    const int w = kKeyCols * kw + 20, h = kKeyRows * kh + 70;
+    const int x = (plat::kScreenW - w) / 2, y = (plat::kScreenH - h) / 2;
+    frame(qb, x, y, w, h, rgba(8, 14, 28, 250), rgba(150, 200, 255));
+    qb.rect(x + 10, y + 26, w - 20, 18, rgba(0, 0, 0, 255));
+    for (int r = 0; r < kKeyRows; ++r)
+        for (int c = 0; c < kKeyCols; ++c) {
+            int kx = x + 10 + c * kw, ky = y + 52 + r * kh;
+            bool on = r == keyY_ && c == keyX_;
+            qb.rect(kx + 1, ky + 1, kw - 2, kh - 2, on ? rgba(255, 200, 60) : rgba(40, 55, 85));
+        }
+    qb.flush();
+    title->draw(float(x + 10), float(y + 6), "RENAME CREW", rgba(150, 200, 255));
+    std::string shown = nameBuf_ + "_";
+    body->draw(float(x + 14), float(y + 28), shown.c_str(), rgba(255, 255, 255));
+    for (int r = 0; r < kKeyRows; ++r)
+        for (int c = 0; c < kKeyCols; ++c) {
+            char k[2] = {kKeys[r][c], 0};
+            const char* lbl = k[0] == ' ' ? "_" : k;
+            bool on = r == keyY_ && c == keyX_;
+            int kx = x + 10 + c * kw, ky = y + 52 + r * kh;
+            body->draw(float(kx + (kw - body->measure(lbl)) / 2), float(ky + 2), lbl, on ? rgba(20, 20, 20) : rgba(230, 235, 245));
+        }
+    icons->drawRich(*small, float(x + 10), float(y + h - 14), "{DPAD} Key  {X} Type  {SQ} Delete  {START} Done  {O} Cancel",
+                    rgba(200, 205, 215));
 }
 
 void RunUi::updateShip(game::Run& run, const plat::InputState& in) {
     using namespace plat;
+    if (renameCrew_ >= 0) {
+        updateRename(run, in);
+        return;
+    }
     ShipRow rows[64];
     int n = shipRows(run, rows, 64);
     if (in.pressed & BTN_DOWN) sel_ = (sel_ + 1) % n;
@@ -156,6 +213,11 @@ void RunUi::updateShip(game::Run& run, const plat::InputState& in) {
         case 2: ok = run.unequipWeapon(r.id); break;
         case 3: ok = run.unequipDrone(r.id); break;
         case 4: ok = run.equipCargo(r.id); break;
+        case 5:
+            renameCrew_ = r.id;
+            nameBuf_ = run.player()->crew(r.id).name;
+            keyX_ = keyY_ = 0;
+            return;
     }
     if (!ok && run.toast.empty()) run.toast = "Can't do that (scrap, max level or no space).";
     int n2 = shipRows(run, rows, 64);
@@ -199,6 +261,12 @@ void RunUi::drawShip(const game::Run& run, gfx::QuadBatch& qb, const game::Ship&
             case 2: snprintf(label, sizeof label, "Weapon %d: %s  (to cargo)", r.id + 1, ship.weapons()[size_t(r.id)].bp->name.c_str()); break;
             case 3: snprintf(label, sizeof label, "Drone %d: %s  (to cargo)", r.id + 1, ship.drones()[size_t(r.id)].bp->name.c_str()); break;
             case 4: snprintf(label, sizeof label, "Cargo: %s  (equip)", run.cargo[size_t(r.id)].c_str()); break;
+            case 5: {
+                const game::Crew& c = ship.crew(r.id);
+                snprintf(label, sizeof label, "Crew: %s (%s)  (rename)", c.name.empty() ? "-" : c.name.c_str(), c.race.c_str());
+                snprintf(right, sizeof right, "%d HP", int(c.hp + 0.5f));
+                break;
+            }
         }
         if (i == sel_) {
             qb.rect(x + 6, ry, w - 12, lh, rgba(60, 90, 140, 160));
@@ -217,6 +285,7 @@ void RunUi::drawShip(const game::Run& run, gfx::QuadBatch& qb, const game::Ship&
     icons->drawRich(*small, float(x + 10), float(y + h - 16), "{UPDOWN} Choose  {X} Upgrade / move  {O} Close",
                     rgba(200, 205, 215));
     if (!run.toast.empty()) small->draw(float(x + 250), float(y + h - 16), run.toast.c_str(), rgba(255, 220, 120));
+    if (renameCrew_ >= 0) drawRename(qb);
 }
 
 int RunUi::storeRows(const game::Run& run, const game::Ship& ship) const {
@@ -323,6 +392,12 @@ void RunUi::updateMap(game::Run& run, const plat::InputState& in) {
         run.openSectorSelect();
         return;
     }
+    if (in.pressed & BTN_SQUARE && run.canOpenStore()) {
+        mapOpen = false;
+        sel_ = 0;
+        run.openStore();
+        return;
+    }
     if (in.pressed & BTN_SQUARE && run.fuel <= 0 && run.phase() == P::Map) run.waitForRescue();
     if (in.pressed & BTN_CROSS) {
         int target = mapSel_;
@@ -419,7 +494,8 @@ void RunUi::drawMap(const game::Run& run, gfx::QuadBatch& qb, const game::Ship& 
     const bool combat = run.phase() == game::Run::Phase::Combat;
     char hint[160];
     snprintf(hint, sizeof hint, "{DPAD} Choose beacon  {X} %s  {O} Close%s%s", combat ? "Jump away (escape)" : "Jump (1 fuel)",
-             run.atExit() && !combat ? "  {TRI} Next sector" : "", run.fuel <= 0 && !combat ? "  {SQ} Distress call" : "");
+             run.atExit() && !combat ? "  {TRI} Next sector" : "",
+             run.canOpenStore() ? "  {SQ} Store" : run.fuel <= 0 && !combat ? "  {SQ} Distress call" : "");
     qb.rect(0, plat::kScreenH - 16, plat::kScreenW, 16, rgba(0, 0, 0, 220));
     qb.flush();
     icons->drawRich(*small, 6, plat::kScreenH - 17, hint, rgba(225, 225, 230));

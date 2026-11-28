@@ -18,20 +18,21 @@ namespace data { class TextDb; }
 
 namespace game {
 
-struct Beacon {
-    float x = 0, y = 0;  // normalized map coordinates 0..1
-    std::vector<int> links;
-    int event = -1;      // resolved event pool index
-    bool visited = false, exit = false, store = false, nebula = false, distress = false, quest = false;
-    std::string env, envTarget;  // hazard from <environment> (asteroid / sun / pulsar / storm / PDS / nebula)
-};
-
 struct StoreItem {
     enum Kind : uint8_t { Fuel, Missiles, DroneParts, Repair, Weapon, Drone, Augment, Crew, System } kind;
     std::string name;  // blueprint / race / system name
     std::string label;
     int price = 0;
     bool soldOut = false;
+};
+
+struct Beacon {
+    float x = 0, y = 0;  // normalized map coordinates 0..1
+    std::vector<int> links;
+    int event = -1;      // resolved event pool index
+    bool visited = false, exit = false, store = false, nebula = false, distress = false, quest = false;
+    std::string env, envTarget;  // hazard from <environment> (asteroid / sun / pulsar / storm / PDS / nebula)
+    std::vector<StoreItem> stock;  // store inventory, generated on the first visit
 };
 
 class Run {
@@ -101,12 +102,35 @@ public:
     bool equipCargo(int i);                    // move cargo item i into a free slot
     bool unequipWeapon(int i);                 // weapon slot i -> cargo
     bool unequipDrone(int i);
+    bool renameCrew(int crewIndex, const std::string& name);
 
     // ---- Sector select ----
     const std::vector<std::string>& nextSectors() const { return nextSectors_; }
     std::string sectorLabel(const std::string& name) const;
     void pickSector(int i);
     void openSectorSelect();
+
+    // At a store beacon on the map: reopen its store (stock is kept per beacon).
+    bool canOpenStore() const;
+    void openStore();
+
+    // ---- Save / continue ----
+    // The run saves at checkpoints: on arriving at a beacon (before its event plays, so a
+    // continue replays the same event), at a sector start, whenever the map is shown again
+    // and after ship-screen changes. A checkpoint is a text blob; main.cpp writes it to disk.
+    // Quitting mid-fight and continuing restarts that beacon's encounter from its beginning.
+    enum class Pending : uint8_t { None, Arrive, SectorStart };
+    void snapshot(Pending p = Pending::None);
+    bool saveReady = false;
+    std::string saveBlob;
+    uint64_t seed() const { return seed_; }
+    // Player ship blueprint name stored in a save ("" if the blob isn't a valid save).
+    static std::string savedShip(const std::string& blob);
+    // `player` must be freshly init()'d with savedShip(blob). Returns false (run inactive) on
+    // a corrupt or incompatible save.
+    bool restore(const std::string& blob, const data::Blueprints& bps, const data::EventDb& ev,
+                 const data::TextDb& text, Ship* player);
+    std::string shipName;  // player ship blueprint (set by main.cpp, saved)
 
     // Set when the player ship's weapons/drones/crew changed (view must reload).
     bool shipChanged = false;
@@ -116,6 +140,7 @@ public:
 
 private:
     void genSector(const std::string& sectorName);
+    void enterSectorStart();  // the sector's start beacon event
     void enterEvent(int idx);
     void endDialog();
     void arrive();
@@ -132,6 +157,7 @@ private:
     const data::TextDb* text_ = nullptr;
     Ship* player_ = nullptr;
     core::Rng rng_;
+    uint64_t seed_ = 0;
     Phase phase_ = Phase::Map;
     std::vector<Beacon> beacons_;
     int cur_ = -1;

@@ -137,7 +137,13 @@ const ShipView::RaceGfx* ShipView::race(const std::string& name) const {
             }
             if (!a) continue;
             const data::AnimSheet* sh = anims_->sheet(a->sheet.c_str());
-            const gfx::Texture* t = sh ? tc_->get(sh->path.c_str()) : nullptr;
+            const gfx::Texture* t = nullptr;
+            if (sh && name == "female") {  // female humans: same layout as the human sheet
+                std::string p = sh->path;
+                size_t k = p.find("human_base");
+                if (k != std::string::npos) t = tc_->get(p.replace(k, 5, "female").c_str());
+            }
+            if (!t) t = sh ? tc_->get(sh->path.c_str()) : nullptr;
             if (!t) continue;
             AnimRef& r = g.anim[act][f];
             r.tex = t;
@@ -500,7 +506,8 @@ void ShipView::draw(const View& v, gfx::QuadBatch& qb, const Ship& ship) const {
     for (int i = 0; i < ship.crewCount(); ++i) {
         const Crew& c = ship.crew(i);
         if (!c.alive) continue;
-        const RaceGfx* rg = race(c.race);
+        static const std::string kFemale = "female";
+        const RaceGfx* rg = race(c.female ? kFemale : c.race);
         const bool busy = c.manning || c.fighting || (c.working && !c.moving);
         const AnimRef& a = rg->anim[busy ? 1 : 0][int(c.facing)];
         if (!a.tex) continue;

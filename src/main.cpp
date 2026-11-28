@@ -24,6 +24,7 @@
 #include "data/text_db.h"
 #include "game/battle.h"
 #include "data/events.h"
+#include "data/names.h"
 #include "game/enemy_gen.h"
 #include "game/run.h"
 #include "game/ship_view.h"
@@ -205,10 +206,90 @@ struct ShipViewer {
     uint64_t runSeed = 1;
     float autoTimer = 0;
 
+    // ---- Save / continue (game/run.h: checkpoints) ----
+    bool allowContinue = true;  // boot resumes the saved run (off for seeded test runs)
+    bool saveEnabled = true;
+    game::Run::Phase lastRunPhase = game::Run::Phase::Event;
+    const char* savePath() const {
+        static char p[256];
+        if (const char* e = getenv("FTLPSP_SAVE")) return e;
+        snprintf(p, sizeof p, "%srun.sav", plat::dataDir());
+        return p;
+    }
+    static bool readFile(const char* path, std::string& out) {
+        FILE* f = fopen(path, "rb");
+        if (!f) return false;
+        char buf[4096];
+        size_t n;
+        out.clear();
+        while ((n = fread(buf, 1, sizeof buf, f)) > 0) out.append(buf, n);
+        fclose(f);
+        return !out.empty();
+    }
+    void writeSave() {
+        run.saveReady = false;
+        if (!saveEnabled) return;
+        uint64_t t0 = plat::timeUs();
+        FILE* f = fopen(savePath(), "wb");
+        if (!f) {
+            plat::log("save: cannot write %s", savePath());
+            return;
+        }
+        size_t n = fwrite(run.saveBlob.data(), 1, run.saveBlob.size(), f);
+        fclose(f);
+        plat::log("save: %u bytes%s, %u ms", unsigned(n), n == run.saveBlob.size() ? "" : " (SHORT WRITE)",
+                  unsigned((plat::timeUs() - t0) / 1000));
+    }
+    void deleteSave() {
+        if (saveEnabled && remove(savePath()) == 0) plat::log("save: deleted (run over)");
+    }
+    // Resumes the saved run. False: no / bad save (caller starts a new run).
+    bool continueRun() {
+        std::string blob;
+        if (!events || !readFile(savePath(), blob)) return false;
+        std::string shipBp = game::Run::savedShip(blob);
+        int idx = -1;
+        for (int i = 0; i < int(bps.playerShips().size()); ++i)
+            if (bps.playerShips()[size_t(i)] == shipBp) idx = i;
+        const data::ShipBlueprint* bp = idx >= 0 ? bps.ship(shipBp.c_str()) : nullptr;
+        if (!bp) {
+            plat::log("save: unusable (ship '%s')", shipBp.c_str());
+            return false;
+        }
+        cur = loaded = idx;
+        sim.setSide(0);
+        ok = ship.load(pak, anims, bps, *bp, cache) && sim.init(*bp, ship.layout(), &bps);
+        if (!ok || !run.restore(blob, bps, *events, text, &sim)) {
+            ok = false;
+            return false;
+        }
+        ship.syncWeapons(sim);
+        power.layout(sim);
+        battle.stop();
+        enemyOk = false;
+        aim = Aim::None;
+        targeting = -1;
+        runUi.mapOpen = false;
+        runUi.wantNewRun = false;
+        runMode = runStarted = true;
+        lastCrewCount = -1;
+        runSeed = run.seed() + 1;
+        lastRunPhase = run.phase();
+        say("Run continued");
+        return true;
+    }
+
     void startRun() {
+        if (!runStarted && allowContinue && runMode) {
+            allowContinue = false;
+            if (continueRun()) return;
+            loaded = cur;
+        }
+        allowContinue = false;
         const data::ShipBlueprint* bp = bps.ship(bps.playerShips()[size_t(cur)].c_str());
         if (!bp || !events) return;
         sim.setSide(0);
+        sim.seedNames(runSeed);
         ok = ship.load(pak, anims, bps, *bp, cache) && sim.init(*bp, ship.layout(), &bps);
         if (!ok) return;
         power.layout(sim);
@@ -218,7 +299,9 @@ struct ShipViewer {
         targeting = -1;
         runUi.mapOpen = false;
         runUi.wantNewRun = false;
+        run.shipName = bp->name;
         run.start(bps, *events, text, &sim, runSeed++);
+        lastRunPhase = run.phase();
         runMode = runStarted = true;
         lastCrewCount = -1;
     }
@@ -233,7 +316,7 @@ struct ShipViewer {
         fx.clear();
         wasDestroyed[1] = false;
         if (enemyOk) {
-            battle.start(&sim, &enemy, runSeed * 977 + uint64_t(run.jumps), &bps);
+            battle.start(&sim, &enemy, run.seed() * 977 + uint64_t(run.jumps), &bps);
             battle.setAi(0, autoplay);
             battle.setEnvironment(run.environment(), run.environmentTarget());
             if (!run.environment().empty()) plat::log("run: hazard %s", run.environment().c_str());
@@ -734,6 +817,16 @@ struct ShipViewer {
         input.setTargeting(aim != Aim::None);
         if (runMode && events) {
             if (!runStarted || runUi.wantNewRun) startRun();
+            {  // checkpoints: back on the map, ship-screen changes, jumps (Run::snapshot)
+                using P = game::Run::Phase;
+                if (run.phase() == P::Map && lastRunPhase != P::Map) run.snapshot();
+                if (run.phase() == P::GameOver) {
+                    run.saveReady = false;
+                    if (lastRunPhase != P::GameOver) deleteSave();
+                }
+                lastRunPhase = run.phase();
+                if (run.saveReady) writeSave();
+            }
             if (run.shipChanged) {
                 ship.syncWeapons(sim);
                 power.layout(sim);
@@ -1064,7 +1157,17 @@ struct ShipViewer {
         }
         const ui::Target& t = targets.items[h];
         switch (t.kind) {
-            case ui::TargetKind::Crew: snprintf(out, n, "{X} Select crew  {O} Deselect  {DPAD} %s%s", mode, tail); return;
+            case ui::TargetKind::Crew:
+                if (t.id >= 0 && t.id < sim.crewCount()) {
+                    const game::Crew& c = sim.crew(t.id);
+                    const data::ItemInfo* ci = bps.crew(c.race.c_str());
+                    const char* race = ci && !ci->titleId.empty() ? text.get(ci->titleId.c_str()) : c.race.c_str();
+                    snprintf(out, n, "{X} Select %s (%s, %d/%d HP)  {O} Deselect%s", c.name.empty() ? race : c.name.c_str(),
+                             race, int(c.hp + 0.5f), int(c.traits.maxHp), tail);
+                    return;
+                }
+                snprintf(out, n, "{X} Select crew  {O} Deselect  {DPAD} %s%s", mode, tail);
+                return;
             case ui::TargetKind::Door: snprintf(out, n, "{X} Open/close door  {DPAD} %s%s", mode, tail); return;
             case ui::TargetKind::System: snprintf(out, n, "{TRI} Power +  {SQ} Power -  {DPAD} %s%s", mode, tail); return;
             case ui::TargetKind::Room:
@@ -1694,6 +1797,9 @@ int main(int, char**) {
     anims.load(pak);
     text.load(pak);
     events.load(pak);
+    static data::NameDb names;
+    names.load(pak);
+    data::NameDb::setGlobal(&names);
     plat::log("data load %u ms, free %u KB", unsigned((plat::timeUs() - t0) / 1000), unsigned(plat::freeMemBytes() / 1024));
 
     static Viewer tv(pak);
@@ -1717,14 +1823,22 @@ int main(int, char**) {
     sv.runUi.icons = &icons;
     sv.runUi.tc = &sv.cache;
     if (const char* e = getenv("FTLPSP_SANDBOX")) sv.runMode = atoi(e) == 0;
-    if (const char* e = getenv("FTLPSP_SEED")) sv.runSeed = uint64_t(atoll(e));
+    if (const char* e = getenv("FTLPSP_SEED")) {
+        sv.runSeed = uint64_t(atoll(e));
+        sv.allowContinue = getenv("FTLPSP_CONTINUE") != nullptr;  // seeded test runs start fresh
+    } else {
+        sv.runSeed = plat::timeUs() * 2654435761u + 1;  // new runs differ (time since boot)
+    }
+    if (const char* e = getenv("FTLPSP_NOSAVE")) sv.saveEnabled = atoi(e) == 0;
     plat::log("after events: free %u KB", unsigned(plat::freeMemBytes() / 1024));
     // Dev/test hooks (desktop automation; harmless on PSP where getenv returns null).
     if (const char* e = getenv("FTLPSP_AUTOPLAY")) sv.autoplay = atoi(e) != 0;
     if (const char* e = getenv("FTLPSP_SECTOR")) sv.sector = atoi(e) >= 1 && atoi(e) <= 8 ? atoi(e) : 1;
-    if (const char* e = getenv("FTLPSP_SHIP"))
+    {  // starting ship: the Kestrel unless overridden (a saved run picks its own)
+        const char* e = getenv("FTLPSP_SHIP");
         for (int i = 0; i < int(bps.playerShips().size()); ++i)
-            if (bps.playerShips()[size_t(i)] == e) sv.cur = i;
+            if (bps.playerShips()[size_t(i)] == (e ? e : "PLAYER_SHIP_HARD")) sv.cur = i;
+    }
     if (const char* e = getenv("FTLPSP_ENEMY"))
         for (int i = 0; i < int(bps.enemyShips().size()); ++i)
             if (bps.enemyShips()[size_t(i)] == e) sv.enemyCur = i;

@@ -4,8 +4,10 @@
 #include <string.h>
 
 #include "core/rng.h"
+#include "core/serial.h"
 #include "core/xml.h"
 #include "data/events.h"
+#include "data/names.h"
 #include "data/text_db.h"
 #include "game/run.h"
 
@@ -192,5 +194,108 @@ void testRun() {
         RCHECK(run.phase() == game::Run::Phase::Event && run.fuel == fuel0 && !run.toast.empty());
         run.choose(1);
         RCHECK(run.fuel < fuel0 && run.fuel >= fuel0 - 2);
+    }
+    {  // crew names from names.xml (English lists only)
+        static data::NameDb names;
+        const char* x =
+            "<FTL><nameList race=\"human\" sex=\"male\"><name>Bob</name><name short=\"Mort\">Mortravenxyz</name></nameList>"
+            "<nameList race=\"human\" sex=\"female\"><name>Ann</name></nameList>"
+            "<nameList race=\"human\" sex=\"male\" language=\"de\"><name>Hans</name></nameList></FTL>";
+        core::XmlDoc doc;
+        size_t n = strlen(x);
+        char* buf = static_cast<char*>(malloc(n));
+        memcpy(buf, x, n);
+        doc.parse(buf, n);
+        names.addDocument(doc.ftl());
+        RCHECK(names.size() == 3);
+        core::Rng r(3, 1);
+        bool sawShort = false, sawHans = false;
+        for (int i = 0; i < 50; ++i) {
+            std::string m = names.pick(r, false);
+            sawShort |= m == "Mort";
+            sawHans |= m == "Hans";
+        }
+        RCHECK(sawShort && !sawHans && names.pick(r, true) == "Ann");
+        data::NameDb::setGlobal(&names);
+        data::ShipBlueprint bp;
+        data::ShipLayout L;
+        makeShip(bp, L);
+        game::Ship ship;
+        ship.seedNames(9);
+        ship.init(bp, L);
+        const std::string& nm = ship.crew(0).name;
+        RCHECK(nm == "Bob" || nm == "Mort" || nm == "Ann");
+        RCHECK(ship.crew(0).female == (nm == "Ann"));
+        data::NameDb::setGlobal(nullptr);
+    }
+    {  // serialization helpers
+        core::SaveWriter w;
+        w.key("k").s("a b%c\nd").s("").i(-5).f(0.25f).u64(18000000000000000000ull);
+        core::SaveReader r(w.str());
+        RCHECK(r.next() && r.is("k") && r.count() == 5);
+        RCHECK(r.s(0) == "a b%c\nd" && r.s(1).empty() && r.i(2) == -5 && r.f(3) == 0.25f &&
+               r.u64(4) == 18000000000000000000ull);
+        RCHECK(!r.next());
+    }
+    {  // save / continue: a checkpoint taken on a jump replays the same beacon event
+        static data::Blueprints bps;
+        data::ShipBlueprint bp;
+        data::ShipLayout L;
+        makeShip(bp, L);
+        game::Ship ship;
+        ship.init(bp, L);
+        game::Run run;
+        run.shipName = "TEST";
+        run.start(bps, db, text, &ship, 4242);
+        RCHECK(run.saveReady);  // sector start checkpoint
+        RCHECK(game::Run::savedShip(run.saveBlob) == "TEST");
+        run.choose(0);
+        RCHECK(run.phase() == game::Run::Phase::Map);
+        run.scrap += 7;
+        ship.damageHull(5);
+        ship.startFire(1);
+        ship.addMissiles(3);
+        run.cargo.push_back("SOME_WEAPON");
+        RCHECK(run.renameCrew(0, "Zed Q%") && run.saveReady);
+        run.saveReady = false;
+        int target = run.beacons()[size_t(run.current())].links[0];
+        RCHECK(run.jump(target));
+        RCHECK(run.saveReady);
+        const std::string blob = run.saveBlob;
+        const std::string text0 = run.eventText();
+        const int scrap0 = run.scrap, fuel0 = run.fuel;
+
+        game::Ship ship2;
+        ship2.init(bp, L);
+        game::Run run2;
+        RCHECK(run2.restore(blob, bps, db, text, &ship2));
+        RCHECK(run2.active() && run2.phase() == run.phase() && run2.eventText() == text0);
+        RCHECK(run2.scrap == scrap0 && run2.fuel == fuel0 && run2.sector == run.sector && run2.jumps == run.jumps);
+        RCHECK(run2.current() == target && run2.beacons().size() == run.beacons().size());
+        RCHECK(run2.cargo.size() == 1 && run2.cargo[0] == "SOME_WEAPON");
+        RCHECK(ship2.hull() == ship.hull() && ship2.missiles() == ship.missiles());
+        RCHECK(ship2.crewCount() == ship.crewCount() && ship2.crew(0).race == ship.crew(0).race);
+        RCHECK(ship2.crew(0).name == "Zed Q%" && ship2.crew(0).female == ship.crew(0).female);
+        bool fire = false;
+        for (int y = 0; y < 2; ++y)
+            for (int x = 2; x < 4; ++x)
+                if (const game::TileState* t = ship2.tile(x, y)) fire |= t->fire > 0;
+        RCHECK(fire);
+        bool sameMap = true;
+        for (size_t i = 0; i < run.beacons().size(); ++i)
+            sameMap &= run.beacons()[i].x == run2.beacons()[i].x && run.beacons()[i].event == run2.beacons()[i].event &&
+                       run.beacons()[i].links == run2.beacons()[i].links && run.beacons()[i].visited == run2.beacons()[i].visited;
+        RCHECK(sameMap);
+        // Both runs continue identically.
+        for (int k = 0; k < 10 && run.phase() == game::Run::Phase::Event; ++k) run.choose(0);
+        for (int k = 0; k < 10 && run2.phase() == game::Run::Phase::Event; ++k) run2.choose(0);
+        RCHECK(run.scrap == run2.scrap && run.fuel == run2.fuel && run.phase() == run2.phase());
+        // Damaged / truncated saves are rejected.
+        game::Ship ship3;
+        ship3.init(bp, L);
+        game::Run run3;
+        RCHECK(!run3.restore(blob.substr(0, blob.size() / 2), bps, db, text, &ship3) && !run3.active());
+        RCHECK(game::Run::savedShip(blob.substr(0, blob.size() / 2)).empty());
+        RCHECK(!run3.restore("garbage", bps, db, text, &ship3));
     }
 }

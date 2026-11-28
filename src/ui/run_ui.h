@@ -49,13 +49,20 @@ private:
     void drawSectorSelect(const game::Run& run, gfx::QuadBatch& qb) const;
     void drawResources(const game::Run& run, const game::Ship& ship, float x, float y) const;
     int storeRows(const game::Run& run, const game::Ship& ship) const;
-    // Ship screen rows: kind 0 reactor, 1 system(id), 2 unequip weapon(i), 3 unequip drone(i), 4 equip cargo(i)
+    // Ship screen rows: kind 0 reactor, 1 system(id), 2 unequip weapon(i), 3 unequip drone(i), 4 equip cargo(i),
+    // 5 rename crew(crew index)
     struct ShipRow {
         int kind, id;
     };
     int shipRows(const game::Run& run, ShipRow* out, int max) const;
     void updateShip(game::Run& run, const plat::InputState& in);
     void drawShip(const game::Run& run, gfx::QuadBatch& qb, const game::Ship& ship) const;
+    // Crew rename: on-screen keyboard over the ship screen.
+    void updateRename(game::Run& run, const plat::InputState& in);
+    void drawRename(gfx::QuadBatch& qb) const;
+    int renameCrew_ = -1;  // crew index being renamed, -1 = keyboard closed
+    std::string nameBuf_;
+    int keyX_ = 0, keyY_ = 0;
 
     int sel_ = 0;
     int scroll_ = 0;

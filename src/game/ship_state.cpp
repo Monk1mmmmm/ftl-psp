@@ -3,6 +3,8 @@
 #include <math.h>
 #include <string.h>
 
+#include "data/names.h"
+
 namespace game {
 
 namespace {
@@ -203,6 +205,7 @@ bool Ship::init(const data::ShipBlueprint& bp, const data::ShipLayout& layout, c
         c.x = (c.tileX + 0.5f) * T;
         c.y = (c.tileY + 0.5f) * T;
         c.room = c.stationRoom = roomId;
+        nameCrew(c);
         crew_.push_back(c);
         updateManning(crew_.back());
     };
@@ -1253,6 +1256,7 @@ int Ship::addCrewMember(const std::string& race) {
     c.hp = c.traits.maxHp;
     c.uid = nextUid_++;
     c.owner = side_;
+    nameCrew(c);
     // Prefer an empty room without a station (crew quarters), else any free tile.
     for (int i = 0; i < layout_.roomCount; ++i) {
         const data::Room& r = layout_.rooms[i];
@@ -1374,6 +1378,157 @@ void Ship::resetForCombat() {
     for (int i = int(crew_.size()) - 1; i >= 0; --i)
         if (!crew_[size_t(i)].alive || hostile(crew_[size_t(i)])) crew_.erase(crew_.begin() + i);
     if (superShieldMax_ > 0 && hasAugment("ENERGY_SHIELD")) superShield_ = superShieldMax_ = 5;
+}
+
+void Ship::nameCrew(Crew& c) {
+    if (side_ != 0 || c.traits.drone) return;
+    bool fem = nameRng_.below(2) != 0;
+    c.female = fem && c.race == "human";
+    if (const data::NameDb* n = data::NameDb::global()) c.name = n->pick(nameRng_, fem);
+}
+
+// ---------------------------------------------------------------------------
+// Save / load
+
+void Ship::saveState(core::SaveWriter& w) const {
+    w.key("ship").i(hull_).i(missiles_).i(droneParts_).i(reactorMax_).i(autofire_ ? 1 : 0).i(superShield_).i(superShieldMax_)
+        .i(nextUid_);
+    for (const std::string& a : augments_) w.key("aug").s(a);
+    for (const SystemState& s : systems_)
+        w.key("sys").s(data::systemName(s.id)).i(s.capacity).i(s.damage).i(s.want).i(s.limit);
+    for (const WeaponState& ws : weapons_) w.key("wpn").s(ws.bp->name).i(ws.powered ? 1 : 0);
+    for (const DroneState& d : drones_) w.key("drn").s(d.bp->name).i(d.powered ? 1 : 0).i(d.deployed ? 1 : 0);
+    for (const Crew& c : crew_) {
+        if (!c.alive || c.traits.drone) continue;  // boarding drones are re-launched, bodies dropped
+        w.key("crew").s(c.race).i(c.owner).f(c.hp).i(c.destX).i(c.destY).i(c.stationRoom).i(c.uid).s(c.name)
+            .i(c.female ? 1 : 0);
+    }
+    for (int y = 0; y < gh_; ++y)
+        for (int x = 0; x < gw_; ++x) {
+            const TileState& t = tiles_[size_t(y * gw_ + x)];
+            if (t.fire > 0 || t.breach > 0) w.key("tile").i(x + gx0_).i(y + gy0_).f(t.fire).f(t.breach);
+        }
+    for (size_t i = 0; i < rooms_.size(); ++i)
+        if (rooms_[i].oxygen < 100) w.key("o2").i(layout_.rooms[i].id).f(rooms_[i].oxygen);
+    w.key("ship_end");
+}
+
+bool Ship::loadState(core::SaveReader& r, const data::Blueprints& bps) {
+    weapons_.clear();
+    drones_.clear();
+    crew_.clear();
+    augments_.clear();
+    for (TileState& t : tiles_) t = TileState{};
+    for (RoomState& rs : rooms_) rs.oxygen = 100;
+    struct Pw { bool powered, deployed; };
+    std::vector<Pw> wpw, dpw;
+    bool sawShip = false;
+    while (r.next()) {
+        if (r.is("ship_end")) break;
+        if (r.is("ship")) {
+            sawShip = true;
+            hull_ = int(r.i(0));
+            if (hull_ > hullMax_) hull_ = hullMax_;
+            missiles_ = int(r.i(1));
+            droneParts_ = int(r.i(2));
+            reactorMax_ = int(r.i(3));
+            autofire_ = r.i(4) != 0;
+            superShield_ = int(r.i(5));
+            superShieldMax_ = int(r.i(6));
+            if (r.count() > 7) nextUid_ = int(r.i(7));
+        } else if (r.is("aug")) {
+            augments_.push_back(r.s(0));
+        } else if (r.is("sys")) {
+            data::SystemId id = data::systemFromName(r.s(0).c_str());
+            if (id == data::SYS_NONE) continue;
+            SystemState* s = systemMut(id);
+            if (!s && bp_)  // installed during the run (event / store)
+                if (const data::ShipSystemDef* d = bp_->system(id))
+                    if (installSystem(*d, 1)) s = systemMut(id);
+            if (!s) continue;
+            s->capacity = int(r.i(1));
+            s->damage = int(r.i(2));
+            if (s->damage > s->capacity) s->damage = s->capacity;
+            s->want = int(r.i(3));
+            s->limit = int(r.i(4));
+            s->ion = 0;
+            s->power = 0;
+        } else if (r.is("wpn")) {
+            if (const data::WeaponBlueprint* wb = bps.weapon(r.s(0).c_str())) {
+                WeaponState ws;
+                ws.bp = wb;
+                weapons_.push_back(ws);
+                wpw.push_back({r.i(1) != 0, false});
+            }
+        } else if (r.is("drn")) {
+            if (const data::DroneBlueprint* db = bps.drone(r.s(0).c_str())) {
+                DroneState ds;
+                ds.bp = db;
+                drones_.push_back(ds);
+                dpw.push_back({r.i(1) != 0, r.i(2) != 0});
+            }
+        } else if (r.is("crew")) {
+            Crew c;
+            c.race = r.s(0);
+            c.traits = raceTraits(c.race);
+            c.owner = int(r.i(1));
+            c.hp = r.f(2);
+            if (c.hp > c.traits.maxHp) c.hp = c.traits.maxHp;
+            int tx = int(r.i(3)), ty = int(r.i(4));
+            c.uid = int(r.i(6));
+            c.name = r.s(7);
+            c.female = r.i(8) != 0;
+            int room = roomAt(tx, ty);
+            if (room >= 0 && !tileReserved(tx, ty, -1)) {
+                c.tileX = c.destX = tx;
+                c.tileY = c.destY = ty;
+                c.x = (tx + 0.5f) * T;
+                c.y = (ty + 0.5f) * T;
+                c.room = room;
+                c.stationRoom = int(r.i(5));
+                crew_.push_back(c);
+                updateManning(crew_.back());
+            } else {
+                int st = int(r.i(5));
+                int idx = addCrew(c, st >= 0 ? st : room);
+                if (idx >= 0) crew_[size_t(idx)].stationRoom = st;
+            }
+        } else if (r.is("tile")) {
+            if (TileState* t = tileMut(int(r.i(0)), int(r.i(1)))) {
+                t->fire = r.f(2);
+                t->breach = r.f(3);
+            }
+        } else if (r.is("o2")) {
+            int ri = roomIndex(int(r.i(0)));
+            if (ri >= 0) rooms_[size_t(ri)].oxygen = r.f(1);
+        }
+    }
+    if (!sawShip) return false;
+    superShield_ = superShield_ > superShieldMax_ ? superShieldMax_ : superShield_;
+    // Power: subsystems full, main systems up to what was asked for (reactor permitting),
+    // then weapons / drones in slot order.
+    for (SystemState& s : systems_) {
+        if (s.subsystem) {
+            s.power = s.want = s.usable();
+            continue;
+        }
+        if (s.id == data::SYS_WEAPONS || s.id == data::SYS_DRONES) {
+            s.power = 0;
+            continue;
+        }
+        int want = s.want < s.usable() ? s.want : s.usable();
+        int p = want < reactorFree() ? want : reactorFree();
+        s.power = p > 0 ? p : 0;
+    }
+    for (size_t i = 0; i < weapons_.size(); ++i)
+        if (wpw[i].powered) setWeaponPowered(int(i), true);
+    for (size_t i = 0; i < drones_.size(); ++i) {
+        drones_[i].deployed = dpw[i].deployed && drones_[i].bp->kind != data::DroneType::Boarder;
+        if (dpw[i].powered) setDronePowered(int(i), true);
+    }
+    for (const Crew& c : crew_)
+        if (c.uid >= nextUid_ && c.owner == side_) nextUid_ = c.uid + 1;
+    return true;
 }
 
 void Ship::toggleDoor(int door) {

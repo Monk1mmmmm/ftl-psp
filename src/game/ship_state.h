@@ -11,6 +11,7 @@
 
 #include "data/blueprints.h"
 #include "core/rng.h"
+#include "core/serial.h"
 #include "data/ship_layout.h"
 
 namespace game {
@@ -35,6 +36,8 @@ RaceTraits raceTraits(const std::string& race);
 
 struct Crew {
     std::string race;
+    std::string name;     // player crew: from data/names.xml ("" if none loaded)
+    bool female = false;  // humans: female sprite set
     RaceTraits traits;
     int uid = 0;            // unique per battle; survives moving between ships
     int owner = 0;          // 0 = player side, 1 = enemy side (hostile if != ship side)
@@ -143,6 +146,7 @@ class Ship {
 public:
     bool init(const data::ShipBlueprint& bp, const data::ShipLayout& layout,
               const data::Blueprints* bps = nullptr);  // bps needed for weapons/drones/augments
+    void seedNames(uint64_t seed) { nameRng_ = core::Rng(seed, 77); }  // before init(): per-run crew names
     void tick(float dt);
 
     // Commands
@@ -250,6 +254,12 @@ public:
     void resetForCombat();  // clear shields charge, weapon charge, intruders gone etc.
     int systemMax(data::SystemId id) const;  // upgrade cap from blueprint "max" (default 8)
 
+    // Save files (between fights): hull, resources, systems, power, weapons, drones, augments,
+    // crew, fires/breaches, oxygen. loadState expects init() with the same blueprint first and
+    // reads records until "ship_end". In-flight combat state (charges, projectiles) is not kept.
+    void saveState(core::SaveWriter& w) const;
+    bool loadState(core::SaveReader& r, const data::Blueprints& bps);
+
     // Boarding. side_ = which side this ship belongs to (0 player, 1 enemy).
     void setSide(int s) { side_ = s; }
     int side() const { return side_; }
@@ -323,6 +333,8 @@ private:
     std::vector<TileState> tiles_;  // same indexing as grid_
     std::vector<RoomState> rooms_;  // parallel to layout_.rooms
     core::Rng rng_{0x5eed};
+    core::Rng nameRng_{0x6e616d65};  // crew names only (keeps the sim RNG sequence unchanged)
+    void nameCrew(Crew& c);
     float fireSpreadAcc_ = 0;
     std::vector<WeaponState> weapons_;
     std::vector<DroneState> drones_;

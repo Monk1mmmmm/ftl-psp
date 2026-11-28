@@ -37,6 +37,7 @@ void Run::start(const data::Blueprints& bps, const data::EventDb& ev, const data
     ev_ = &ev;
     text_ = &text;
     player_ = player;
+    seed_ = seed;
     rng_ = core::Rng(seed, 31);
     scrap = kStartScrap;
     fuel = kStartFuel;
@@ -47,10 +48,161 @@ void Run::start(const data::Blueprints& bps, const data::EventDb& ev, const data
     usedUnique_.clear();
     encounter_ = nullptr;
     hostile_ = false;
+    inCombatDialog_ = false;
     genSector("CIVILIAN_SECTOR");
+    snapshot(Pending::SectorStart);
+    enterSectorStart();
+}
+
+void Run::enterSectorStart() {
     const data::SectorDesc* d = ev_->sector(sectorName_.c_str());
     int idx = ev_->resolve(ev_->find(d && !d->startEvent.empty() ? d->startEvent.c_str() : "START_BEACON"), rng_);
     enterEvent(idx);
+}
+
+// ---------------------------------------------------------------------------
+// Save / continue
+
+namespace {
+constexpr int kSaveVersion = 1;
+}
+
+void Run::snapshot(Pending p) {
+    if (!player_) return;
+    core::SaveWriter w;
+    w.key("ftlpsp_save").i(kSaveVersion);
+    w.key("data").i(ev_->eventCount());
+    w.key("ship_bp").s(shipName);
+    w.key("run").u64(seed_).i(scrap).i(fuel).i(sector).i(jumps).i(cur_).f(fleetX_).i(int(p));
+    w.key("rng").u64(rng_.state()).u64(rng_.increment());
+    w.key("sector_name").s(sectorName_);
+    for (const std::string& s : usedSectors_) w.key("used_sector").s(s);
+    for (const std::string& s : usedUnique_) w.key("used_unique").s(s);
+    for (const std::string& s : cargo) w.key("cargo").s(s);
+    for (const Beacon& b : beacons_) {
+        w.key("beacon").f(b.x).f(b.y).i(b.event).i(b.visited).i(b.exit).i(b.store).i(b.nebula).i(b.distress).i(b.quest)
+            .s(b.env).s(b.envTarget);
+        w.key("links");
+        for (int l : b.links) w.i(l);
+        for (const StoreItem& it : b.stock) w.key("stock").i(int(it.kind)).s(it.name).s(it.label).i(it.price).i(it.soldOut);
+    }
+    w.key("ship_begin");
+    player_->saveState(w);
+    w.key("end");
+    saveBlob = std::move(w.str());
+    saveReady = true;
+}
+
+std::string Run::savedShip(const std::string& blob) {
+    core::SaveReader r(blob);
+    if (!r.next() || !r.is("ftlpsp_save") || r.i(0) != kSaveVersion) return std::string();
+    bool ended = false;
+    std::string ship;
+    while (r.next()) {
+        if (r.is("ship_bp")) ship = r.s(0);
+        else if (r.is("end")) ended = true;
+    }
+    return ended ? ship : std::string();
+}
+
+bool Run::restore(const std::string& blob, const data::Blueprints& bps, const data::EventDb& ev,
+                  const data::TextDb& text, Ship* player) {
+    bps_ = &bps;
+    ev_ = &ev;
+    text_ = &text;
+    player_ = nullptr;
+    core::SaveReader r(blob);
+    if (!r.next() || !r.is("ftlpsp_save") || r.i(0) != kSaveVersion) return false;
+    beacons_.clear();
+    usedSectors_.clear();
+    usedUnique_.clear();
+    cargo.clear();
+    store_.clear();
+    Pending pend = Pending::None;
+    bool ended = false, shipOk = false, dataOk = false;
+    while (r.next()) {
+        if (r.is("data")) {
+            dataOk = r.i(0) == ev.eventCount();
+        } else if (r.is("ship_bp")) {
+            shipName = r.s(0);
+        } else if (r.is("run")) {
+            seed_ = r.u64(0);
+            scrap = int(r.i(1));
+            fuel = int(r.i(2));
+            sector = int(r.i(3));
+            jumps = int(r.i(4));
+            cur_ = int(r.i(5));
+            fleetX_ = r.f(6);
+            pend = Pending(r.i(7));
+        } else if (r.is("rng")) {
+            rng_.restore(r.u64(0), r.u64(1));
+        } else if (r.is("sector_name")) {
+            sectorName_ = r.s(0);
+        } else if (r.is("used_sector")) {
+            usedSectors_.push_back(r.s(0));
+        } else if (r.is("used_unique")) {
+            usedUnique_.push_back(r.s(0));
+        } else if (r.is("cargo")) {
+            cargo.push_back(r.s(0));
+        } else if (r.is("beacon")) {
+            Beacon b;
+            b.x = r.f(0);
+            b.y = r.f(1);
+            b.event = int(r.i(2));
+            if (b.event >= ev.eventCount()) b.event = -1;
+            b.visited = r.i(3) != 0;
+            b.exit = r.i(4) != 0;
+            b.store = r.i(5) != 0;
+            b.nebula = r.i(6) != 0;
+            b.distress = r.i(7) != 0;
+            b.quest = r.i(8) != 0;
+            b.env = r.s(9);
+            b.envTarget = r.s(10);
+            beacons_.push_back(b);
+        } else if (r.is("links") && !beacons_.empty()) {
+            for (int k = 0; k < r.count(); ++k) beacons_.back().links.push_back(int(r.i(k)));
+        } else if (r.is("stock") && !beacons_.empty()) {
+            StoreItem it;
+            it.kind = StoreItem::Kind(r.i(0));
+            it.name = r.s(1);
+            it.label = r.s(2);
+            it.price = int(r.i(3));
+            it.soldOut = r.i(4) != 0;
+            beacons_.back().stock.push_back(it);
+        } else if (r.is("ship_begin")) {
+            shipOk = player->loadState(r, bps);
+        } else if (r.is("end")) {
+            ended = true;
+            break;
+        }
+    }
+    const int n = int(beacons_.size());
+    bool linksOk = n > 0;
+    for (const Beacon& b : beacons_)
+        for (int l : b.links) linksOk &= l >= 0 && l < n;
+    if (!ended || !shipOk || !dataOk || !linksOk || cur_ < 0 || cur_ >= n) {
+        plat::log("save: rejected (end %d ship %d data %d links %d cur %d/%d)", ended, shipOk, dataOk, linksOk, cur_, n);
+        return false;
+    }
+    player_ = player;
+    const data::SectorDesc* desc = ev_->sector(sectorName_.c_str());
+    sectorTitle_ = desc && !desc->nameId.empty() ? std::string(text_->get(desc->nameId.c_str())) : sectorName_;
+    encounter_ = nullptr;
+    hostile_ = inCombatDialog_ = pendingStore_ = combatLoaded_ = false;
+    outcomeDelay_ = combatTime_ = 0;
+    evIdx_ = -1;
+    evText_.clear();
+    evSummary_.clear();
+    choices_.clear();
+    toast.clear();
+    nextSectors_.clear();
+    shipChanged = true;
+    ++dialogId;
+    phase_ = Phase::Map;
+    plat::log("save: continue sector %d (%s), beacon %d, pending %d", sector, sectorName_.c_str(), cur_, int(pend));
+    if (pend == Pending::Arrive) arrive();
+    else if (pend == Pending::SectorStart) enterSectorStart();
+    return true;
 }
 
 // ---------------------------------------------------------------------------
@@ -180,6 +332,7 @@ bool Run::jump(int b) {
     float step = kFleetStep * (beacons_[size_t(cur_)].nebula ? 0.5f : 1.0f);
     fleetX_ += step;
     cur_ = b;
+    snapshot(Pending::Arrive);
     arrive();
     return true;
 }
@@ -203,7 +356,12 @@ void Run::waitForRescue() {
     char m[96];
     snprintf(m, sizeof m, "A passing trader answers your distress call: +%d fuel. The fleet draws closer.", f);
     toast = m;
-    if (overtaken(cur_)) arrive();
+    if (overtaken(cur_)) {
+        snapshot(Pending::Arrive);
+        arrive();
+    } else {
+        snapshot();
+    }
 }
 
 void Run::arrive() {
@@ -276,9 +434,8 @@ void Run::pickSector(int i) {
     ++sector;
     std::string name = nextSectors_[size_t(i)];
     genSector(name);
-    const data::SectorDesc* d = ev_->sector(name.c_str());
-    int idx = ev_->resolve(ev_->find(d && !d->startEvent.empty() ? d->startEvent.c_str() : "START_BEACON"), rng_);
-    enterEvent(idx);
+    snapshot(Pending::SectorStart);
+    enterSectorStart();
 }
 
 // ---------------------------------------------------------------------------
@@ -696,11 +853,27 @@ void Run::endDialog() {
     player_->setFtlCharge(1.0f);
     if (pendingStore_) {
         pendingStore_ = false;
-        genStore();
-        phase_ = Phase::Store;
+        phase_ = Phase::Map;
+        openStore();
         return;
     }
     phase_ = Phase::Map;
+}
+
+bool Run::canOpenStore() const {
+    return phase_ == Phase::Map && cur_ >= 0 && beacons_[size_t(cur_)].store && !overtaken(cur_);
+}
+
+void Run::openStore() {
+    if (!canOpenStore()) return;
+    Beacon& b = beacons_[size_t(cur_)];
+    if (b.stock.empty()) {
+        genStore();
+        b.stock = store_;
+    } else {
+        store_ = b.stock;
+    }
+    phase_ = Phase::Store;
 }
 
 bool Run::tickCombat(float dt, Battle& battle, Ship& enemy) {
@@ -906,6 +1079,7 @@ bool Run::sellWeapon(int i) {
     scrap += w->cost / 2;
     player_->removeWeapon(i);
     shipChanged = true;
+    if (phase_ == Phase::Map) snapshot();
     return true;
 }
 
@@ -929,6 +1103,7 @@ bool Run::upgrade(data::SystemId id) {
     if (c < 0 || scrap < c) return false;
     if (!player_->upgradeSystem(id)) return false;
     scrap -= c;
+    if (phase_ == Phase::Map) snapshot();
     return true;
 }
 
@@ -943,6 +1118,7 @@ bool Run::upgradeReactor() {
     if (c < 0 || scrap < c) return false;
     player_->upgradeReactor(1);
     scrap -= c;
+    if (phase_ == Phase::Map) snapshot();
     return true;
 }
 
@@ -958,6 +1134,7 @@ bool Run::equipCargo(int i) {
     }
     cargo.erase(cargo.begin() + i);
     shipChanged = true;
+    if (phase_ == Phase::Map) snapshot();
     return true;
 }
 
@@ -966,6 +1143,7 @@ bool Run::unequipWeapon(int i) {
     cargo.push_back(player_->weapons()[size_t(i)].bp->name);
     player_->removeWeapon(i);
     shipChanged = true;
+    if (phase_ == Phase::Map) snapshot();
     return true;
 }
 
@@ -974,11 +1152,21 @@ bool Run::unequipDrone(int i) {
     cargo.push_back(player_->drones()[size_t(i)].bp->name);
     player_->removeDrone(i);
     shipChanged = true;
+    if (phase_ == Phase::Map) snapshot();
+    return true;
+}
+
+bool Run::renameCrew(int i, const std::string& name) {
+    if (!player_ || i < 0 || i >= player_->crewCount() || name.empty()) return false;
+    player_->crewMut(i).name = name.substr(0, 20);
+    if (phase_ == Phase::Map) snapshot();
     return true;
 }
 
 void Run::leaveStore() {
-    if (phase_ == Phase::Store) phase_ = Phase::Map;
+    if (phase_ != Phase::Store) return;
+    if (cur_ >= 0) beacons_[size_t(cur_)].stock = store_;
+    phase_ = Phase::Map;
 }
 
 }  // namespace game
