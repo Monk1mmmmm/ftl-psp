@@ -2,6 +2,20 @@
 
 Newest first. Each item: commit, what to check. Copy `build/psp/EBOOT.PBP` (and `out/FTLPSP.PAK` when noted).
 
+## Mind control (new system) — copy EBOOT.PBP (PAK unchanged)
+
+- Sandbox vs the stage-3 flagship (BOSS_3_NORMAL_DLC): after its boarders arrive (~20 s), one of
+  your crew turns purple, is no longer selectable, and fights / sabotages for the enemy for 28 s,
+  then turns back.
+- With a player ship that has mind control (Lanius B and Slug C start with it; others buy it): L+R+→, then
+  X on an enemy room where you can see crew (sensors / your own crew there). One crewman there turns
+  purple and fights his crewmates (level 1 14 s, 2 = 20 s, 3 = 28 s; stronger at 2-3). Toasts:
+  "can't see into that room", "No enemy crew to control there", "Blocked by the enemy's Zoltan
+  shield", "Mind control not ready".
+- L+R+→ then X on your own room with a purple (controlled) crewman: "Crewman freed".
+- The hint bar shows the mind control prompt while aiming; O cancels.
+- Sound: the mind control sound plays on use.
+
 ## M9: flagship power surges — copy EBOOT.PBP (PAK unchanged)
 
 - Quickest: Menu ▸ Developer ▸ Combat sandbox, then "Next enemy" until the Rebel Flagship stage 2
@@ -37,7 +51,7 @@ Newest first. Each item: commit, what to check. Copy `build/psp/EBOOT.PBP` (and 
   then **VICTORY**; the ship's win counts for unlocks (Type A of the next ship in the chain).
 - Federation cruiser (if unlocked): its Artillery Beam now works (fires by itself every 50 s at power
   1, faster with more power); a small orange charge bar next to its power column.
-- Not done yet: mind control.
+- Not done yet: easy / hard flagship variants.
 - Autoplay ("AI plays my ship"): fights intruders that board outside combat, buys upgrades
   (shields first), keeps oxygen powered in ion storms, unpowers missile weapons with no missiles left.
 

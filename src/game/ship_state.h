@@ -60,6 +60,12 @@ struct Crew {
     float stun = 0;        // seconds stunned (no move/work/fight)
     float animTime = 0;
     int droneSlot = -1;    // boarding drone: owner's drone slot
+    // Mind control (AE): while `mind`, `owner` is the controlling side and the crewman acts for it
+    // (AI only, no orders); released by Battle when the controller's system time runs out.
+    bool mind = false;
+    int mindOwner = 0;                 // real side while controlled
+    float mindHp = 0, mindFight = 1;  // level 2-3 boosts, undone on release
+    int trueOwner() const { return mind ? mindOwner : owner; }
 };
 
 struct SystemState {

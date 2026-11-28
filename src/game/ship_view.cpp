@@ -555,6 +555,7 @@ void ShipView::draw(const View& v, gfx::QuadBatch& qb, const Ship& ship) const {
         float cx = v.sx(gx + c.x), cy = v.sy(gy + c.y);
         // Boarders: enemy crew on our ship tinted red, our crew on the enemy ship tinted green.
         uint32_t tint = !ship.hostile(c) ? 0xFFFFFFFF : c.owner == 0 ? rgba(150, 255, 150) : rgba(255, 140, 140);
+        if (c.mind) tint = rgba(240, 140, 255);  // mind controlled (either way): purple
         if (c.stun > 0) tint = rgba(170, 170, 255);
         plat::Sprite s{floorf(cx - w / 2 + 0.5f), floorf(cy - h / 2 + 0.5f), w, h, col * fu, row * fv,
                        (col + 1) * fu, (row + 1) * fv, tint};

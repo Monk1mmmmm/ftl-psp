@@ -40,7 +40,7 @@ Implementation: `src/ui/hybrid_input.cpp` → `ui::Cmd` commands (game logic nev
 | ↑ | Cloak (when charged) |
 | ↓ | Teleporter: crew in the teleporter room → aim, ✕ on enemy room sends them; nobody in the room → recall boarders |
 | ← | Hacking: no drone yet → aim, ✕ on an enemy system room launches it; drone attached → hack pulse |
-| → | Mind control (not implemented yet) |
+| → | Mind control: then X on a room of either ship (enemy crew there, or your own controlled crew to free) |
 | Start | Battery |
 
 Aiming (any of the above) puts the cursor in enemy-room mode: D-pad jumps between enemy rooms, ○ cancels.

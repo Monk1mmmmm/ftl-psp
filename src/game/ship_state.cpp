@@ -961,7 +961,7 @@ int Ship::intruderCount() const {
 
 int Ship::nativeCount() const {
     int n = 0;
-    for (const Crew& c : crew_) n += c.alive && !hostile(c) && !c.traits.drone;
+    for (const Crew& c : crew_) n += c.alive && c.trueOwner() == side_ && !c.traits.drone;  // incl. mind controlled
     return n;
 }
 
@@ -1537,7 +1537,7 @@ void Ship::saveState(core::SaveWriter& w) const {
     for (const DroneState& d : drones_) w.key("drn").s(d.bp->name).i(d.powered ? 1 : 0).i(d.deployed ? 1 : 0);
     for (const Crew& c : crew_) {
         if (!c.alive || c.traits.drone) continue;  // boarding drones are re-launched, bodies dropped
-        w.key("crew").s(c.race).i(c.owner).f(c.hp).i(c.destX).i(c.destY).i(c.stationRoom).i(c.uid).s(c.name)
+        w.key("crew").s(c.race).i(c.trueOwner()).f(c.hp).i(c.destX).i(c.destY).i(c.stationRoom).i(c.uid).s(c.name)
             .i(c.female ? 1 : 0).i(c.stationX).i(c.stationY);
     }
     for (int y = 0; y < gh_; ++y)

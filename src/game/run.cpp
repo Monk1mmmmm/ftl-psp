@@ -617,7 +617,7 @@ void Run::bossBeaten(const Ship& enemy) {
         const int room = enemy.systems()[size_t(a.sys)].room;
         for (int i = 0; i < enemy.crewCount(); ++i) {
             const Crew& c = enemy.crew(i);
-            if (c.alive && c.owner == 1 && !c.traits.drone && c.room == room) --bossCrew_;
+            if (c.alive && c.trueOwner() == 1 && !c.traits.drone && c.room == room) --bossCrew_;
         }
     }
     if (bossCrew_ < 0) bossCrew_ = 0;

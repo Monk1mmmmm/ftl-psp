@@ -105,7 +105,28 @@ sector (shields capped at 2 + sector); weapons/drones drawn from `load=` bluepri
 weapons/drones system power (max 4 weapons / 2 drones or `count`); reactor sized to power everything;
 crew `amount` + up to sector/2 extra (≤ `max`). Real FTL scaling also depends on difficulty and events (M6).
 
+## Mind control (AE)
+
+`Battle::mindControl(side, ship, room)`; rules from the FTL wiki "Mind Control":
+
+- Needs the system charged (20 s). Picks a random valid crewman in the room on either ship: an enemy
+  of the user (not a Slug, not a drone, not already controlled by the user), or, for the player only,
+  one of its own crew under enemy control, who is freed (any level frees). The enemy can't free its
+  crew from the player's control.
+- Lasts 14 / 20 / 28 s at system level 1 / 2 / 3 (the system holds no charge meanwhile, then
+  recharges). Level 2: +15 hp, +25 % fight damage; level 3: +30 hp, +100 %. Ends early when the
+  controller's system loses power, and at the end of the fight.
+- Blocked by the target ship's Zoltan shield unless the user has `ZOLTAN_BYPASS`. The player needs to
+  see the room (sensors 2+, or own crew in it); the enemy doesn't.
+- Implementation: the crewman's `owner` becomes the controller's side (`Crew::mind`, `mindOwner`), so
+  the existing intruder / boarder AI drives it: on its own ship it fights its old crewmates and
+  sabotages systems. It can't be given orders. Crew counts (crew-dead results, achievements, saves)
+  use the real side (`Crew::trueOwner()`). Only the player can teleport mind-controlled crew.
+- Drawn tinted purple. Controls: L+R+→, then a room on either ship (X).
+- AI (enemy, autoplay): uses it as soon as it's ready on the room with the most enemy crew; autoplay
+  frees its own crew first.
+
 ## Not implemented yet
 
-Mind control, lockdown (crystal), drone pathing inside ships, defense-drone accuracy vs fast lasers beyond a
+Lockdown (crystal), drone pathing inside ships, defense-drone accuracy vs fast lasers beyond a
 flat roll, crew skills, enemy surrender/escape (M6), sounds (M8), explosions/hit flashes.

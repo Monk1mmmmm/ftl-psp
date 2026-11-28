@@ -281,4 +281,76 @@ void testCombat() {
         CCHECK(hullA[0] == hullA[1] && hullB[0] == hullB[1] && res[0] == res[1]);
         CCHECK(hullA[0] < 20 || hullB[0] < 20);
     }
+    {  // mind control: level 3 = 28 s, +30 hp; Zoltan shield blocks; the player frees own crew
+        using M = game::Battle::MindResult;
+        data::ShipBlueprint bpA, bpB;
+        data::ShipLayout la, lb;
+        makeShip(bpA, la, 2, 1);
+        makeShip(bpB, lb, 0, 0);
+        for (data::ShipBlueprint* bp : {&bpA, &bpB})
+            for (data::ShipSystemDef& d : bp->systems)
+                if (d.id == data::SYS_DRONES) {
+                    d.id = data::SYS_MIND;
+                    d.power = 3;
+                }
+        game::Ship a, b;
+        a.setSide(0);
+        a.init(bpA, la);
+        b.setSide(1);
+        b.init(bpB, lb);
+        game::Battle battle;
+        battle.start(&a, &b, 3);
+        battle.setAi(0, false);
+        battle.setAi(1, false);
+        auto run = [&](float s) {
+            for (int i = 0; i < int(s * 60); ++i) {
+                a.tick(1.0f / 60);
+                b.tick(1.0f / 60);
+                battle.tick(1.0f / 60);
+            }
+        };
+        auto controlled = [](const game::Ship& s) {
+            for (int i = 0; i < s.crewCount(); ++i)
+                if (s.crew(i).mind) return i;
+            return -1;
+        };
+        const int rb = b.crew(0).room;
+        CCHECK(a.system(data::SYS_MIND) && a.system(data::SYS_MIND)->power == 3);
+        CCHECK(battle.mindControl(0, 1, rb) == M::NotReady);
+        run(21);
+        CCHECK(battle.mindControl(0, 1, 99) == M::NoTarget);
+        b.setSuperShield(5, 5);
+        CCHECK(battle.mindControl(0, 1, rb) == M::Shielded);
+        b.setSuperShield(0, 0);
+        CCHECK(battle.mindControl(0, 1, rb) == M::Ok);
+        int ci = controlled(b);
+        CCHECK(ci >= 0 && b.crew(ci).owner == 0 && b.hostile(b.crew(ci)) && b.crew(ci).traits.maxHp == 130.0f);
+        CCHECK(b.nativeCount() == 3 && battle.result() == game::Battle::Result::None);  // still counts as theirs
+        run(27);
+        CCHECK(controlled(b) == ci);
+        run(1.5f);
+        CCHECK(controlled(b) < 0 && b.crew(ci).owner == 1 && b.crew(ci).traits.maxHp == 100.0f && b.crew(ci).hp <= 100.0f);
+        // The enemy takes one of ours; we free it (any level works); the enemy can't free its own.
+        run(21);  // our system recharges (no charging while it held its target)
+        const int ra = a.crew(0).room;
+        CCHECK(battle.mindControl(1, 0, ra) == M::Ok);
+        ci = controlled(a);
+        CCHECK(ci >= 0 && a.hostile(a.crew(ci)) && a.nativeCount() == 3);
+        CCHECK(battle.mindControl(1, 1, b.crew(0).room) != M::Freed);
+        CCHECK(battle.mindControl(0, 0, a.crew(ci).room) == M::Freed);
+        CCHECK(controlled(a) < 0 && !a.hostile(a.crew(ci)));
+        // depowering the controller's system ends it early
+        run(21);
+        int live = 0;
+        while (live < b.crewCount() - 1 && !b.crew(live).alive) ++live;
+        const M mr = battle.mindControl(0, 1, b.crew(live).room);
+        if (mr != M::Ok)
+            fprintf(stderr, "mind: %d charge %.2f active %.1f power %d alive %d\n", int(mr), a.system(data::SYS_MIND)->charge,
+                    a.system(data::SYS_MIND)->active, a.system(data::SYS_MIND)->power, int(b.crew(1).alive));
+        CCHECK(mr == M::Ok && controlled(b) >= 0);
+        while (a.powerDown(data::SYS_MIND)) {}
+        run(0.5f);
+        CCHECK(controlled(b) < 0);
+        battle.stop();
+    }
 }

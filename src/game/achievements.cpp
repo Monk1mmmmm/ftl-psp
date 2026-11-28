@@ -16,7 +16,7 @@ int ownCrew(const Ship& s) {
     int n = 0;
     for (int i = 0; i < s.crewCount(); ++i) {
         const Crew& c = s.crew(i);
-        n += c.alive && c.owner == 0 && !c.traits.drone;
+        n += c.alive && c.trueOwner() == 0 && !c.traits.drone;
     }
     return n;
 }
@@ -95,7 +95,7 @@ void AchTracker::poll(Run& run, const Ship& player, const Ship* enemy) {
         int nr = 0;
         for (int i = 0; i < player.crewCount(); ++i) {
             const Crew& c = player.crew(i);
-            if (!c.alive || c.owner != 0 || c.traits.drone) continue;
+            if (!c.alive || c.trueOwner() != 0 || c.traits.drone) continue;
             bool seen = false;
             for (int k = 0; k < nr; ++k) seen |= races[k] == c.race;
             if (!seen && nr < 16) races[nr++] = c.race;

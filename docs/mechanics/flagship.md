@@ -94,4 +94,4 @@ tests) keeps the player's hull full.
 
 ## Not done yet
 - Easy / hard variants; the hard layout's extra rooms.
-- Mind control (stage 3 has the system, it does nothing yet).
+- Stage 3 uses mind control (level 3) through the normal system (docs/mechanics/combat.md).

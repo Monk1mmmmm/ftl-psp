@@ -189,7 +189,7 @@ struct ShipViewer {
     game::Ship sim;       // simulation
     game::Battle battle;
     // Aiming at the enemy ship: weapon (slot in `targeting`), beam end room, hack drone, teleport.
-    enum class Aim : uint8_t { None, Weapon, Beam2, Hack, Teleport };
+    enum class Aim : uint8_t { None, Weapon, Beam2, Hack, Teleport, Mind };
     Aim aim = Aim::None;
     int targeting = -1;  // weapon slot being aimed
     int aimRoom1 = -1;   // beam start room
@@ -780,6 +780,33 @@ struct ShipViewer {
         }
     }
 
+    // Player crew the player can give orders to (not intruders, not mind controlled either way).
+    bool orderable(int i) const {
+        const game::Crew& c = sim.crew(i);
+        return c.alive && !sim.hostile(c) && !c.mind;
+    }
+    // Player mind control on a room of ship `onShip` (0 own, 1 enemy).
+    void mindAt(int onShip, int room) {
+        aim = Aim::None;
+        targeting = -1;
+        if (onShip == 1 && sensorLevel() < 2) {  // needs sight of the room (own crew there counts)
+            bool seen = false;
+            for (int i = 0; i < enemy.crewCount(); ++i) seen |= enemy.crew(i).alive && enemy.crew(i).owner == 0 && enemy.crew(i).room == room;
+            if (!seen) {
+                say("Mind control: can't see into that room");
+                return;
+            }
+        }
+        using M = game::Battle::MindResult;
+        switch (battle.mindControl(0, onShip, room)) {
+            case M::Ok: say("Mind control!"); sfx("mindControl"); break;
+            case M::Freed: say("Crewman freed from mind control"); sfx("mindControl"); break;
+            case M::NotReady: say("Mind control not ready"); break;
+            case M::NoTarget: say("No enemy crew to control there"); break;
+            case M::Shielded: say("Blocked by the enemy's Zoltan shield"); break;
+        }
+    }
+
     void apply(const ui::Command& c) {
         snprintf(lastCmd, sizeof lastCmd, "%s %d", ui::cmdName(c.type), c.a);
         plat::log("cmd %s", lastCmd);
@@ -796,13 +823,13 @@ struct ShipViewer {
             case ui::Cmd::SelectCrew: {
                 // b: 0 = k-th own crew (shortcut), 1 = add k-th own crew, 2 = direct crew index (cursor)
                 int i = c.b == 2 ? c.a : ownCrew(c.a);
-                if (i < 0 || i >= sim.crewCount() || !sim.crew(i).alive || sim.hostile(sim.crew(i))) break;
+                if (i < 0 || i >= sim.crewCount() || !orderable(i)) break;
                 if (c.b != 1) ship.clearSelection();
                 ship.setSelected(i, true);
                 break;
             }
             case ui::Cmd::SelectAllCrew:
-                for (int i = 0; i < sim.crewCount(); ++i) ship.setSelected(i, sim.crew(i).alive && !sim.hostile(sim.crew(i)));
+                for (int i = 0; i < sim.crewCount(); ++i) ship.setSelected(i, orderable(i));
                 break;
             case ui::Cmd::Deselect:
                 ship.clearSelection();
@@ -845,6 +872,7 @@ struct ShipViewer {
                     case Aim::Hack:
                         say(battle.launchHack(0, c.a) ? "Hacking drone launched" : "Can't hack that (needs a system room + drone part)");
                         break;
+                    case Aim::Mind: mindAt(1, c.a); return;
                     case Aim::Teleport: {
                         int n = battle.teleportSend(0, c.a);
                         if (n) sfx("teleport");
@@ -917,7 +945,15 @@ struct ShipViewer {
                 say("Crew stations saved");
                 if (runMode && run.active() && run.phase() == game::Run::Phase::Map) run.snapshot();
                 break;
-            case ui::Cmd::MindControl: say("Mind control: not implemented yet"); break;
+            case ui::Cmd::MindControl:
+                if (!sim.system(data::SYS_MIND)) say("No mind control system");
+                else if (!enemyOk || !battle.active()) say("Mind control: no fight");
+                else if (!sim.systemReady(data::SYS_MIND)) say("Mind control not ready");
+                else {
+                    aim = Aim::Mind;
+                    say("Mind control: pick a room with enemy crew (either ship)");
+                }
+                break;
             case ui::Cmd::Jump:
                 if (!runMode) say("Star map: start a run (Menu > New run)");
                 else if (run.phase() == game::Run::Phase::Combat && !sim.ftlReady()) say("FTL drive still charging");
@@ -926,10 +962,14 @@ struct ShipViewer {
             case ui::Cmd::MoveCrew:
             case ui::Cmd::RoomAction: {
                 bool any = false;
-                for (int i = 0; i < sim.crewCount(); ++i) any |= ship.selected(i);
+                if (aim == Aim::Mind) {  // mind control on our own ship: free our crew / take a boarder
+                    mindAt(0, c.a);
+                    break;
+                }
+                for (int i = 0; i < sim.crewCount(); ++i) any |= ship.selected(i) && orderable(i);
                 if (any) {
                     for (int i = 0; i < sim.crewCount(); ++i)
-                        if (ship.selected(i)) sim.moveCrew(i, c.a);
+                        if (ship.selected(i) && orderable(i)) sim.moveCrew(i, c.a);
                     ship.clearSelection();
                 } else if (c.type == ui::Cmd::RoomAction) {
                     // select next crew member in this room (cycles on repeated presses)
@@ -937,7 +977,7 @@ struct ShipViewer {
                     int n = sim.crewCount(), pick = -1;
                     for (int k = 1; k <= n && pick < 0; ++k) {
                         int i = (lastPick + k + n) % n;
-                        if (sim.crew(i).alive && !sim.hostile(sim.crew(i)) && sim.crew(i).room == c.a) pick = i;
+                        if (orderable(i) && sim.crew(i).room == c.a) pick = i;
                     }
                     if (pick >= 0) {
                         ship.setSelected(pick, true);
@@ -1035,12 +1075,13 @@ struct ShipViewer {
             }
             if (!run.fighting() && enemyOk) {
                 // Own boarders come home when the fight ends (unless they went down with the ship).
+                battle.releaseMind();  // mind control ends with the fight
                 if (!enemy.destroyed()) {
                     const int tr = sim.teleporterRoom() >= 0 ? sim.teleporterRoom() : sim.randomRoom();
                     int back = 0;
                     for (int i = enemy.crewCount() - 1; i >= 0; --i) {
                         const game::Crew& c = enemy.crew(i);
-                        if (!c.alive || c.owner != 0 || c.traits.drone) continue;
+                        if (!c.alive || c.trueOwner() != 0 || c.traits.drone) continue;
                         game::Crew moved = enemy.removeCrew(i);
                         if (sim.addCrew(moved, tr) >= 0 || sim.addCrew(moved, sim.randomRoom()) >= 0) ++back;
                     }
@@ -1593,6 +1634,7 @@ struct ShipViewer {
             case Aim::Beam2: snprintf(out, n, "{X} Beam sweeps toward this room  {DPAD} Enemy rooms  {O} Cancel"); return;
             case Aim::Hack: snprintf(out, n, "{X} Launch hacking drone at system  {O} Cancel"); return;
             case Aim::Teleport: snprintf(out, n, "{X} Teleport crew to room  {O} Cancel"); return;
+            case Aim::Mind: snprintf(out, n, "{X} Mind control a crewman in this room (either ship)  {O} Cancel"); return;
             case Aim::None: break;
         }
         int h = input.hovered();

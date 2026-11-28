@@ -33,6 +33,7 @@ void Battle::start(Ship* player, Ship* enemy, uint64_t seed, const data::Bluepri
     player_ = player;
     enemy_ = enemy;
     bps_ = bps;
+    if (player && enemy) releaseMind();  // left over from an earlier fight
     active_ = player && enemy;
     result_ = Result::None;
     rng_ = core::Rng(seed, 77);
@@ -56,7 +57,8 @@ void Battle::start(Ship* player, Ship* enemy, uint64_t seed, const data::Bluepri
 int Battle::crewAway(int s) const {
     const Ship* other = side(1 - s);
     int n = 0;
-    for (int i = 0; i < other->crewCount(); ++i) n += other->crew(i).alive && other->crew(i).owner == s && !other->crew(i).traits.drone;
+    for (int i = 0; i < other->crewCount(); ++i)
+        n += other->crew(i).alive && other->crew(i).trueOwner() == s && !other->crew(i).traits.drone;
     return n;
 }
 
@@ -520,6 +522,7 @@ int Battle::teleportSend(int s, int roomId) {
     for (int i = own->crewCount() - 1; i >= 0; --i) {
         const Crew& c = own->crew(i);
         if (!c.alive || c.owner != s || c.room != tr || c.traits.drone || c.moving) continue;
+        if (c.mind && s != 0) continue;  // only the player can teleport mind-controlled crew (wiki)
         Crew moved = own->removeCrew(i);
         if (other->addCrew(moved, roomId) >= 0) ++sent;
     }
@@ -541,6 +544,7 @@ int Battle::teleportRecall(int s) {
     for (int i = other->crewCount() - 1; i >= 0; --i) {
         const Crew& c = other->crew(i);
         if (!c.alive || c.owner != s || c.traits.drone) continue;
+        if (c.mind && s != 0) continue;  // the enemy can't pull over crew it mind-controls (wiki)
         Crew back = other->removeCrew(i);
         if (own->addCrew(back, tr) >= 0) ++n;
     }
@@ -717,6 +721,11 @@ void Battle::ai(int s, float dt) {
             hackPulse(s);
         }
     }
+    // Mind control as soon as it's ready (autoplay frees its own crew first).
+    if (sh->systemReady(data::SYS_MIND)) {
+        int on = 0, room = -1;
+        if (aiMindTarget(s, on, room)) mindControl(s, on, room);
+    }
     // Boarding: send up to two crew when the teleporter is ready and we have enough crew.
     int tr = sh->teleporterRoom();
     if (tr >= 0 && sh->nativeCount() >= 3 && crewAway(s) == 0 && other->superShield() == 0) {
@@ -849,6 +858,117 @@ void Battle::tickEnvironment(float dt) {
 }
 
 // ---------------------------------------------------------------------------
+// Mind control (FTL wiki "Mind Control"): 14 / 20 / 28 s by system level; level 2: +15 hp and +25 %
+// fight damage, level 3: +30 hp and +100 %. Slugs are immune; a Zoltan shield blocks it unless the
+// user has ZOLTAN_BYPASS. Level 1 is enough to free your own crew.
+
+namespace {
+constexpr float kMindTime[4] = {0, 14, 20, 28};
+constexpr float kMindHp[4] = {0, 0, 15, 30};
+constexpr float kMindFight[4] = {1, 1, 1.25f, 2.0f};
+}  // namespace
+
+void Battle::endMind(Crew& c) {
+    if (!c.mind) return;
+    c.owner = c.mindOwner;
+    c.mind = false;
+    c.traits.maxHp -= c.mindHp;
+    if (c.hp > c.traits.maxHp) c.hp = c.traits.maxHp;
+    if (c.mindFight > 0) c.traits.fightMul /= c.mindFight;
+    c.mindHp = 0;
+    c.mindFight = 1;
+}
+
+void Battle::releaseMind() {
+    for (Ship* sh : {player_, enemy_})
+        if (sh)
+            for (int i = 0; i < sh->crewCount(); ++i) endMind(sh->crewMut(i));
+}
+
+Battle::MindResult Battle::mindControl(int s, int onShip, int roomId) {
+    Ship* own = side(s);
+    Ship* tgt = side(onShip);
+    if (!own || !tgt) return MindResult::NotReady;
+    SystemState* sys = own->systemMut(data::SYS_MIND);
+    if (!sys || !own->systemReady(data::SYS_MIND)) return MindResult::NotReady;
+    if (onShip != s && tgt->superShield() > 0 && !own->hasAugment("ZOLTAN_BYPASS")) return MindResult::Shielded;
+    int pick[64], n = 0;
+    for (int i = 0; i < tgt->crewCount() && n < 64; ++i) {
+        const Crew& c = tgt->crew(i);
+        if (!c.alive || c.room != roomId || c.traits.drone) continue;
+        const bool freeOwn = s == 0 && c.mind && c.mindOwner == s && c.owner != s;  // enemies can't free (wiki)
+        const bool enemy = c.trueOwner() != s && !(c.mind && c.owner == s) && c.race != "slug";
+        if (freeOwn || enemy) pick[n++] = i;
+    }
+    if (n == 0) return MindResult::NoTarget;
+    Crew& c = tgt->crewMut(pick[rng_.below(uint32_t(n))]);
+    int level = sys->power > 3 ? 3 : sys->power;
+    if (level < 1) level = 1;
+    sys->charge = 0;
+    if (c.mind && c.mindOwner == s) {  // free our own
+        endMind(c);
+        plat::log("battle: side %d frees its crewman from mind control", s);
+        return MindResult::Freed;
+    }
+    sys->active = kMindTime[level];  // the system stays busy (no recharge) while it holds the target
+    c.mindOwner = c.owner;
+    c.owner = s;
+    c.mind = true;
+    c.mindHp = kMindHp[level];
+    c.mindFight = kMindFight[level];
+    c.traits.maxHp += c.mindHp;
+    c.hp += c.mindHp;
+    c.traits.fightMul *= c.mindFight;
+    c.working = c.manning = false;
+    plat::log("battle: side %d mind-controls a crewman on ship %d (level %d, %.0f s)", s, onShip, level, kMindTime[level]);
+    return MindResult::Ok;
+}
+
+void Battle::tickMind() {
+    // Control lasts while the controller's mind system is active (it stops early without power).
+    for (Ship* sh : {player_, enemy_})
+        for (int i = 0; i < sh->crewCount(); ++i) {
+            Crew& c = sh->crewMut(i);
+            if (!c.mind) continue;
+            const SystemState* m = side(c.owner) ? side(c.owner)->system(data::SYS_MIND) : nullptr;
+            if (!c.alive || !m || m->active <= 0) endMind(c);
+        }
+}
+
+bool Battle::aiMindTarget(int s, int& onShip, int& room) {
+    // Player autoplay frees its own controlled crew first (the enemy can't free, per the wiki).
+    if (s == 0)
+        for (int k = 0; k < 2; ++k)
+            for (int i = 0; i < side(k)->crewCount(); ++i) {
+                const Crew& c = side(k)->crew(i);
+                if (c.alive && c.mind && c.mindOwner == s && c.owner != s) {
+                    onShip = k;
+                    room = c.room;
+                    return true;
+                }
+            }
+    // Else the other ship's room with the most enemy crew (the AI needs no vision).
+    const Ship* other = side(1 - s);
+    if (other->superShield() > 0 && !side(s)->hasAugment("ZOLTAN_BYPASS")) return false;
+    int best = -1, bestN = 0;
+    const data::ShipLayout& L = other->layout();
+    for (int r = 0; r < L.roomCount; ++r) {
+        int k = 0;
+        for (int i = 0; i < other->crewCount(); ++i) {
+            const Crew& c = other->crew(i);
+            k += c.alive && c.room == L.rooms[r].id && !c.traits.drone && !c.mind && c.trueOwner() != s && c.race != "slug";
+        }
+        if (k > bestN) {
+            bestN = k;
+            best = L.rooms[r].id;
+        }
+    }
+    onShip = 1 - s;
+    room = best;
+    return best >= 0;
+}
+
+// ---------------------------------------------------------------------------
 // Rebel flagship power surge (FTL wiki "The Rebel Flagship"; Normal difficulty numbers)
 
 namespace {
@@ -964,6 +1084,7 @@ void Battle::checkResult() {
         for (WeaponState& w : player_->artilleryMut()) w.shotsLeft = 0;
         for (WeaponState& w : enemy_->artilleryMut()) w.shotsLeft = 0;
         proj_.clear();
+        releaseMind();
     }
 }
 
@@ -975,6 +1096,7 @@ void Battle::tick(float dt) {
         if (ai_[s]) ai(s, dt);
     tickEnvironment(dt);
     tickSurge(dt);
+    tickMind();
     for (int s = 0; s < 2; ++s) {
         fireReady(s);
         spawnVolleyShots(s, dt);

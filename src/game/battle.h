@@ -49,6 +49,7 @@ public:
 
     void start(Ship* player, Ship* enemy, uint64_t seed, const data::Blueprints* bps = nullptr);
     void stop() {
+        releaseMind();
         active_ = false;
         result_ = Result::None;
         proj_.clear();
@@ -94,6 +95,13 @@ public:
     int teleportSend(int side, int roomId);  // sends crew standing in the teleporter room
     int teleportRecall(int side);
     int crewAway(int side) const;  // own crew aboard the other ship
+    // Mind control (AE, docs/mechanics/flagship.md "Mind control"): `side` uses its system on room
+    // `roomId` of ship `onShip` (0 player, 1 enemy). Picks a random crewman there that is either an
+    // enemy of `side` or one of its own under enemy control (that one is freed). Returns false if
+    // not ready / nobody valid / blocked by a Zoltan shield.
+    enum class MindResult : uint8_t { Ok, Freed, NotReady, NoTarget, Shielded };
+    MindResult mindControl(int side, int onShip, int roomId);
+    void releaseMind();  // everyone back to their side (fight over)
 
     // Counters since start() (achievements): ship weapon shots by kind, teleports.
     struct SideStats {
@@ -148,6 +156,9 @@ private:
     float envTimer_ = 0;
     void tickEnvironment(float dt);
     void tickSurge(float dt);
+    void tickMind();
+    void endMind(Crew& c);
+    bool aiMindTarget(int side, int& onShip, int& room);  // what the AI would mind-control
     Hack hack_[2];
     Surge surge_ = Surge::None;
     float surgeTimer_ = 0;
