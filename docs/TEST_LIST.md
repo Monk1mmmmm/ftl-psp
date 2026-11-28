@@ -2,19 +2,20 @@
 
 Newest first. Each item: commit, what to check. Copy `build/psp/EBOOT.PBP` (and `out/FTLPSP.PAK` when noted).
 
-## Audio (M8) — re-run the converter, copy EBOOT.PBP and the NEW FTLPSP.PAK (~141 MB now)
+## Audio (M8) — re-run the converter, copy EBOOT.PBP and the NEW FTLPSP.PAK (~159 MB now)
 
+- The converter now decodes the audio itself (22050 Hz by default; `--audio-rate 44100` for full quality,
+  about +150 MB). It needs a C compiler on the PC the first time (builds a small helper, done in WSL).
 - Music plays from the start: the sector's track (e.g. Civilian). In a fight the battle version fades in
   (~1.3 s) and fades back out after the enemy is defeated / gone.
 - Sounds: lasers / missiles firing, hits on hull and shields, misses, ship explosions, doors, power
   up / down (and the "fail" click), autofire, cloak, teleport, FTL jump, FTL ready bell, store purchases,
-  upgrades, achievement / unlock jingles.
-- First boot: sounds are decoded in the background and saved to `sfxcache/` next to EBOOT (~27 MB, takes a
-  minute or two). Until a sound is decoded it may be silent the first time. Second boot: no delay.
+  upgrades, achievement / unlock jingles. No decoding on the PSP any more, no `sfxcache/` folder (delete it
+  if an earlier build made one).
 - Menu ▸ Settings: Music volume, Sound volume (0–10, ◁▷ to change; sound plays a sample).
 - Please check: frame rate stays 60 in fights; Menu ▸ Developer ▸ Debug info shows "AUDIO n% CPU" —
-  please tell me that number (PPSSPP says ~21 %); any crackling, stutter or hang (esp. on the first boot
-  while the cache is filled); volume balance music vs. sounds.
+  please tell me that number (PPSSPP says ~7 %); any crackling, stutter or gaps in the music; whether
+  22 kHz sounds good enough; volume balance music vs. sounds.
 
 ## Unlocks + achievements (M7) — copy EBOOT.PBP (PAK unchanged)
 

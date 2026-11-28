@@ -28,9 +28,28 @@ Writer: `tools/pak.py`. Reader: `src/core/pak.cpp`. All integers **little-endian
 | 20 | u16 | type: 0 raw, 1 texture, 2 data (xml/txt), 3 font, 4 sound, 5 music |
 | 22 | u16 | flags: bit0 = zlib |
 
-Sound entries (type 4) are the original `.ogg` / `.wav` bytes (WAV zlib-packed); music entries (type 5)
-are the original `.ogg` stored **uncompressed**, so the engine streams them from `offset` with its own
-file handle (docs/mechanics/audio.md).
+## Sound / music payload (types 4 and 5)
+
+Written by `tools/native/ftlaudio.c`. Sound entries (type 4) are zlib-packed; music entries (type 5)
+are stored **uncompressed** so the engine streams their blocks from `offset` (docs/mechanics/audio.md).
+
+| Off | Type | Field |
+|---|---|---|
+| 0 | char[4] | `FSND` |
+| 4 | u8 | version (1) |
+| 5 | u8 | 0 |
+| 6 | u8 | codec: 0 = PCM16 (sounds), 1 = IMA ADPCM (music) |
+| 7 | u8 | channels (sounds 1, music 2) |
+| 8 | u32 | sample rate (converter `--audio-rate`, default 22050) |
+| 12 | u32 | frames |
+| 16 | u32 | ADPCM frames per block (2049), 0 for PCM |
+| 20 | u32 | ADPCM bytes per block = channels × (4 + frames/2) |
+| 24 | u32 | data offset (32) |
+| 28 | u32 | 0 |
+
+PCM16: interleaved little-endian samples. IMA ADPCM block, per channel in turn: int16 predictor
+(= first sample), u8 step index, u8 0, then (frames − 1) 4-bit codes, low nibble first
+(`src/audio/ima_adpcm.h`). The last block is padded; `frames` gives the real length.
 
 Names keep original archive paths (`img/ship/kestral_base.png`, `data/blueprints.xml`) so XML references resolve unchanged.
 

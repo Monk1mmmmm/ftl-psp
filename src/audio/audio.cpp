@@ -5,17 +5,40 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "audio/ima_adpcm.h"
 #include "core/pak.h"
 #include "core/xml.h"
 #include "platform/platform.h"
 
-#define STB_VORBIS_HEADER_ONLY
-#define STB_VORBIS_NO_PUSHDATA_API
-#include "third_party/stb_vorbis.c"
-
 namespace audio {
 
-// Decoded sound: interleaved int16, immutable once handed to the mixer.
+namespace {
+
+// Payload header written by tools/native/ftlaudio.c (docs/formats/pak.md).
+struct SndHeader {
+    uint8_t codec = 0, channels = 0;  // codec 0 PCM16, 1 IMA ADPCM
+    uint32_t rate = 0, frames = 0, blockFrames = 0, blockBytes = 0, dataOff = 0;
+};
+uint32_t rd32(const uint8_t* p) { return uint32_t(p[0]) | uint32_t(p[1]) << 8 | uint32_t(p[2]) << 16 | uint32_t(p[3]) << 24; }
+bool parseHeader(const uint8_t* p, size_t n, SndHeader& h) {
+    if (n < 32 || memcmp(p, "FSND", 4) != 0 || p[4] != 1) return false;
+    h.codec = p[6];
+    h.channels = p[7];
+    h.rate = rd32(p + 8);
+    h.frames = rd32(p + 12);
+    h.blockFrames = rd32(p + 16);
+    h.blockBytes = rd32(p + 20);
+    h.dataOff = rd32(p + 24);
+    if (h.channels < 1 || h.channels > 2 || h.rate < 4000 || h.rate > 96000 || h.dataOff < 32) return false;
+    if (h.codec == 1 && (h.blockFrames < 2 || h.blockFrames > 8192 ||
+                         h.blockBytes != uint32_t(imaChannelBytes(int(h.blockFrames)) * h.channels)))
+        return false;
+    return h.codec <= 1;
+}
+
+}  // namespace
+
+// Decoded sound: mono / stereo int16, immutable once handed to the mixer.
 struct Pcm {
     int16_t* data = nullptr;
     int frames = 0, channels = 1, rate = plat::kAudioRate;
@@ -25,9 +48,9 @@ struct Pcm {
 
 namespace {
 
-// Single-producer / single-consumer index shared between the main and audio threads. The PSP
-// is single-core: aligned 32-bit loads/stores plus a compiler barrier are enough there (and
-// avoid instructions the Allegrex may lack); desktop uses acquire/release.
+// Single-producer / single-consumer index shared between threads. The PSP is single-core:
+// aligned 32-bit loads/stores plus a compiler barrier are enough there (and avoid instructions
+// the Allegrex may lack); desktop uses acquire/release.
 struct SharedU32 {
     volatile uint32_t v = 0;
     uint32_t load() const {
@@ -69,11 +92,87 @@ struct Ring {  // SPSC, N power of two
     }
 };
 
+constexpr int kVoices = 24;
+constexpr uint32_t kCacheBudget = 3u << 20;  // decoded sound bytes kept in RAM (LRU beyond that)
+constexpr int kRingBlocks = 48;              // music read-ahead per layer (~4.5 s at 22 kHz)
+
+}  // namespace
+
+// One music layer: the loader thread reads ADPCM blocks from the PAK into `ring`; the mixer
+// decodes them. Loops at the end of the track.
+struct Stream {
+    // set up by the loader before hand-over, then read-only
+    FILE* f = nullptr;
+    SndHeader h;
+    uint32_t blocks = 0;
+    uint8_t* ring = nullptr;  // kRingBlocks * h.blockBytes
+    SharedU32 written, read;  // blocks; loader writes `written`, mixer writes `read`
+    uint32_t nextBlock = 0;   // loader only
+    // mixer only
+    int16_t* cur = nullptr;   // decoded block, interleaved
+    uint32_t curBlock = 0, curFrames = 0;
+    uint32_t pos = 0;         // 16.16 position in `cur`
+    bool have = false;
+
+    bool fill() {  // loader: top up the ring; false on a read error
+        bool any = false;
+        while (written.load() - read.load() < uint32_t(kRingBlocks)) {
+            const uint32_t w = written.load();
+            uint8_t* dst = ring + size_t(w % kRingBlocks) * h.blockBytes;
+            if (fseek(f, long(h.dataOff + nextBlock * h.blockBytes), SEEK_SET) != 0 ||
+                fread(dst, 1, h.blockBytes, f) != h.blockBytes)
+                return false;
+            nextBlock = (nextBlock + 1) % blocks;
+            written.store(w + 1);
+            any = true;
+        }
+        (void)any;
+        return true;
+    }
+    // mixer: next stereo frame at the output rate (linear interpolation); false = underrun
+    inline bool frame(uint32_t step, int& l, int& r) {
+        while (!have || (pos >> 16) >= curFrames) {
+            if (have) pos -= curFrames << 16;
+            const uint32_t rd = read.load();
+            if (rd == written.load()) {
+                have = false;
+                pos = 0;
+                return false;
+            }
+            const uint32_t b = curBlock;
+            imaDecodeBlock(ring + size_t(rd % kRingBlocks) * h.blockBytes, h.channels, int(h.blockFrames), cur);
+            read.store(rd + 1);
+            curBlock = (b + 1) % blocks;
+            const uint32_t first = b * h.blockFrames;
+            curFrames = first + h.blockFrames <= h.frames ? h.blockFrames : h.frames - first;
+            if (curFrames == 0) curFrames = 1;
+            have = true;
+        }
+        const uint32_t i = pos >> 16;
+        const int fr = int((pos & 0xFFFF) >> 1);  // 15 bits: |diff| * fr fits in 32 bits
+        const uint32_t j = i + 1 < curFrames ? i + 1 : i;
+        const int ch = h.channels;
+        const int l0 = cur[i * ch], l1 = cur[j * ch];
+        const int r0 = cur[i * ch + ch - 1], r1 = cur[j * ch + ch - 1];
+        l = l0 + (((l1 - l0) * fr) >> 15);
+        r = r0 + (((r1 - r0) * fr) >> 15);
+        pos += step;
+        return true;
+    }
+    void destroy() {
+        if (f) fclose(f);
+        free(ring);
+        free(cur);
+        delete this;
+    }
+};
+
+namespace {
 struct Cmd {
     enum Kind : uint8_t { Play, Music } kind = Play;
     const Pcm* pcm = nullptr;
     int volL = 0, volR = 0;  // 0..256
-    stb_vorbis* dec[2] = {nullptr, nullptr};
+    Stream* st[2] = {nullptr, nullptr};
 };
 
 struct Voice {
@@ -81,30 +180,19 @@ struct Voice {
     uint32_t pos = 0, step = 65536;  // 16.16 source frames
     int volL = 0, volR = 0;
 };
-
-constexpr int kVoices = 24;
-constexpr uint32_t kCacheBudget = 4u << 20;  // decoded sound bytes kept (LRU beyond that)
-
 }  // namespace
 
 struct Mixer {
     Ring<Cmd, 64> cmds;
-    Ring<stb_vorbis*, 16> retired;  // decoders the mixer no longer uses (main closes them)
+    Ring<Stream*, 16> retired;  // streams the mixer no longer reads (main hands them to the loader)
     Voice voices[kVoices];
-    stb_vorbis* music[2] = {nullptr, nullptr};  // explore, battle
-    float musicGain[2] = {0, 0};                // current (ramped)
-    SharedU32 targetGain[2];                    // x1000, set by the main thread
-    SharedU32 sfxGain, active;                  // x1000; voices playing (for the overlay)
+    Stream* music[2] = {nullptr, nullptr};  // explore, battle
+    float musicGain[2] = {0, 0};            // current (ramped)
+    SharedU32 targetGain[2];                // x1000, set by the main thread
+    SharedU32 sfxGain, active, underruns;
     SharedU32 loadPermille;
     uint64_t busyUs = 0, windowUs = 0;
-    int16_t musicBuf[2][1024 * 2];
     int32_t acc[1024 * 2];
-
-    void retire(stb_vorbis* v) {
-        if (v && !retired.push(v)) {
-            // Queue full (main thread stalled): leak rather than free on this thread.
-        }
-    }
 
     void mix(int16_t* out, int frames) {
         const uint64_t t0 = plat::timeUs();
@@ -124,39 +212,41 @@ struct Mixer {
                 v.volR = c.volR;
             } else {
                 for (int k = 0; k < 2; ++k) {
-                    retire(music[k]);
-                    music[k] = c.dec[k];
+                    if (music[k] && !retired.push(music[k])) {
+                        // retire queue full (main stalled): keep the old one rather than leak it
+                        continue;
+                    }
+                    music[k] = c.st[k];
                     musicGain[k] = 0;
                 }
             }
         }
         memset(acc, 0, sizeof(int32_t) * size_t(frames) * 2);
-        // Music: both layers decode in lockstep so the crossfade stays in sync.
+        // Music: both layers advance together so the crossfade stays in sync.
         for (int k = 0; k < 2; ++k) {
-            if (!music[k]) continue;
-            int got = 0;
-            while (got < frames) {
-                int n = stb_vorbis_get_samples_short_interleaved(music[k], 2, musicBuf[k] + got * 2, (frames - got) * 2);
-                if (n <= 0) {
-                    if (!stb_vorbis_seek_start(music[k])) break;  // loop the track
-                    n = stb_vorbis_get_samples_short_interleaved(music[k], 2, musicBuf[k] + got * 2, (frames - got) * 2);
-                    if (n <= 0) break;
-                }
-                got += n;
-            }
-            for (int i = got * 2; i < frames * 2; ++i) musicBuf[k][i] = 0;
+            Stream* s = music[k];
+            if (!s) continue;
             const float target = float(targetGain[k].load()) / 1000.0f;
             const float g0 = musicGain[k];
             const float g1 = g0 + (target - g0) * 0.08f;  // ~1.3 s fade at 1024-frame blocks
             musicGain[k] = fabsf(g1 - target) < 0.002f ? target : g1;
+            const uint32_t step = uint32_t((uint64_t(s->h.rate) << 16) / plat::kAudioRate);
+            // Gain ramp in 16.16 fixed point (no per-sample float math: slow on the PSP FPU).
+            int32_t g = int32_t(g0 * 65536.0f);
+            const int32_t dg = (int32_t(musicGain[k] * 65536.0f) - g) / frames;
             for (int i = 0; i < frames; ++i) {
-                const float g = g0 + (musicGain[k] - g0) * float(i) / float(frames);
-                const int gi = int(g * 256.0f);
-                acc[i * 2] += musicBuf[k][i * 2] * gi >> 8;
-                acc[i * 2 + 1] += musicBuf[k][i * 2 + 1] * gi >> 8;
+                int l, r;
+                if (!s->frame(step, l, r)) {
+                    underruns.store(underruns.load() + 1);
+                    break;
+                }
+                const int gi = g >> 8;  // 0..256
+                acc[i * 2] += l * gi >> 8;
+                acc[i * 2 + 1] += r * gi >> 8;
+                g += dg;
             }
         }
-        // Sound effects (nearest-sample resampling to the output rate).
+        // Sound effects (linear interpolation to the output rate).
         const int sg = int(sfxGain.load() * 256u / 1000u);
         int playing = 0;
         for (Voice& v : voices) {
@@ -164,19 +254,17 @@ struct Mixer {
             ++playing;
             const Pcm& p = *v.pcm;
             const int l = v.volL * sg >> 8, r = v.volR * sg >> 8;
+            const int ch = p.channels;
             for (int i = 0; i < frames; ++i) {
                 const int f = int(v.pos >> 16);
                 if (f >= p.frames) {
                     v.pcm = nullptr;
                     break;
                 }
-                int sl, sr;
-                if (p.channels == 2) {
-                    sl = p.data[f * 2];
-                    sr = p.data[f * 2 + 1];
-                } else {
-                    sl = sr = p.data[f];
-                }
+                const int g = f + 1 < p.frames ? f + 1 : f, fr = int((v.pos & 0xFFFF) >> 1);  // 15 bits
+                const int a0 = p.data[f * ch], a1 = p.data[g * ch];
+                const int b0 = p.data[f * ch + ch - 1], b1 = p.data[g * ch + ch - 1];
+                const int sl = a0 + ((a1 - a0) * fr >> 15), sr = b0 + ((b1 - b0) * fr >> 15);
                 acc[i * 2] += sl * l >> 8;
                 acc[i * 2 + 1] += sr * r >> 8;
                 v.pos += v.step;
@@ -215,221 +303,118 @@ const char* childText(const core::XmlNode* n, const char* tag) {
     return c && c->text ? c->text : "";
 }
 
-// Minimal RIFF/WAVE reader: PCM 8 / 16 bit, mono / stereo.
-bool decodeWav(const uint8_t* d, size_t n, Pcm& out) {
-    if (n < 12 || memcmp(d, "RIFF", 4) != 0 || memcmp(d + 8, "WAVE", 4) != 0) return false;
-    int channels = 0, rate = 0, bits = 0;
-    size_t p = 12;
-    while (p + 8 <= n) {
-        const uint32_t len = uint32_t(d[p + 4]) | uint32_t(d[p + 5]) << 8 | uint32_t(d[p + 6]) << 16 | uint32_t(d[p + 7]) << 24;
-        const uint8_t* c = d + p + 8;
-        if (p + 8 + len > n) break;
-        if (memcmp(d + p, "fmt ", 4) == 0 && len >= 16) {
-            const int fmt = c[0] | c[1] << 8;
-            channels = c[2] | c[3] << 8;
-            rate = int(uint32_t(c[4]) | uint32_t(c[5]) << 8 | uint32_t(c[6]) << 16 | uint32_t(c[7]) << 24);
-            bits = c[14] | c[15] << 8;
-            if (fmt != 1) return false;  // PCM only
-        } else if (memcmp(d + p, "data", 4) == 0 && channels > 0 && channels <= 2 && (bits == 8 || bits == 16)) {
-            const int frames = int(len / uint32_t(channels * bits / 8));
-            if (frames <= 0) return false;
-            out.data = static_cast<int16_t*>(malloc(size_t(frames) * size_t(channels) * 2));
-            if (!out.data) return false;
-            for (int i = 0; i < frames * channels; ++i)
-                out.data[i] = bits == 16 ? int16_t(c[i * 2] | c[i * 2 + 1] << 8) : int16_t((c[i] - 128) << 8);
-            out.frames = frames;
-            out.channels = channels;
-            out.rate = rate > 0 ? rate : plat::kAudioRate;
-            return true;
-        }
-        p += 8 + len + (len & 1);
-    }
-    return false;
-}
-
-}  // namespace
-
-// ---------------------------------------------------------------------------
-// Loader thread: decodes sounds (stb_vorbis setup costs ~0.2 s per file on the PSP) and opens
-// music streams off the main thread. Decoded sounds are kept as raw mono PCM files in
-// <dataDir>/sfxcache/ so only the first boot pays for decoding; after start-up the loader fills
-// that cache in the background while idle.
-
-namespace {
-constexpr uint32_t kPcmMagic = 0x4D435046u;  // "FPCM"
-constexpr uint32_t kPcmVersion = 1;
-
 struct LoadReq {
-    enum Kind : uint8_t { Sound, Music } kind = Sound;
+    enum Kind : uint8_t { Sound, Music, Close } kind = Sound;
     char file[112] = "", file2[112] = "";
     uint32_t gen = 0;
+    Stream* st = nullptr;  // Close
 };
 struct LoadDone {
     LoadReq::Kind kind = LoadReq::Sound;
     char file[112] = "";
     Pcm* pcm = nullptr;
-    stb_vorbis* dec[2] = {nullptr, nullptr};
+    Stream* st[2] = {nullptr, nullptr};
     uint32_t gen = 0;
 };
 
 void copyName(char* dst, size_t n, const std::string& s) { snprintf(dst, n, "%s", s.c_str()); }
 }  // namespace
 
+// Loader thread (low priority): reads sounds out of the PAK and keeps the music streams' ring
+// buffers filled, so the main and audio threads never wait on the memory stick.
 struct Loader {
     core::Pak pak;  // own handle: the main thread's Pak is not thread-safe
-    std::string pakPath, cacheDir;
-    std::vector<std::string> prefill;  // all sound files, filled before the thread starts
+    std::string pakPath;
     Ring<LoadReq, 64> req;
     Ring<LoadDone, 64> done;
+    Stream* streams[8] = {};  // being filled (loader only)
     volatile bool quit = false;
     uintptr_t thread = 0;
 
-    std::string cachePath(const char* file) const {
-        char b[32];
-        snprintf(b, sizeof b, "%08x.pcm", unsigned(core::fnv1a32(file)));
-        return cacheDir + b;
-    }
-
-    Pcm* readCache(const char* file, uint32_t srcSize) const {
-        if (cacheDir.empty()) return nullptr;
-        FILE* f = fopen(cachePath(file).c_str(), "rb");
-        if (!f) return nullptr;
-        uint32_t h[5];
-        Pcm* p = nullptr;
-        if (fread(h, sizeof h, 1, f) == 1 && h[0] == kPcmMagic && h[1] == kPcmVersion && h[2] == srcSize && h[4] > 0 &&
-            h[4] < (64u << 20)) {
-            int16_t* d = static_cast<int16_t*>(malloc(size_t(h[4]) * 2));
-            if (d && fread(d, 2, h[4], f) == h[4]) {
-                p = new Pcm();
-                p->data = d;
-                p->frames = int(h[4]);
-                p->channels = 1;
-                p->rate = int(h[3]);
-            } else {
-                free(d);
-            }
-        }
-        fclose(f);
-        return p;
-    }
-
-    void writeCache(const char* file, uint32_t srcSize, const Pcm& p) const {
-        if (cacheDir.empty()) return;
-        const std::string path = cachePath(file), tmp = path + ".tmp";
-        FILE* f = fopen(tmp.c_str(), "wb");
-        if (!f) return;
-        const uint32_t h[5] = {kPcmMagic, kPcmVersion, srcSize, uint32_t(p.rate), uint32_t(p.frames)};
-        const bool ok = fwrite(h, sizeof h, 1, f) == 1 && fwrite(p.data, 2, size_t(p.frames), f) == size_t(p.frames);
-        fclose(f);
-        remove(path.c_str());
-        if (!ok || rename(tmp.c_str(), path.c_str()) != 0) remove(tmp.c_str());
-    }
-
-    // Decoded mono PCM of a sound file (cache file or decode + write the cache file).
-    Pcm* get(const char* file) {
+    Pcm* loadSound(const char* file) {
         const core::PakEntry* e = pak.find(file);
         if (!e) return nullptr;
-        if (Pcm* p = readCache(file, e->rawSize)) return p;
         uint8_t* raw = static_cast<uint8_t*>(malloc(e->rawSize ? e->rawSize : 1));
-        if (!raw || !pak.read(*e, raw)) {
+        SndHeader h;
+        if (!raw || !pak.read(*e, raw) || !parseHeader(raw, e->rawSize, h) || h.codec != 0 ||
+            h.dataOff + size_t(h.frames) * h.channels * 2 > e->rawSize) {
+            plat::log("audio: bad sound %s (re-run the converter?)", file);
             free(raw);
             return nullptr;
         }
-        Pcm p;
-        bool ok = false;
-        const uint64_t t0 = plat::timeUs();
-        const size_t n = strlen(file);
-        if (n > 4 && strcmp(file + n - 4, ".wav") == 0) {
-            ok = decodeWav(raw, e->rawSize, p);
-        } else {
-            short* out = nullptr;
-            int ch = 0, rate = 0;
-            const int frames = stb_vorbis_decode_memory(raw, int(e->rawSize), &ch, &rate, &out);
-            if (frames > 0 && out && ch >= 1 && ch <= 2) {
-                p.data = out;
-                p.frames = frames;
-                p.channels = ch;
-                p.rate = rate;
-                ok = true;
-            } else {
-                free(out);
-            }
-        }
-        free(raw);
-        if (!ok) {
-            plat::log("audio: cannot decode %s", file);
-            return nullptr;
-        }
-        if (p.channels == 2) {  // downmix: half the memory; panning happens in the mixer anyway
-            for (int i = 0; i < p.frames; ++i) p.data[i] = int16_t((int(p.data[i * 2]) + int(p.data[i * 2 + 1])) / 2);
-            p.channels = 1;
-            if (void* s = realloc(p.data, size_t(p.frames) * 2)) p.data = static_cast<int16_t*>(s);
-        }
-        writeCache(file, e->rawSize, p);
-        plat::log("audio: decoded %s (%d Hz, %.2f s, %u ms)", file, p.rate, double(p.seconds()),
-                  unsigned((plat::timeUs() - t0) / 1000));
-        return new Pcm(p);
+        Pcm* p = new Pcm();
+        p->frames = int(h.frames);
+        p->channels = h.channels;
+        p->rate = int(h.rate);
+        // Move the samples to the front of the buffer and drop the header.
+        memmove(raw, raw + h.dataOff, size_t(h.frames) * h.channels * 2);
+        p->data = reinterpret_cast<int16_t*>(raw);
+        if (void* s = realloc(raw, p->bytes() ? p->bytes() : 2)) p->data = static_cast<int16_t*>(s);
+        return p;
     }
 
-    stb_vorbis* openStream(const char* file) {
+    Stream* openStream(const char* file) {
         const core::PakEntry* e = *file ? pak.find(file) : nullptr;
         if (!e || (e->flags & 1)) return nullptr;  // music must be stored uncompressed
         FILE* f = fopen(pakPath.c_str(), "rb");
         if (!f) return nullptr;
-        if (fseek(f, long(e->offset), SEEK_SET) != 0) {
+        uint8_t hb[32];
+        SndHeader h;
+        if (fseek(f, long(e->offset), SEEK_SET) != 0 || fread(hb, 1, 32, f) != 32 || !parseHeader(hb, 32, h) ||
+            h.codec != 1 || h.frames == 0) {
             fclose(f);
+            plat::log("audio: bad music %s (re-run the converter?)", file);
             return nullptr;
         }
-        int err = 0;
-        stb_vorbis* v = stb_vorbis_open_file_section(f, 1, &err, nullptr, e->size);
-        if (!v) {
-            fclose(f);
-            plat::log("audio: cannot open %s (%d)", file, err);
+        Stream* s = new Stream();
+        s->f = f;
+        s->h = h;
+        s->h.dataOff += e->offset;  // absolute file offset
+        s->blocks = (h.frames + h.blockFrames - 1) / h.blockFrames;
+        s->ring = static_cast<uint8_t*>(malloc(size_t(kRingBlocks) * h.blockBytes));
+        s->cur = static_cast<int16_t*>(malloc(size_t(h.blockFrames) * h.channels * 2));
+        if (!s->ring || !s->cur || !s->fill()) {
+            s->destroy();
             return nullptr;
         }
-        const stb_vorbis_info info = stb_vorbis_get_info(v);
-        if (info.sample_rate != unsigned(plat::kAudioRate) || info.channels != 2)
-            plat::log("audio: %s is %u Hz %d ch (played as %d Hz stereo)", file, info.sample_rate, info.channels,
-                      plat::kAudioRate);
-        return v;
+        return s;
     }
 
     void run() {
-        size_t pf = 0;
         while (!quit) {
             LoadReq r;
-            if (req.pop(r)) {
+            bool busy = false;
+            while (req.pop(r)) {
+                busy = true;
+                if (r.kind == LoadReq::Close) {
+                    for (Stream*& s : streams)
+                        if (s == r.st) s = nullptr;
+                    r.st->destroy();
+                    continue;
+                }
                 LoadDone d;
                 d.kind = r.kind;
                 d.gen = r.gen;
                 copyName(d.file, sizeof d.file, r.file);
                 if (r.kind == LoadReq::Sound) {
-                    d.pcm = get(r.file);
+                    d.pcm = loadSound(r.file);
                 } else {
                     const uint64_t t0 = plat::timeUs();
-                    d.dec[0] = openStream(r.file);
-                    d.dec[1] = openStream(r.file2);
+                    d.st[0] = openStream(r.file);
+                    d.st[1] = openStream(r.file2);
+                    for (Stream* s : d.st)
+                        for (Stream*& slot : streams)
+                            if (s && !slot) {
+                                slot = s;
+                                break;
+                            }
                     plat::log("audio: opened %s (%u ms)", r.file, unsigned((plat::timeUs() - t0) / 1000));
                 }
                 while (!done.push(d) && !quit) plat::sleepMs(5);
-                continue;
             }
-            if (pf < prefill.size()) {  // idle: make sure the next sound is in the PCM cache
-                const char* file = prefill[pf++].c_str();
-                const core::PakEntry* e = pak.find(file);
-                if (e && !cacheDir.empty()) {
-                    FILE* f = fopen(cachePath(file).c_str(), "rb");
-                    if (f) {
-                        fclose(f);
-                    } else if (Pcm* p = get(file)) {
-                        free(p->data);
-                        delete p;
-                    }
-                }
-                if (pf == prefill.size()) plat::log("audio: sound cache complete (%u files)", unsigned(prefill.size()));
-                continue;
-            }
-            plat::sleepMs(8);
+            for (Stream* s : streams)
+                if (s && !s->fill()) plat::log("audio: music read error");
+            if (!busy) plat::sleepMs(10);
         }
     }
     static void entry(void* self) { static_cast<Loader*>(self)->run(); }
@@ -468,15 +453,6 @@ bool Audio::init(const core::Pak& pak, const char* pakPath) {
         loader_ = nullptr;
         return false;
     }
-    char dir[256];
-    snprintf(dir, sizeof dir, "%ssfxcache", plat::dataDir());
-    if (const char* e = getenv("FTLPSP_SFXCACHE")) snprintf(dir, sizeof dir, "%s", e);
-    if (*dir && plat::makeDir(dir)) loader_->cacheDir = std::string(dir) + "/";
-    for (const auto& kv : sounds_) {
-        bool dup = false;
-        for (const std::string& f : loader_->prefill) dup |= f == kv.second.file;
-        if (!dup) loader_->prefill.push_back(kv.second.file);
-    }
     mixer_ = new Mixer();
     setVolumes(6, 8);
     if (!plat::audioStart(mixCallback, mixer_)) {
@@ -487,38 +463,31 @@ bool Audio::init(const core::Pak& pak, const char* pakPath) {
         loader_ = nullptr;
         return false;
     }
-    loader_->thread = plat::threadStart(Loader::entry, loader_, 128, "sfxload");
+    loader_->thread = plat::threadStart(Loader::entry, loader_, 32, "audioload");
     return true;
 }
 
 void Audio::shutdown() {
+    if (mixer_) plat::audioStop();  // mixer stops reading streams / sounds
     if (loader_) {
         loader_->quit = true;
         plat::threadJoin(loader_->thread);
+        for (Stream* s : loader_->streams)
+            if (s) s->destroy();  // includes the mixer's current streams (all are in this list)
         LoadDone d;
         while (loader_->done.pop(d)) {
             if (d.pcm) {
                 free(d.pcm->data);
                 delete d.pcm;
             }
-            for (stb_vorbis* v : d.dec)
-                if (v) stb_vorbis_close(v);
         }
         delete loader_;
         loader_ = nullptr;
     }
-    if (!mixer_) return;
-    plat::audioStop();
-    for (stb_vorbis* v : mixer_->music)
-        if (v) stb_vorbis_close(v);
-    stb_vorbis* r;
-    while (mixer_->retired.pop(r)) stb_vorbis_close(r);
-    Cmd c;
-    while (mixer_->cmds.pop(c))
-        for (stb_vorbis* v : c.dec)
-            if (v) stb_vorbis_close(v);
-    delete mixer_;
-    mixer_ = nullptr;
+    if (mixer_) {
+        delete mixer_;
+        mixer_ = nullptr;
+    }
     for (auto& kv : cache_) {
         free(kv.second.pcm->data);
         delete kv.second.pcm;
@@ -586,7 +555,7 @@ void Audio::play(const std::string& name, float pan) {
         start(c->second.pcm, it->second.volume, pan);
         return;
     }
-    // Not decoded yet: ask the loader and play it if it arrives within a moment.
+    // Not in RAM yet: ask the loader and play it if it arrives within a moment.
     request(it->second.file);
     if (late_.size() < 8) late_.push_back(Late{it->second.file, it->second.volume, pan, now_});
 }
@@ -622,37 +591,41 @@ void Audio::setBattle(bool on) {
     mixer_->targetGain[1].store(b ? g : 0);
 }
 
+void Audio::closeStream(Stream* s) {
+    if (!s || !loader_) return;
+    LoadReq r;
+    r.kind = LoadReq::Close;
+    r.st = s;
+    if (!loader_->req.push(r)) zombies_.push_back(s);  // retry next frame
+}
+
 void Audio::tick(float dt) {
     now_ += double(dt);
-    if (!mixer_) return;
-    if (loader_) {
-        LoadDone d;
-        while (loader_->done.pop(d)) {
-            if (d.kind == LoadReq::Sound) {
-                pending_.erase(d.file);
-                if (!d.pcm) continue;
-                cache_[d.file] = Cached{d.pcm, now_};
-                cacheBytes_ += d.pcm->bytes();
-                for (size_t i = 0; i < late_.size(); ++i)
-                    if (late_[i].file == d.file) {
-                        if (now_ - late_[i].at < 0.35) start(d.pcm, late_[i].volume, late_[i].pan);
-                        late_.erase(late_.begin() + long(i));
-                        --i;
-                    }
-            } else if (d.gen != musicGen_) {  // a newer track was asked for meanwhile
-                for (stb_vorbis* v : d.dec)
-                    if (v) stb_vorbis_close(v);
-            } else {
-                Cmd c;
-                c.kind = Cmd::Music;
-                c.dec[0] = d.dec[0];
-                c.dec[1] = d.dec[1];
-                hasBattle_ = d.dec[1] != nullptr;
-                if (!mixer_->cmds.push(c))
-                    for (stb_vorbis* v : c.dec)
-                        if (v) stb_vorbis_close(v);
-                setBattle(battle_);
-            }
+    if (!mixer_ || !loader_) return;
+    LoadDone d;
+    while (loader_->done.pop(d)) {
+        if (d.kind == LoadReq::Sound) {
+            pending_.erase(d.file);
+            if (!d.pcm) continue;
+            cache_[d.file] = Cached{d.pcm, now_};
+            cacheBytes_ += d.pcm->bytes();
+            for (size_t i = 0; i < late_.size(); ++i)
+                if (late_[i].file == d.file) {
+                    if (now_ - late_[i].at < 0.35) start(d.pcm, late_[i].volume, late_[i].pan);
+                    late_.erase(late_.begin() + long(i));
+                    --i;
+                }
+        } else if (d.gen != musicGen_) {  // a newer track was asked for meanwhile
+            for (Stream* s : d.st) closeStream(s);
+        } else {
+            Cmd c;
+            c.kind = Cmd::Music;
+            c.st[0] = d.st[0];
+            c.st[1] = d.st[1];
+            hasBattle_ = d.st[1] != nullptr;
+            if (!mixer_->cmds.push(c))
+                for (Stream* s : c.st) closeStream(s);
+            setBattle(battle_);
         }
     }
     for (size_t i = 0; i < late_.size(); ++i)
@@ -660,14 +633,17 @@ void Audio::tick(float dt) {
             late_.erase(late_.begin() + long(i));
             --i;
         }
-    stb_vorbis* r;
-    while (mixer_->retired.pop(r)) stb_vorbis_close(r);
+    std::vector<Stream*> z;
+    z.swap(zombies_);
+    for (Stream* s : z) closeStream(s);
+    Stream* r;
+    while (mixer_->retired.pop(r)) closeStream(r);
     evict();
     logT_ += dt;
     if (logT_ >= 10.0f) {
         logT_ = 0;
-        plat::log("audio: mix %.1f%% cpu, %d voices, cache %u KB", double(mixLoad() * 100.0f), voices(),
-                  unsigned(cacheBytes_ / 1024));
+        plat::log("audio: mix %.1f%% cpu, %d voices, cache %u KB, underruns %u", double(mixLoad() * 100.0f), voices(),
+                  unsigned(cacheBytes_ / 1024), unsigned(mixer_->underruns.load()));
     }
 }
 

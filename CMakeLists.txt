@@ -40,11 +40,8 @@ set(GAME_SRC
   src/ui/run_ui.cpp
   src/gfx/button_icons.cpp
   src/audio/audio.cpp
-  src/third_party/stb_vorbis.c
 )
-# Third-party Ogg Vorbis decoder (public domain): quiet, optimized, not sanitized.
-set_source_files_properties(src/third_party/stb_vorbis.c PROPERTIES
-  COMPILE_OPTIONS "-w;-O2;-DSTB_VORBIS_NO_PUSHDATA_API;-fno-sanitize=all")
+# src/third_party/stb_vorbis.c is used only by the converter's audio helper (tools/native).
 
 if(PSP)
   add_executable(ftlpsp ${GAME_SRC} src/platform/psp/platform_psp.cpp)
@@ -83,5 +80,6 @@ else()
   set(FTLPSP_PYTHON "${CMAKE_SOURCE_DIR}/bin/python" CACHE FILEPATH "Python (venv) for tool tests")
   if(EXISTS "${FTLPSP_PYTHON}")
     add_test(NAME converter_tests COMMAND "${FTLPSP_PYTHON}" -I "${CMAKE_SOURCE_DIR}/tests/test_img.py")
+    add_test(NAME converter_audio_tests COMMAND "${FTLPSP_PYTHON}" -I "${CMAKE_SOURCE_DIR}/tests/test_audio.py")
   endif()
 endif()

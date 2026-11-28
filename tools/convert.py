@@ -123,6 +123,18 @@ def _convert_image(job: tuple[str, float, tuple[int, int] | None, str | None]):
         return name, None, None, f"{type(e).__name__}: {e}"
 
 
+def _convert_audio(job: tuple[str, int, int]):
+    """(name, mode, rate) -> (name, payload, seconds, error). mode: audio.SOUND / audio.MUSIC."""
+    name, mode, rate = job
+    try:
+        import audio
+        payload = audio.convert(_worker_dat.read(name), name.endswith(".wav"), rate, mode)
+        frames = int.from_bytes(payload[12:16], "little")
+        return name, payload, frames / rate, None
+    except Exception as e:  # noqa: BLE001
+        return name, None, 0.0, f"{type(e).__name__}: {e}"
+
+
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--ftl-dat", required=True)
@@ -130,7 +142,10 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--jobs", type=int, default=os.cpu_count() or 1)
     ap.add_argument("--preview", help="write decoded textures as PNG here for inspection")
     ap.add_argument("--only", help="glob: only include matching entries (debug)")
-    ap.add_argument("--no-music", action="store_true", help="leave out the music (~130 MB)")
+    ap.add_argument("--no-music", action="store_true", help="leave out the music")
+    ap.add_argument("--audio-rate", type=int, default=22050,
+                    help="sample rate for music and sounds (default 22050; 44100 = full quality, "
+                         "about twice the PAK size for music)")
     a = ap.parse_args(argv)
 
     t0 = time.time()
@@ -144,6 +159,7 @@ def main(argv: list[str]) -> int:
     report = {"textures": [], "errors": [], "skipped": []}
 
     img_jobs = []
+    audio_jobs: list[tuple[str, int, int]] = []
     for e in entries:
         n = e.name
         if n.startswith("img/") and n.endswith(".png"):
@@ -160,11 +176,9 @@ def main(argv: list[str]) -> int:
             for i, tex in enumerate(pages):
                 w.add(f"{n}#{i}", pak.TYPE_TEX, tex, compress=True)
         elif n.startswith("audio/waves/") and (n.endswith(".ogg") or n.endswith(".wav")):
-            # Sound effects: Ogg Vorbis kept as is (decoded by the engine on load); WAV zlib-packed.
-            w.add(n, pak.TYPE_SOUND, dat.read(e), compress=n.endswith(".wav"))
+            audio_jobs.append((n, 0, a.audio_rate))  # sound effect: mono PCM16 (zlib)
         elif n.startswith("audio/music/") and n.endswith(".ogg") and not a.no_music:
-            # Music: stored uncompressed so the engine can stream it straight from the PAK file.
-            w.add(n, pak.TYPE_MUSIC, dat.read(e), compress=False)
+            audio_jobs.append((n, 1, a.audio_rate))  # music: stereo IMA ADPCM (stored, streamed)
         else:
             report["skipped"].append(n)
 
@@ -177,6 +191,22 @@ def main(argv: list[str]) -> int:
             report["textures"].append(info)
             if (i + 1) % 250 == 0:
                 print(f"  images {i + 1}/{len(img_jobs)}", flush=True)
+        if audio_jobs:
+            import audio
+            audio.lib()  # build the helper once, before the workers need it
+            # Long music first so the pool stays busy.
+            audio_jobs.sort(key=lambda j: (-j[1], j[0]))
+            secs = [0.0, 0.0]
+            for name, payload, s, err in ex.map(_convert_audio, audio_jobs):
+                if err:
+                    report["errors"].append({"name": name, "error": err})
+                    continue
+                music = name.startswith("audio/music/")
+                w.add(name, pak.TYPE_MUSIC if music else pak.TYPE_SOUND, payload, compress=not music)
+                secs[1 if music else 0] += s
+            report["audio"] = {"rate": a.audio_rate, "sound_seconds": round(secs[0], 1), "music_seconds": round(secs[1], 1)}
+            print(f"  audio {len(audio_jobs)} files at {a.audio_rate} Hz: sounds {secs[0]:.0f} s, music {secs[1]:.0f} s",
+                  flush=True)
 
     os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
     stats = w.write(a.out)

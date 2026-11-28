@@ -59,8 +59,8 @@ docs/              outline, mechanics notes, format notes (formats/ftl-dat.md, f
   (PSP masks: 0x10 up, 0x40 down, 0x100 L, 0x200 R, 0x1000 △, 0x2000 ○, 0x4000 ✕, 0x8000 □)
 - Converter tests run in ctest (`tests/test_img.py`, synthetic images only).
 - Extract game data for inspection (gitignored): `./bin/python -I tools/ftldat.py extract "<ftl.dat>" extracted --filter 'data/*'`
-- Assets: `./bin/python -I tools/convert.py --ftl-dat "<ftl.dat>" --out out/FTLPSP.PAK [--preview out/preview]`
-  (~3 s, writes `out/FTLPSP_report.json`)
+- Assets: `./bin/python -I tools/convert.py --ftl-dat "<ftl.dat>" --out out/FTLPSP.PAK [--preview out/preview]
+  [--audio-rate 22050|44100] [--no-music]` (~10 s, ~159 MB at 22 kHz, writes `out/FTLPSP_report.json`)
 - Deploy to PSP: copy `EBOOT.PBP` + `out/FTLPSP.PAK` to `ms0:/PSP/GAME/FTLPSP/`
 
 ## Code conventions
@@ -77,6 +77,8 @@ docs/              outline, mechanics notes, format notes (formats/ftl-dat.md, f
 - Textures: power-of-two, ≤512x512, formats chosen by converter, not runtime. Colors are premultiplied alpha
   everywhere (textures, quads, tints).
 - Python tools: stdlib + Pillow (+ numpy if needed), Python 3.10+. Converter must be deterministic.
+  Exception (user-approved): audio decoding uses a small C helper via ctypes (`tools/native/ftlaudio.c`,
+  stb_vorbis), built on first use with the system C compiler; a packaged converter ships it prebuilt.
 - Keep data-driven: content from XML; engine only implements rules.
 
 ## Workflow

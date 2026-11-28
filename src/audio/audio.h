@@ -1,11 +1,12 @@
 // Audio (M8): sound effects by data/sounds.xml name, and sector music with an explore and a
-// battle layer that crossfade. Original Ogg Vorbis data from the PAK is decoded with
-// stb_vorbis: sounds once on first use (LRU cache), music streamed on the audio thread from
-// the PAK file. Rules / numbers: docs/mechanics/audio.md.
+// battle layer that crossfade. The converter has already decoded the game's audio: sounds are
+// PCM16 (loaded on first use, LRU cache), music is IMA ADPCM streamed from the PAK file.
+// Rules / numbers: docs/mechanics/audio.md.
 //
-// Threads: every method here is main-thread only. The mixer runs on the platform audio thread
-// and only reads immutable sound buffers / decoders handed over through a lock-free queue;
-// the main thread frees them after the mixer has let go (retire queue).
+// Threads: every method here is main-thread only. A low-priority loader thread reads sounds and
+// keeps the music ring buffers filled; the mixer (platform audio thread) only reads immutable
+// sound buffers and those rings, handed over through lock-free queues; buffers are freed after
+// the mixer has let go (retire queue).
 #pragma once
 #include <stdint.h>
 
@@ -21,6 +22,7 @@ namespace audio {
 struct Pcm;
 struct Mixer;
 struct Loader;
+struct Stream;
 
 class Audio {
 public:
@@ -70,6 +72,8 @@ private:
     void request(const std::string& file);
     void start(const Pcm* p, float volume, float pan);
     void evict();
+    void closeStream(Stream* s);  // hand a music stream back to the loader to free
+    std::vector<Stream*> zombies_;  // close requests that didn't fit the queue yet
 
     const core::Pak* pak_ = nullptr;
     std::string pakPath_;
