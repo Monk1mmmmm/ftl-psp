@@ -505,6 +505,10 @@ struct ShipViewer {
     // Menu: page stack. Main -> Settings -> Controls settings; Controls help page.
     enum class Page : uint8_t { Main, Settings, SettingsControls, Help, Dev, Hangar, Achievements };
     bool menuOpen = false, controlsOpen = false;
+    // Main menu (title screen) at boot and from Menu > Main menu. Its sub-pages (hangar, stats,
+    // options) are the menu pages above, drawn over the title art.
+    bool title = true, titleHasSave = false, quitRequested = false;
+    int titleSel = 1;
     Page pageStack[6] = {};
     int pageSel[6] = {};
     int pageDepth = 0;
@@ -1008,6 +1012,12 @@ struct ShipViewer {
         const int n = int(bps.playerShips().size());
         if (n == 0) return;
         tickAudio(1.0f / 60.0f);
+        if (title) {
+            if (menuOpen) updateMenu();
+            else updateTitle();
+            if (toastT > 0) toastT -= 1.0f / 60.0f;
+            return;
+        }
         // Dev: Select + L/R = previous/next ship.
         if (in.held & plat::BTN_SELECT) {
             if (in.pressed & plat::BTN_R) cur = (cur + 1) % n;
@@ -1208,7 +1218,7 @@ struct ShipViewer {
         kCursorSpeed, kHintBar, kPowerBars, kControlsHelp, kDevTextures, kDevFonts,
         kDevFire, kDevBreach, kDevDamage, kDevReset, kDevNextEnemy, kDevPrevEnemy,
         kDevSector, kDevAutoplay, kDevRestart, kDevLastStand, kNewRun, kSandbox, kShipScreen, kOpenHangar, kDevOverlay, kSaveStations, kDevKillEnemy,
-        kOpenAchievements, kDevUnlockAll, kDevResetProfile, kMusicVolume, kSoundVolume,
+        kOpenAchievements, kDevUnlockAll, kDevResetProfile, kMusicVolume, kSoundVolume, kMainMenu,
         kHangarShip0 = 100,  // + player ship index
         kAchievement0 = 300, // + achievement index (info only)
     };
@@ -1227,12 +1237,13 @@ struct ShipViewer {
         if (settings) audio->setVolumes(settings->musicVolume, settings->soundVolume);
         // Music: a random track of the sector's <trackList> (sandbox: the first civilian one).
         char key[96];
-        if (runMode && run.active()) snprintf(key, sizeof key, "%s#%d", run.sectorName().c_str(), run.sector);
+        if (title) snprintf(key, sizeof key, "title");
+        else if (runMode && run.active()) snprintf(key, sizeof key, "%s#%d", run.sectorName().c_str(), run.sector);
         else snprintf(key, sizeof key, "sandbox");
         if (musicKey != key) {
             musicKey = key;
-            std::string tr = "civilian";
-            if (runMode && run.active() && events)
+            std::string tr = title ? "title" : "civilian";
+            if (!title && runMode && run.active() && events)
                 if (const data::SectorDesc* d = events->sector(run.sectorName().c_str()))
                     if (!d->tracks.empty()) tr = d->tracks[size_t(fxRand(int(d->tracks.size())))];
             audio->playTrack(tr);
@@ -1376,6 +1387,7 @@ struct ShipViewer {
                 add(Item::Sub, kOpenSettings, "Settings");
                 add(Item::Sub, kOpenHelp, "Controls help");
                 add(Item::Sub, kOpenDev, "Developer");
+                add(Item::Action, kMainMenu, "Main menu");
                 break;
             case Page::Settings: {
                 add(Item::Sub, kOpenSettingsControls, "Controls");
@@ -1513,6 +1525,7 @@ struct ShipViewer {
         if (!act && !valueKey && !enterKey) return;
         switch (it.id) {
             case kResume: menuOpen = false; break;
+            case kMainMenu: enterTitle(); break;
             case kOpenSettings: pushPage(Page::Settings); break;
             case kOpenHelp: pushPage(Page::Help); break;
             case kOpenDev: pushPage(Page::Dev); break;
@@ -1589,6 +1602,9 @@ struct ShipViewer {
                     runMode = true;
                     loaded = -1;
                     menuOpen = false;
+                    title = false;           // from the main menu: New Game
+                    allowContinue = false;   // a new run replaces the saved one
+                    runStarted = true;       // startRun() via loaded != cur, no continue attempt
                 }
                 break;
             case kSandbox:
@@ -1830,13 +1846,19 @@ struct ShipViewer {
                 plat::drawSprites(m->handle, &full, 1, false);
             }
         }
-        // Label tab (plain trapezoid art): stretched to fit "HULL" in our font, text drawn over it.
+        // Label tab (26x14 art: flat fill from y 4, rounded left, sloped right edge from x 12).
+        // Only the flat part is stretched to fit "HULL"; the slope keeps its size so it doesn't
+        // run into the text.
         if (const gfx::Texture* lt = cache.get(crit ? "img/statusUI/top_hull_red_label.png" : "img/statusUI/top_hull_label.png")) {
-            const float lw = small ? float(small->measure("HULL") + 16) : float(lt->w);
-            plat::Sprite sp{float(hx), float(hy), lw, float(lt->h), 0, 0, float(lt->w), float(lt->h), 0xFFFFFFFF};
-            plat::drawSprites(lt->handle, &sp, 1, false);
+            const float split = float(lt->w) * 0.46f;  // end of the flat part
+            const float slope = float(lt->w) - split;
+            const float flat = small ? float(small->measure("HULL") + 8) : split;
+            plat::Sprite sp[2] = {
+                {float(hx), float(hy), flat, float(lt->h), 0, 0, split, float(lt->h), 0xFFFFFFFF},
+                {float(hx) + flat, float(hy), slope, float(lt->h), split, 0, float(lt->w), float(lt->h), 0xFFFFFFFF}};
+            plat::drawSprites(lt->handle, sp, 2, false);
         }
-        if (small) small->draw(float(hx + 5), small->inkCenterY("HULL", float(hy) + 8.0f), "HULL", rgba(30, 40, 46));
+        if (small) small->draw(float(hx + 5), small->inkCenterY("HULL", float(hy) + 9.5f), "HULL", rgba(30, 40, 46));
         // Scrap (runs) and FTL drive charge under it.
         const int rx = 200;
         if (inRun) {
@@ -2426,7 +2448,109 @@ struct ShipViewer {
         }
     }
 
+    // ---- Main menu (title screen) ----
+    enum TitleButton { kTContinue, kTNewGame, kTTutorial, kTStats, kTOptions, kTCredits, kTQuit, kTCount };
+    static const char* titleArt(int b) {
+        static const char* const k[kTCount] = {"continue", "start", "tutorial", "stats", "options", "credits", "quit"};
+        return k[b];
+    }
+    bool titleEnabled(int b) const {
+        if (b == kTContinue) return titleHasSave;
+        return b != kTTutorial && b != kTCredits;  // not implemented yet (M10)
+    }
+    void enterTitle() {
+        std::string blob;
+        titleHasSave = readFile(savePath(), blob) && !game::Run::savedShip(blob).empty();
+        titleSel = titleHasSave ? kTContinue : kTNewGame;
+        title = true;
+        menuOpen = controlsOpen = false;
+        pageDepth = 0;
+        battle.stop();
+        enemyOk = false;
+        aim = Aim::None;
+        targeting = -1;
+        runUi.mapOpen = false;
+    }
+    void openTitlePage(Page p) {
+        menuOpen = true;
+        pageDepth = 0;
+        pushPage(p);
+    }
+    void updateTitle() {
+        using namespace plat;
+        const int dir = (in.pressed & BTN_DOWN) ? 1 : (in.pressed & BTN_UP) ? -1 : 0;
+        if (dir) {
+            int s = titleSel;
+            for (int k = 0; k < kTCount; ++k) {
+                s = (s + dir + kTCount) % kTCount;
+                if (titleEnabled(s)) break;
+            }
+            if (s != titleSel) sfx("hoverBeep");
+            titleSel = s;
+        }
+        if (!(in.pressed & (BTN_CROSS | BTN_START)) || !titleEnabled(titleSel)) return;
+        switch (titleSel) {
+            case kTContinue:
+                title = false;
+                runMode = true;
+                runStarted = false;
+                allowContinue = true;  // startRun() resumes run.sav
+                loaded = -1;
+                break;
+            case kTNewGame: openTitlePage(Page::Hangar); break;
+            case kTStats: openTitlePage(Page::Achievements); break;
+            case kTOptions: openTitlePage(Page::Settings); break;
+            case kTQuit: quitRequested = true; break;
+            default: break;
+        }
+    }
+    void drawTitle() {
+        plat::beginFrame(rgba(0, 0, 0));
+        if (const gfx::Texture* bg = cache.get("img/main_menus/main_base2.png")) {
+            plat::Sprite sp{0, 0, float(plat::kScreenW), float(plat::kScreenH), 0, 0, float(bg->w), float(bg->h), 0xFFFFFFFF};
+            plat::drawSprites(bg->handle, &sp, 1, false);
+        }
+        // Buttons stacked under the logo (logo is part of the background art). States: _on =
+        // normal, _select2 = focused (yellow), _off = disabled (grey).
+        const int x = 332;
+        int y = 94;
+        for (int b = 0; b < kTCount; ++b) {
+            char path[64];
+            const char* st = !titleEnabled(b) ? "off" : (b == titleSel && !menuOpen) ? "select2" : "on";
+            snprintf(path, sizeof path, "img/main_menus/%s_%s.png", titleArt(b), st);
+            if (const gfx::Texture* t = cache.get(path)) {
+                plat::Sprite sp{float(x), float(y), float(t->w), float(t->h), 0, 0, float(t->w), float(t->h), 0xFFFFFFFF};
+                plat::drawSprites(t->handle, &sp, 1, false);
+                y += t->h;
+            } else {
+                y += 23;
+            }
+        }
+        if (!menuOpen && small && icons) {  // hint in the bottom-left corner, clear of the buttons
+            const char* h = "{UPDOWN} Choose  {X} Select";
+            batch.clear();
+            batch.rect(0, plat::kScreenH - 16, icons->measureRich(*small, h) + 8, 16, rgba(0, 0, 0, 170));
+            batch.flush();
+            icons->drawRich(*small, 4, plat::kScreenH - 17, h, rgba(225, 225, 230));
+        }
+        batch.clear();
+        if (menuOpen) drawMenu();
+        batch.flush();
+        if (toastT > 0 && toast[0] && small) {
+            int w = small->measure(toast);
+            int a = toastT > 0.5f ? 255 : int(toastT * 510);
+            batch.rect(plat::kScreenW / 2 - w / 2 - 6, 78, w + 12, 14, rgba(0, 0, 0, a * 200 / 255));
+            batch.flush();
+            small->draw(float(plat::kScreenW / 2 - w / 2), 77, toast, rgba(255, 220, 120, a));
+        }
+        plat::endFrame();
+    }
+
     void draw() {
+        if (title) {
+            drawTitle();
+            return;
+        }
         plat::beginFrame(rgba(8, 10, 20));
         drawBackdrop();
         batch.clear();
@@ -2717,6 +2841,15 @@ int main(int, char**) {
     if (const char* e = getenv("FTLPSP_ENEMY"))
         for (int i = 0; i < int(bps.enemyShips().size()); ++i)
             if (bps.enemyShips()[size_t(i)] == e) sv.enemyCur = i;
+    // Boot into the main menu, except for desktop test runs (seeded / sandbox / autoplay / Last
+    // Stand); FTLPSP_TITLE=0/1 forces it.
+    {
+        bool showTitle = !getenv("FTLPSP_SEED") && !getenv("FTLPSP_SANDBOX") && !getenv("FTLPSP_AUTOPLAY") &&
+                         !getenv("FTLPSP_LASTSTAND");
+        if (const char* e = getenv("FTLPSP_TITLE")) showTitle = atoi(e) != 0;
+        if (showTitle) sv.enterTitle();
+        else sv.title = false;
+    }
     static FontViewer fv;
     int mode = 0;  // 0 ship, 1 textures, 2 fonts
     if (!tv.init()) plat::log("texture viewer: no textures");
@@ -2727,6 +2860,7 @@ int main(int, char**) {
     while (!plat::shouldQuit()) {
         plat::pollInput(in);
         if ((in.held & plat::BTN_START) && (in.held & plat::BTN_SELECT)) break;
+        if (sv.quitRequested) break;  // main menu: Quit
         if (mode != 0 && (in.pressed & plat::BTN_SELECT)) mode = 0;  // dev screens: Select returns
         if (mode == 0 && sv.wantMode) {
             mode = sv.wantMode;

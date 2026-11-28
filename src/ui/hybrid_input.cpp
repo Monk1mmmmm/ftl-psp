@@ -32,8 +32,46 @@ int HybridInput::snap(const TargetSet& t, int dx, int dy) const {
                           : dpadMode_ == DpadMode::Doors   ? TargetKind::Door
                           : dpadMode_ == DpadMode::Crew    ? TargetKind::Crew
                                                            : TargetKind::System;
+    // 1) Targets directly beside the current one: entirely on the pressed side and overlapping it
+    //    across the direction (e.g. left/right between two rooms that share a wide room above:
+    //    the wide room is not beside either, so it isn't picked). Nearest edge gap wins.
+    float fx = cx_, fy = cy_, fw = 0, fh = 0;  // "from" rect: the locked target, else the cursor
+    for (int i = 0; i < t.count; ++i)
+        if (t.items[i].kind == lockKind_ && t.items[i].id == lockId_) {
+            fx = t.items[i].x;
+            fy = t.items[i].y;
+            fw = t.items[i].w;
+            fh = t.items[i].h;
+            break;
+        }
     int best = -1;
     float bestScore = 1e9f;
+    const float eps = 1.5f;  // adjacent rooms share an edge pixel or two
+    for (int i = 0; i < t.count; ++i) {
+        const Target& g = t.items[i];
+        if (g.kind != want || (g.kind == lockKind_ && g.id == lockId_)) continue;
+        float gap;
+        bool overlap;
+        if (dx) {
+            gap = dx > 0 ? g.x - (fx + fw) : fx - (g.x + g.w);
+            overlap = g.y < fy + fh - eps && g.y + g.h > fy + eps;
+            if (fh == 0) overlap = g.y <= fy && fy < g.y + g.h;
+        } else {
+            gap = dy > 0 ? g.y - (fy + fh) : fy - (g.y + g.h);
+            overlap = g.x < fx + fw - eps && g.x + g.w > fx + eps;
+            if (fw == 0) overlap = g.x <= fx && fx < g.x + g.w;
+        }
+        if (gap < -eps || !overlap) continue;
+        // Tie-break: closest to the cursor across the direction.
+        const float across = dx ? fabsf(g.cy() - cy_) : fabsf(g.cx() - cx_);
+        const float score = gap + 0.01f * across;
+        if (score < bestScore) {
+            bestScore = score;
+            best = i;
+        }
+    }
+    if (best >= 0) return best;
+    // 2) Otherwise the nearest centre in a cone around the direction.
     for (int i = 0; i < t.count; ++i) {
         const Target& g = t.items[i];
         if (g.kind != want || (g.kind == lockKind_ && g.id == lockId_)) continue;

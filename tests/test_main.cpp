@@ -6,6 +6,7 @@
 
 #include "core/rng.h"
 #include "core/xml.h"
+#include "ui/hybrid_input.h"
 
 int g_fail = 0, g_pass = 0;
 void testSim();
@@ -69,8 +70,45 @@ static void testXml() {
     CHECK(d.root()->first("second") && core::strEq(d.root()->first("second")->attr("k"), "v"));
 }
 
+// D-pad snap: two rooms side by side under one wide room. Left/right moves between the bottom
+// rooms; the wide room (closer by centre) isn't beside either of them.
+static void testDpadSnap() {
+    ui::TargetSet t;
+    auto room = [&](int id, float x, float y, float w, float h) {
+        ui::Target g;
+        g.kind = ui::TargetKind::Room;
+        g.id = id;
+        g.x = x;
+        g.y = y;
+        g.w = w;
+        g.h = h;
+        t.add(g);
+    };
+    room(0, 0, 0, 105, 35);   // wide room on top
+    room(1, 0, 35, 35, 35);   // bottom left
+    room(2, 70, 35, 40, 70);  // bottom right (taller)
+    room(3, 0, 70, 35, 35);   // under the bottom left
+    ui::HybridInput hi;
+    ui::CommandQueue q;
+    hi.setCursor(17.5f, 52.5f);  // centre of the bottom-left room
+    auto press = [&](uint32_t b) {
+        plat::InputState in{};
+        hi.update(in, t, q);  // release
+        in.held = in.pressed = b;
+        hi.update(in, t, q);
+        q.clear();
+        return hi.hovered() >= 0 ? t.items[hi.hovered()].id : -1;
+    };
+    CHECK(press(plat::BTN_RIGHT) == 2);
+    CHECK(press(plat::BTN_LEFT) == 1);
+    CHECK(press(plat::BTN_UP) == 0);
+    CHECK(press(plat::BTN_DOWN) == 1);
+    CHECK(press(plat::BTN_DOWN) == 3);
+}
+
 int main() {
     testXml();
+    testDpadSnap();
     testSim();
     testCombat();
     testRun();

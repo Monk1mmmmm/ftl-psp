@@ -287,12 +287,12 @@ void RunUi::drawShip(const game::Run& run, gfx::QuadBatch& qb, const game::Ship&
                 snprintf(right, sizeof right, c >= 0 ? "%d" : "MAX", c);
                 break;
             }
-            case 2: snprintf(label, sizeof label, "Weapon %d: %s  (to cargo)", r.id + 1, ship.weapons()[size_t(r.id)].bp->name.c_str()); break;
-            case 3: snprintf(label, sizeof label, "Drone %d: %s  (to cargo)", r.id + 1, ship.drones()[size_t(r.id)].bp->name.c_str()); break;
-            case 4: snprintf(label, sizeof label, "Cargo: %s  (equip)", run.cargo[size_t(r.id)].c_str()); break;
+            case 2: snprintf(label, sizeof label, "Weapon %d: %s  (to cargo)", r.id + 1, run.itemTitle(ship.weapons()[size_t(r.id)].bp->name).c_str()); break;
+            case 3: snprintf(label, sizeof label, "Drone %d: %s  (to cargo)", r.id + 1, run.itemTitle(ship.drones()[size_t(r.id)].bp->name).c_str()); break;
+            case 4: snprintf(label, sizeof label, "Cargo: %s  (equip)", run.itemTitle(run.cargo[size_t(r.id)]).c_str()); break;
             case 5: {
                 const game::Crew& c = ship.crew(r.id);
-                snprintf(label, sizeof label, "Crew: %s (%s)  (rename)", c.name.empty() ? "-" : c.name.c_str(), c.race.c_str());
+                snprintf(label, sizeof label, "Crew: %s (%s)  (rename)", c.name.empty() ? "-" : c.name.c_str(), run.itemTitle(c.race).c_str());
                 snprintf(right, sizeof right, "%d HP", int(c.hp + 0.5f));
                 break;
             }
@@ -768,7 +768,7 @@ void RunUi::drawStore(const game::Run& run, gfx::QuadBatch& qb, const game::Ship
             small->draw(float(x + w - 60), float(ry + (lh - small->lineHeight()) / 2), price, col);
         } else {
             const data::WeaponBlueprint* wb = ship.weapons()[size_t(i - ns)].bp;
-            snprintf(buf, sizeof buf, "Sell weapon: %s", wb->name.c_str());
+            snprintf(buf, sizeof buf, "Sell weapon: %s", run.itemTitle(wb->name).c_str());
             col = rgba(200, 200, 150);
             char price[24];
             snprintf(price, sizeof price, "+%d", wb->cost / 2);

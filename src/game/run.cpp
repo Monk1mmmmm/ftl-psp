@@ -1437,6 +1437,22 @@ bool Run::buy(int i) {
     return ok;
 }
 
+std::string Run::itemTitle(const std::string& n) const {
+    auto pick = [&](const std::string& id, const std::string& lit) -> std::string {
+        if (!id.empty() && text_) {
+            const std::string s = text_->get(id.c_str());
+            if (!s.empty() && s != id) return s;
+        }
+        return lit.empty() ? n : lit;
+    };
+    if (!bps_) return n;
+    if (const data::WeaponBlueprint* w = bps_->weapon(n.c_str())) return pick(w->titleId, w->title);
+    if (const data::DroneBlueprint* d = bps_->drone(n.c_str())) return pick(d->titleId, "");
+    if (const data::ItemInfo* a = bps_->augment(n.c_str())) return pick(a->titleId, a->title);
+    if (const data::ItemInfo* c = bps_->crew(n.c_str())) return pick(c->titleId, c->title);
+    return n;
+}
+
 bool Run::sellWeapon(int i) {
     if (phase_ != Phase::Store || i < 0 || i >= int(player_->weapons().size())) return false;
     const data::WeaponBlueprint* w = player_->weapons()[size_t(i)].bp;

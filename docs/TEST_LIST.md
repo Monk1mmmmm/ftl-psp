@@ -2,6 +2,22 @@
 
 Newest first. Each item: commit, what to check. Copy `build/psp/EBOOT.PBP` (and `out/FTLPSP.PAK` when noted).
 
+## Main menu, item names, HULL label, D-pad beside rule — copy EBOOT.PBP (PAK unchanged)
+
+- Boot shows the main menu (title art, title music). Up/Down moves the yellow highlight (with a
+  beep), X selects. Tutorial and Credits are grey (not implemented yet).
+- CONTINUE is lit only when there is a saved run, and is then pre-selected; it resumes the run.
+- NEW GAME opens the ship list; picking a ship starts a new run (replaces the saved one).
+  Circle backs out to the main menu.
+- STATS = achievements, OPTIONS = settings, QUIT exits to the XMB.
+- In a run: Select > Menu > "Main menu" (last row) returns to the main menu; Continue resumes from
+  the last checkpoint.
+- Store "Sell weapon" rows and the ship screen (weapons, drones, cargo, crew race) show the game's
+  names (e.g. "Burst Laser Mark II", "Human"), not ids like BURST_LASER_2.
+- HULL label (top-left): the whole word is readable; the tab's slanted edge comes after the L.
+- D-pad in Rooms mode: with two rooms side by side under one wide room, Left/Right moves between
+  the two bottom rooms (not up to the wide one); Up still reaches the wide room.
+
 ## XMB name and art — copy EBOOT.PBP (PAK unchanged)
 
 - In the XMB (Game ▸ Memory Stick) the game is listed as "FTL: Faster Than Light" with the FTL

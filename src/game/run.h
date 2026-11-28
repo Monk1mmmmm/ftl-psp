@@ -136,6 +136,9 @@ public:
     bool buy(int i);
     void leaveStore();
     bool sellWeapon(int i);  // player weapon slot i, half price
+    // Display name of a weapon / drone / augment blueprint or crew race (the game's text, not
+    // the blueprint id); unknown names come back unchanged.
+    std::string itemTitle(const std::string& name) const;
 
     // ---- Ship screen (M7): upgrades with scrap, cargo ----
     int upgradeCost(data::SystemId id) const;  // -1 = not installed / at max
