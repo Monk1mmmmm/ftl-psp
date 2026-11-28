@@ -7,6 +7,7 @@ struct Settings {
     int cursorSpeed = 1;    // 0 slow, 1 normal, 2 fast
     bool showHints = true;  // context hint bar with button icons
     bool selectPowerBars = false;  // power-bar columns selectable (D-pad "Systems" mode) in addition to rooms
+    bool debugOverlay = false;     // dev: ship name / memory / FPS lines over the HUD
 
     float cursorPxPerFrame() const { return cursorSpeed == 0 ? 1.5f : cursorSpeed == 2 ? 4.0f : 2.5f; }
     bool load();

@@ -31,6 +31,7 @@ enum class Cmd : uint8_t {
     MindControl,
     Battery,
     RoomAction,       // a = room id: move selected crew there, or select (cycle) crew in it
+    SaveStations,     // current crew positions become their stations
 };
 
 struct Command {

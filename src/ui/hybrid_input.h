@@ -81,6 +81,9 @@ private:
     bool systemsMode_ = false;
     bool targeting_ = false;
     float speed_ = 2.5f;
+    bool triArmed_ = false;  // L+R+Triangle pressed: tap = return to stations, hold = save stations
+    int triHold_ = 0;
+    static constexpr int kSaveHoldFrames = 45;
 };
 
 }  // namespace ui

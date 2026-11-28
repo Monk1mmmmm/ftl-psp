@@ -205,6 +205,7 @@ struct ShipViewer {
     bool runMode = true, runStarted = false;
     uint64_t runSeed = 1;
     float autoTimer = 0;
+    float autoDelay = 0.4f;  // autoplay: seconds per overlay decision (FTLPSP_AUTODELAY for screenshots)
 
     // ---- Save / continue (game/run.h: checkpoints) ----
     bool allowContinue = true;  // boot resumes the saved run (off for seeded test runs)
@@ -327,10 +328,15 @@ struct ShipViewer {
     }
 
     // Autoplay: drives dialogs / map / stores so whole runs can be tested hands-free.
+    int autoDialog = -1;
     void autoRun(float dt) {
+        if (run.dialogId != autoDialog) {  // a new dialog: give it the full delay
+            autoDialog = run.dialogId;
+            autoTimer = autoDelay;
+        }
         autoTimer -= dt;
         if (autoTimer > 0) return;
-        autoTimer = 0.4f;
+        autoTimer = autoDelay;
         using P = game::Run::Phase;
         switch (run.phase()) {
             case P::Event:
@@ -778,7 +784,15 @@ struct ShipViewer {
                 }
                 break;
             }
-            case ui::Cmd::ReturnToStations: sim.returnToStations(); break;
+            case ui::Cmd::ReturnToStations:
+                sim.returnToStations();
+                say("Crew returning to stations");
+                break;
+            case ui::Cmd::SaveStations:
+                sim.saveStations();
+                say("Crew stations saved");
+                if (runMode && run.active() && run.phase() == game::Run::Phase::Map) run.snapshot();
+                break;
             case ui::Cmd::MindControl: say("Mind control: not implemented yet"); break;
             case ui::Cmd::Jump:
                 if (!runMode) say("Star map: start a run (Menu > New run)");
@@ -972,7 +986,7 @@ struct ShipViewer {
         kResume, kOpenSettings, kOpenHelp, kOpenDev, kOpenSettingsControls,
         kCursorSpeed, kHintBar, kPowerBars, kControlsHelp, kDevTextures, kDevFonts,
         kDevFire, kDevBreach, kDevDamage, kDevReset, kDevNextEnemy, kDevPrevEnemy,
-        kDevSector, kDevAutoplay, kDevRestart, kNewRun, kSandbox, kShipScreen, kOpenHangar,
+        kDevSector, kDevAutoplay, kDevRestart, kNewRun, kSandbox, kShipScreen, kOpenHangar, kDevOverlay, kSaveStations,
         kHangarShip0 = 100,  // + player ship index
     };
 
@@ -992,6 +1006,7 @@ struct ShipViewer {
                 add(Item::Action, kResume, "Resume");
                 if (runMode && run.active() && run.phase() == game::Run::Phase::Map)
                     add(Item::Action, kShipScreen, "Ship: upgrades & cargo");
+                add(Item::Action, kSaveStations, "Save crew stations (here)");
                 add(Item::Sub, kOpenHangar, "New run: choose ship");
                 add(Item::Action, kNewRun, "New run (same ship)");
                 add(Item::Sub, kOpenSettings, "Settings");
@@ -1022,6 +1037,7 @@ struct ShipViewer {
                     add(Item::Choice, kDevSector, "Enemy sector: %s", s);
                 }
                 add(Item::Toggle, kDevAutoplay, "AI plays my ship: %s", autoplay ? "On" : "Off");
+                add(Item::Toggle, kDevOverlay, "Debug info (FPS, memory): %s", settings->debugOverlay ? "On" : "Off");
                 add(Item::Action, kDevTextures, "Texture viewer");
                 add(Item::Action, kDevFonts, "Font viewer");
                 break;
@@ -1119,6 +1135,14 @@ struct ShipViewer {
                 settings->selectPowerBars = !settings->selectPowerBars;
                 settings->save();
                 break;
+            case kDevOverlay:
+                settings->debugOverlay = !settings->debugOverlay;
+                settings->save();
+                break;
+            case kSaveStations:
+                apply(ui::Command{ui::Cmd::SaveStations, 0, 0});
+                menuOpen = false;
+                break;
             case kDevFire: sim.startFire(lastRoom); menuOpen = false; break;
             case kDevBreach: sim.breachRoom(lastRoom); menuOpen = false; break;
             case kDevDamage: sim.damageSystemInRoom(lastRoom, 1); menuOpen = false; break;
@@ -1170,7 +1194,7 @@ struct ShipViewer {
         using namespace plat;
         const bool L = in.held & BTN_L, R = in.held & BTN_R, S = in.held & BTN_SELECT;
         if (S) { snprintf(out, n, "{TRI}{X} Shields  {SQ}{O} Engines  {UPDOWN} Oxygen  {LEFTRIGHT} Medbay"); return; }
-        if (L && R) { snprintf(out, n, "{X} Jump  {SQ}{O} Open/close doors  {TRI} Stations  {UP}Cloak {DOWN}Teleport {LEFT}Hack {RIGHT}Mind"); return; }
+        if (L && R) { snprintf(out, n, "{X} Jump  {SQ}{O} Open/close doors  {TRI} Stations (hold: save)  {UP}Cloak {DOWN}Teleport {LEFT}Hack {RIGHT}Mind"); return; }
         if (R) { snprintf(out, n, "{X}{O}{SQ}{TRI} Weapons 1-4  {UP}{RIGHT}{DOWN} Drones  {LEFT} Autofire  {START} Zoom"); return; }
         if (L) { snprintf(out, n, "{X}{O}{SQ}{TRI} Crew 1-4  {DPAD} Crew 5-8  {START} All  Tap {L}: D-pad mode"); return; }
         switch (aim) {
@@ -1272,7 +1296,7 @@ struct ShipViewer {
             "{R}+{UP}{RIGHT}{DOWN} Drone 1-3     {R}+{LEFT} Autofire",
             "{R}+{START} Zoom",
             "#SHIP (HOLD {L}+{R})",
-            "{X} FTL jump     {TRI} Return to stations",
+            "{X} FTL jump     {TRI} Return to stations (hold: save stations)",
             "{SQ} Open all doors     {O} Close all doors",
             "{UP} Cloak  {DOWN} Teleport  {LEFT} Hack  {RIGHT} Mind control",
             "{START} Battery",
@@ -1298,6 +1322,120 @@ struct ShipViewer {
     }
 
     // ---- Combat HUD ----
+    // UI texture at its stored size (statusUI art is converted at 0.5: drawn 1:1, nearest = crisp).
+    const gfx::Texture* uiTex(const char* path, int x, int y, uint32_t tint = 0xFFFFFFFF) {
+        const gfx::Texture* t = cache.get(path);
+        if (!t) return nullptr;
+        plat::Sprite sp{float(x), float(y), float(t->w), float(t->h), 0, 0, float(t->w), float(t->h), tint};
+        plat::drawSprites(t->handle, &sp, 1, false);
+        return t;
+    }
+
+    // Player status, top-left, laid out like the original (img/statusUI art; offsets measured on
+    // the art, docs/mechanics/ship-rendering.md "Status HUD"): hull box + 30-segment bar, scrap,
+    // shields box with layer squares, fuel / missiles / drone parts, evade + O2 box.
+    void drawStatusHud() {
+        const game::Ship& s = sim;
+        const bool inRun = runMode && run.active();
+        // Hull (box art is 385x65 at 0.5; its frame starts ~y 10, so draw 4 px above the screen).
+        const int hx = 2, hy = 0;
+        const float f = s.hullMax() > 0 ? float(s.hull()) / float(s.hullMax()) : 0.0f;
+        const bool crit = f <= 1.0f / 3.0f;
+        uiTex(crit ? "img/statusUI/top_hull_red.png" : "img/statusUI/top_hull.png", hx, hy);
+        if (const gfx::Texture* m = cache.get("img/statusUI/top_hull_bar_mask.png")) {
+            int segs = s.hullMax() > 0 ? (s.hull() * 30 + s.hullMax() - 1) / s.hullMax() : 0;
+            segs = segs < 0 ? 0 : segs > 30 ? 30 : segs;
+            const float pitch = float(m->w) / 30.0f;
+            const float mx = float(hx + 5), my = float(hy);
+            plat::Sprite empty{mx, my, float(m->w), float(m->h), 0, 0, float(m->w), float(m->h), rgba(40, 46, 52)};
+            plat::drawSprites(m->handle, &empty, 1, false);
+            if (segs > 0) {
+                float fw = floorf(pitch * float(segs) + 0.5f);
+                uint32_t col = f > 2.0f / 3.0f ? rgba(120, 255, 120) : f > 1.0f / 3.0f ? rgba(255, 230, 70) : rgba(255, 80, 60);
+                plat::Sprite full{mx, my, fw, float(m->h), 0, 0, fw, float(m->h), col};
+                plat::drawSprites(m->handle, &full, 1, false);
+            }
+        }
+        // Label tab (plain trapezoid art): stretched to fit "HULL" in our font, text drawn over it.
+        if (const gfx::Texture* lt = cache.get(crit ? "img/statusUI/top_hull_red_label.png" : "img/statusUI/top_hull_label.png")) {
+            const float lw = small ? float(small->measure("HULL") + 16) : float(lt->w);
+            plat::Sprite sp{float(hx), float(hy), lw, float(lt->h), 0, 0, float(lt->w), float(lt->h), 0xFFFFFFFF};
+            plat::drawSprites(lt->handle, &sp, 1, false);
+        }
+        if (small) small->draw(float(hx + 5), float(hy + 2), "HULL", rgba(30, 40, 46));
+        // Scrap (runs) and FTL drive charge under it.
+        const int rx = 200;
+        if (inRun) {
+            runUi.resBox(0, float(rx), 4, run.scrap);
+            const float ftl = s.ftlCharge();
+            const int by = 35, bw = 44;
+            if (small) small->draw(float(rx + 2), float(by - 3), "FTL", ftl >= 1.0f ? rgba(120, 255, 120) : rgba(190, 200, 210));
+            batch.rect(rx + 22, by, bw + 2, 6, rgba(220, 240, 232));
+            batch.rect(rx + 23, by + 1, bw, 4, rgba(20, 22, 26));
+            batch.rect(rx + 23, by + 1, int(float(bw) * (ftl > 1 ? 1 : ftl)), 4, ftl >= 1.0f ? rgba(120, 255, 120) : rgba(90, 170, 255));
+            batch.flush();
+        }
+        // Shields box: four layer squares (slot centres measured at x 45 + 23 i, y 20 of 135x52).
+        const int sx = 2, sy = 32;
+        uiTex("img/statusUI/top_shields4_on.png", sx, sy);
+        for (int i = 0; i < s.shieldMax() && i < 4; ++i) {
+            const int qx = sx + 15 + int(11.5f * float(i) + 0.5f), qy = sy + 3;
+            const bool up = i < s.shieldLayers();
+            const gfx::Texture* q = uiTex(up ? "img/statusUI/top_shieldsquare1_on.png" : "img/statusUI/top_shieldsquare1_off.png", qx, qy);
+            if (!up && i == s.shieldLayers() && q) {  // recharging layer: fill from the bottom
+                int fh = int(float(q->h - 6) * s.shieldCharge());
+                batch.rect(qx + 3, qy + q->h - 3 - fh, q->w - 6, fh, rgba(60, 120, 200, 200));
+                batch.flush();
+            }
+        }
+        if (s.superShieldMax() > 0) {  // Zoltan / energy shield: bar under the squares
+            batch.rect(sx + 16, sy + 19, int(47.0f * float(s.superShield()) / float(s.superShieldMax())), 3, rgba(120, 255, 140));
+            batch.flush();
+        }
+        // Resource counters next to the shields box.
+        float cx = float(sx + 70);
+        if (inRun) cx += float(runUi.resBox(1, cx, float(sy + 2), run.fuel, run.fuel <= 3)) + 2;
+        cx += float(runUi.resBox(2, cx, float(sy + 2), s.missiles(), s.missiles() == 0)) + 2;
+        runUi.resBox(3, cx, float(sy + 2), s.droneParts(), s.droneParts() == 0);
+        // Evade / O2 box.
+        const int ex = 2, ey = 60;
+        float o2 = 0;
+        const data::ShipLayout& L = s.layout();
+        for (int i = 0; i < L.roomCount; ++i) o2 += s.roomOxygen(L.rooms[i].id);
+        o2 = L.roomCount ? o2 / float(L.roomCount) : 100.0f;
+        const bool evRed = s.evasion() <= 0, o2Red = o2 < 25.0f;
+        uiTex(evRed && o2Red ? "img/statusUI/top_evade_oxygen_both_red.png"
+              : evRed        ? "img/statusUI/top_evade_oxygen_up_red.png"
+              : o2Red        ? "img/statusUI/top_evade_oxygen_down_red.png"
+                             : "img/statusUI/top_evade_oxygen.png",
+              ex, ey);
+        if (const gfx::Font* f2 = small) {
+            char b[16];
+            snprintf(b, sizeof b, "%d%%", s.evasion());
+            f2->draw(float(ex + 47 - f2->measure(b)), float(ey + 9 - f2->lineHeight() / 2), b,
+                     s.cloaked() ? rgba(150, 220, 255) : rgba(240, 240, 240));
+            snprintf(b, sizeof b, "%d%%", int(o2 + 0.5f));
+            f2->draw(float(ex + 47 - f2->measure(b)), float(ey + 19 - f2->lineHeight() / 2), b, rgba(240, 240, 240));
+        }
+        // Activated systems readiness, right of the evade box.
+        if (small) {
+            static const data::SystemId kAct[] = {data::SYS_CLOAKING, data::SYS_TELEPORTER, data::SYS_HACKING, data::SYS_BATTERY};
+            static const char* kNm[] = {"CLOAK", "TELE", "HACK", "BATT"};
+            int lx = ex + 56, ly = ey + 2;
+            for (int k = 0; k < 4; ++k) {
+                const game::SystemState* st = s.system(kAct[k]);
+                if (!st) continue;
+                char b2[24];
+                if (st->active > 0) snprintf(b2, sizeof b2, "%s %ds", kNm[k], int(st->active + 0.99f));
+                else if (st->charge >= 1.0f && (st->power > 0 || st->subsystem)) snprintf(b2, sizeof b2, "%s READY", kNm[k]);
+                else snprintf(b2, sizeof b2, "%s %d%%", kNm[k], int(st->charge * 100));
+                if (kAct[k] == data::SYS_HACKING && battle.hackAttached(0)) snprintf(b2 + strlen(b2), sizeof b2 - strlen(b2), "*");
+                small->draw(float(lx), float(ly), b2, st->charge >= 1.0f ? rgba(120, 230, 120) : rgba(170, 175, 190));
+                ly += small->lineHeight() - 2;
+            }
+        }
+    }
+
     void drawHullAndShields(int x, int y, const game::Ship& s, bool compact) {
         // Hull: one segment per point (compact: 2 px wide), green -> yellow -> red by fraction.
         int seg = compact ? 2 : 3;
@@ -1351,7 +1489,7 @@ struct ShipViewer {
         const auto& ds = sim.drones();
         if (ds.empty() || !small || !icons) return;
         static const char* kKeys[3] = {"{UP}", "{RIGHT}", "{DOWN}"};
-        int y = 74;
+        int y = 94;
         for (int i = 0; i < int(ds.size()) && i < 3; ++i) {
             const game::DroneState& d = ds[size_t(i)];
             batch.rect(4, y, 92, 12, rgba(15, 20, 28, 200));
@@ -1675,7 +1813,7 @@ struct ShipViewer {
                 drawProjectiles();
             }
             drawFx();
-            drawHullAndShields(6, 26, sim, false);
+            drawStatusHud();
             if (enemyOk && !zoom) {
                 drawHullAndShields(kEnemyPanelX + 4, kEnemyPanelY + kEnemyPanelH - 18, enemy, true);
                 if (enemy.ftlCharge() < 1.0f && small) {  // enemy charging its FTL drive to escape
@@ -1699,9 +1837,10 @@ struct ShipViewer {
         }
         batch.flush();
         const uint32_t white = rgba(240, 240, 240), hi = rgba(255, 200, 60);
-        batch.rect(0, 0, plat::kScreenW, 22, rgba(0, 0, 0, 180));
+        const bool dbg = settings && settings->debugOverlay;
+        if (dbg) batch.rect(0, 0, plat::kScreenW, 22, rgba(0, 0, 0, 180));
         const int n = int(bps.playerShips().size());
-        const data::ShipBlueprint* bp = n ? bps.ship(bps.playerShips()[cur].c_str()) : nullptr;
+        const data::ShipBlueprint* bp = n && dbg ? bps.ship(bps.playerShips()[cur].c_str()) : nullptr;
         if (bp) {
             const char* nm = !bp->nameId.empty() ? text.get(bp->nameId.c_str()) : bp->nameText.c_str();
             const char* cl = !bp->classId.empty() ? text.get(bp->classId.c_str()) : bp->classText.c_str();
@@ -1716,7 +1855,7 @@ struct ShipViewer {
                                 unsigned(cache.bytes() / 1024), unsigned(loadUs / 1000),
                                 unsigned(plat::freeMemBytes() / 1024), unsigned(fps), ok ? "" : "LOAD FAILED");
         }
-        gfx::debugTextf(batch, 250, 3, rgba(120, 125, 140), 1, "%s", lastCmd);
+        if (dbg) gfx::debugTextf(batch, 250, 3, rgba(120, 125, 140), 1, "%s", lastCmd);
         batch.flush();
         const bool overlay = runMode && runUi.active(run);
         if (!menuOpen && !overlay) drawResultAndToast();
@@ -1872,6 +2011,7 @@ int main(int, char**) {
     plat::log("after events: free %u KB", unsigned(plat::freeMemBytes() / 1024));
     // Dev/test hooks (desktop automation; harmless on PSP where getenv returns null).
     if (const char* e = getenv("FTLPSP_AUTOPLAY")) sv.autoplay = atoi(e) != 0;
+    if (const char* e = getenv("FTLPSP_AUTODELAY")) sv.autoDelay = float(atof(e));
     if (const char* e = getenv("FTLPSP_SECTOR")) sv.sector = atoi(e) >= 1 && atoi(e) <= 8 ? atoi(e) : 1;
     {  // starting ship: the Kestrel unless overridden (a saved run picks its own)
         const char* e = getenv("FTLPSP_SHIP");

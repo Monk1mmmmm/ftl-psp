@@ -50,7 +50,8 @@ struct Crew {
     int room = -1;
     int tileX = 0, tileY = 0;  // current/last tile
     int destX = 0, destY = 0;  // reserved destination tile
-    int stationRoom = -1;      // AI: room to return to
+    int stationRoom = -1;      // AI: room to return to (also the last ordered room)
+    int stationX = -1, stationY = -1;  // player's saved station tile ("return to stations"), -1 none
     int16_t pathX[kMaxPath], pathY[kMaxPath];
     int pathLen = 0, pathPos = 0;
     Facing facing = Facing::Down;
@@ -156,7 +157,11 @@ public:
     bool powerDown(data::SystemId id);
     void toggleDoor(int door);
     void setAllDoors(bool open);
+    // Saved stations: every crew member starts with its starting tile; saveStations() stores where
+    // each one stands (or is walking to); returnToStations() sends everyone back to those tiles.
     void returnToStations();
+    void saveStations();
+    bool moveCrewToTile(int crew, int tx, int ty);  // false if the tile is taken / unreachable
     // Weapons (power is drawn from the weapons system, which draws from the reactor).
     bool setWeaponPowered(int i, bool on);
     void setWeaponTarget(int i, int roomId, int room2 = -1) {

@@ -2,7 +2,11 @@
 
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+
+#include <string>
+#include <vector>
 
 namespace ui {
 
@@ -49,27 +53,38 @@ int tokenKind(const char* s, int len) {
 }
 }  // namespace
 
+const char* const kUiIcon[4] = {"img/ui_icons/icon_scrap.png", "img/ui_icons/icon_fuel.png",
+                                 "img/ui_icons/icon_missiles.png", "img/ui_icons/icon_drones.png"};
+
 int RunUi::resBox(int kind, float x, float y, int value, bool low) const {
     const gfx::Texture* t = tc ? tc->get(kResTex[kind][low ? 1 : 0]) : nullptr;
     char b[16];
     snprintf(b, sizeof b, "%d", value);
+    const gfx::Font& f = *body;
     if (!t) {
-        small->draw(x, y, b, rgba(230, 230, 235));
-        return small->measure(b) + 6;
+        f.draw(x, y, b, rgba(230, 230, 235));
+        return f.measure(b) + 6;
     }
     plat::Sprite sp{floorf(x), floorf(y), float(t->w), float(t->h), 0, 0, float(t->w), float(t->h), 0xFFFFFFFF};
     plat::drawSprites(t->handle, &sp, 1, false);
-    // Number centred in the box part right of the square icon.
-    float right = float(t->w - t->h);
-    float tx = x + float(t->h) + (right - float(small->measure(b))) / 2;
-    small->draw(floorf(tx), floorf(y + (float(t->h) - float(small->lineHeight())) / 2), b,
-                low ? rgba(255, 110, 90) : rgba(235, 240, 245));
+    // Number centred in the box's dark window (measured on the art: counters x 38-68 of 80,
+    // y 8-31 of 40; scrap x 39-125 of 135, y 13-43 of 55).
+    const float cx = kind == 0 ? 0.607f : 0.665f, cy = kind == 0 ? 0.51f : 0.49f;
+    float tx = x + float(t->w) * cx - float(f.measure(b)) / 2;
+    float ty = y + float(t->h) * cy - float(f.lineHeight()) / 2;
+    f.draw(floorf(tx + 0.5f), floorf(ty + 0.5f), b, low ? rgba(255, 110, 90) : rgba(235, 240, 245));
     return t->w;
 }
 
+int RunUi::richPitch(const gfx::Font& f, const char* s) const {
+    return strchr(s, '{') && f.lineHeight() < kIconPx ? kIconPx : f.lineHeight();
+}
+
 int RunUi::drawRich(const gfx::Font& f, float x, float y, int maxW, const char* s, uint32_t color, bool measureOnly) const {
-    // Words separated by spaces; a word may be (or start with) an icon token.
-    const int lh = f.lineHeight(), icon = lh;
+    // Words separated by spaces; a word may be (or start with) an icon token. Icons are the
+    // game's white ui_icons drawn 1:1 (crisp), tinted green before "+n", red before "-n".
+    const int lh = richPitch(f, s), icon = kIconPx;
+    const float textDy = float(lh - f.lineHeight()) / 2;  // text centred on icon rows
     float cx = x;
     int lines = 1;
     const float space = float(f.measure(" "));
@@ -101,14 +116,15 @@ int RunUi::drawRich(const gfx::Font& f, float x, float y, int maxW, const char* 
         }
         if (!measureOnly) {
             if (tk >= 0) {
-                const gfx::Texture* t = tc ? tc->get(kResTex[tk][0]) : nullptr;
-                if (t) {  // the square icon at the left of the counter box, scaled to the line
-                    plat::Sprite sp{floorf(cx), floorf(y + 1), float(icon), float(icon), 0, 0, float(t->h), float(t->h),
-                                    0xFFFFFFFF};
-                    plat::drawSprites(t->handle, &sp, 1, true);
+                const gfx::Texture* t = tc ? tc->get(kUiIcon[tk]) : nullptr;
+                if (t) {
+                    uint32_t tint = rest[0] == '-' ? rgba(255, 95, 80) : rest[0] == '+' ? rgba(120, 255, 120) : 0xFFFFFFFF;
+                    plat::Sprite sp{floorf(cx), floorf(y + float(lh - icon) / 2), float(icon), float(icon), 0, 0,
+                                    float(t->w), float(t->h), tint};
+                    plat::drawSprites(t->handle, &sp, 1, false);
                 }
             }
-            f.draw(cx + (tk >= 0 ? float(icon) + 1 : 0), y, rest, color);
+            f.draw(floorf(cx + (tk >= 0 ? float(icon) + 1 : 0)), floorf(y + textDy), rest, color);
         }
         cx += w + space;
     }
@@ -502,49 +518,121 @@ void RunUi::drawMap(const game::Run& run, gfx::QuadBatch& qb, const game::Ship& 
     if (!run.toast.empty()) small->draw(10, 232, run.toast.c_str(), rgba(255, 220, 120));
 }
 
-void RunUi::drawEvent(const game::Run& run, gfx::QuadBatch& qb) const {
-    const int x = 28, y = 22, w = 424, h = 228;
-    frame(qb, x, y, w, h, rgba(10, 16, 30, 235), rgba(110, 140, 190));
+// Event window like the original's (window_base: light 2 px outline, cut corners, warm grey fill).
+void RunUi::windowFrame(gfx::QuadBatch& qb, int x, int y, int w, int h) const {
+    const uint32_t edge = rgba(220, 240, 232), fill = rgba(66, 60, 62, 242);
+    const int c = 5;  // corner cut
+    for (int i = 0; i < c; ++i) {  // fill rows with the corners cut diagonally
+        int in = c - i;
+        qb.rect(x + in, y + i, w - 2 * in, 1, fill);
+        qb.rect(x + in, y + h - 1 - i, w - 2 * in, 1, fill);
+        qb.rect(x + in - 1, y + i, 2, 1, edge);  // diagonal edges
+        qb.rect(x + w - in - 1, y + i, 2, 1, edge);
+        qb.rect(x + in - 1, y + h - 1 - i, 2, 1, edge);
+        qb.rect(x + w - in - 1, y + h - 1 - i, 2, 1, edge);
+    }
+    qb.rect(x, y + c, w, h - 2 * c, fill);
+    qb.rect(x + c, y, w - 2 * c, 2, edge);
+    qb.rect(x + c, y + h - 2, w - 2 * c, 2, edge);
+    qb.rect(x, y + c, 2, h - 2 * c, edge);
+    qb.rect(x + w - 2, y + c, 2, h - 2 * c, edge);
     qb.flush();
-    // Choices from the bottom up; text fills the rest (scroll with L/R if it doesn't fit).
-    const int cw = w - 36;
-    int choiceLines[8] = {};
-    int total = 0;
+}
+
+// Rewards / costs box (original: centred, black, white outline, green icons + white numbers).
+// `summary` = Run::eventSummary(): parts separated by two spaces; "{TOKEN}+n" parts become
+// icons, anything else (weapon names, hull damage, crew) a centred text line.
+int RunUi::outcomeBox(gfx::QuadBatch& qb, int cx, int y, const std::string& summary, bool measureOnly) const {
+    struct Res { int kind, value; };
+    Res res[8];
+    int nr = 0;
+    std::vector<std::string> lines;
+    size_t p = 0;
+    while (p < summary.size()) {
+        size_t e = summary.find("  ", p);
+        if (e == std::string::npos) e = summary.size();
+        std::string part = summary.substr(p, e - p);
+        p = e + 2;
+        if (part.empty()) continue;
+        int tk = -1;
+        size_t close = part.find('}');
+        if (part[0] == '{' && close != std::string::npos) tk = tokenKind(part.c_str(), int(close) + 1);
+        if (tk >= 0 && nr < 8) res[nr++] = Res{tk, atoi(part.c_str() + close + 1)};
+        else lines.push_back(part);
+    }
+    const int lh = body->lineHeight(), icon = kIconPx;
+    int rowW = 0;
+    char num[16];
+    for (int i = 0; i < nr; ++i) {
+        snprintf(num, sizeof num, "%d", res[i].value);
+        rowW += icon + 2 + body->measure(num) + (i + 1 < nr ? 10 : 0);
+    }
+    int w = rowW;
+    for (const std::string& l : lines) w = body->measure(l.c_str()) > w ? body->measure(l.c_str()) : w;
+    w += 16;
+    const int h = (nr ? icon + 2 : 0) + int(lines.size()) * lh + 8;
+    if (measureOnly || (nr == 0 && lines.empty())) return nr == 0 && lines.empty() ? 0 : h;
+    const int x = cx - w / 2;
+    qb.rect(x, y, w, h, rgba(255, 255, 255));
+    qb.rect(x + 1, y + 1, w - 2, h - 2, rgba(12, 12, 14, 245));
+    qb.flush();
+    int ry = y + 4;
+    if (nr) {
+        int rx = cx - rowW / 2;
+        for (int i = 0; i < nr; ++i) {
+            const bool loss = res[i].value < 0;
+            if (const gfx::Texture* t = tc ? tc->get(kUiIcon[res[i].kind]) : nullptr) {
+                plat::Sprite sp{float(rx), float(ry), float(icon), float(icon), 0, 0, float(t->w), float(t->h),
+                                loss ? rgba(255, 90, 75) : rgba(110, 250, 110)};
+                plat::drawSprites(t->handle, &sp, 1, false);
+            }
+            snprintf(num, sizeof num, "%d", res[i].value);
+            body->draw(float(rx + icon + 2), float(ry + (icon - lh) / 2), num, loss ? rgba(255, 140, 125) : rgba(240, 240, 240));
+            rx += icon + 2 + body->measure(num) + 10;
+        }
+        ry += icon + 2;
+    }
+    for (const std::string& l : lines) {
+        body->draw(float(cx - body->measure(l.c_str()) / 2), float(ry), l.c_str(), rgba(235, 235, 235));
+        ry += lh;
+    }
+    return h;
+}
+
+void RunUi::drawEvent(const game::Run& run, gfx::QuadBatch& qb) const {
+    const int x = 28, y = 20, w = 424, h = 230;
+    windowFrame(qb, x, y, w, h);
+    // Top-down like the original: text, outcome box, choices. The text gets what's left and
+    // scrolls with L/R when it doesn't fit.
+    const int cw = w - 40;
+    const int lh = body->lineHeight();
     const auto& cs = run.choices();
-    int previewLines[8] = {};
-    const int slh = small->lineHeight();
+    int choiceLines[8] = {}, previewH[8] = {};
+    int choicesH = 0;
     for (int i = 0; i < int(cs.size()) && i < 8; ++i) {
         choiceLines[i] = body->drawWrapped(0, 0, cw, cs[size_t(i)].text.c_str(), 0, 0, 1 << 20, true);
-        total += choiceLines[i];
-        if (!cs[size_t(i)].preview.empty())
-            previewLines[i] = drawRich(*small, 0, 0, cw, cs[size_t(i)].preview.c_str(), 0, true);
+        const std::string& pv = cs[size_t(i)].preview;
+        if (!pv.empty()) previewH[i] = drawRich(*small, 0, 0, cw, pv.c_str(), 0, true) * richPitch(*small, pv.c_str());
+        choicesH += choiceLines[i] * lh + previewH[i] + 3;
     }
-    int previewPx = 0;
-    for (int i = 0; i < 8; ++i) previewPx += previewLines[i] * slh;
-    // Outcome line (rewards / losses with icons) sits right above the choices.
     const std::string& summ = run.eventSummary();
-    int summLines = summ.empty() ? 0 : drawRich(*body, 0, 0, w - 20, summ.c_str(), 0, true);
-    const int lh = body->lineHeight();
-    int choicesTop = y + h - 8 - total * lh - previewPx - int(cs.size()) * 2;
-    const int summH = summLines ? summLines * lh + 6 : 0;   // outcome box above the separator
-    const int textBottom = choicesTop - 6 - summH;
-    int textLines = (textBottom - (y + 8)) / lh;
+    const int boxH = outcomeBox(qb, 0, 0, summ, true);
+    const int top = y + 10, bottom = y + h - 8;
+    int textLines = (bottom - top - choicesH - (boxH ? boxH + 10 : 0) - 10) / lh;
     if (textLines < 2) textLines = 2;
-    int nText = body->drawWrapped(0, 0, w - 20, run.eventText().c_str(), 0, 0, 1 << 20, true);
-    int maxScroll = nText > textLines ? nText - textLines : 0;
-    int sc = scroll_ < maxScroll ? scroll_ : maxScroll;
-    body->drawWrapped(float(x + 10), float(y + 8), w - 20, run.eventText().c_str(), rgba(235, 235, 240), sc, textLines);
-    if (maxScroll > 0) icons->drawRich(*small, float(x + w - 56), float(textBottom - 12), "{L}{R} more", rgba(150, 160, 180));
-    if (summLines) {
-        int sy = textBottom + 2;
-        qb.rect(x + 8, sy - 2, w - 16, summLines * lh + 4, rgba(30, 50, 40, 200));
-        qb.flush();
-        drawRich(*body, float(x + 12), float(sy), w - 24, summ.c_str(), rgba(150, 240, 160));
+    const int nText = body->drawWrapped(0, 0, w - 24, run.eventText().c_str(), 0, 0, 1 << 20, true);
+    const int shown = nText < textLines ? nText : textLines;
+    const int maxScroll = nText > textLines ? nText - textLines : 0;
+    const int sc = scroll_ < maxScroll ? scroll_ : maxScroll;
+    body->drawWrapped(float(x + 12), float(top), w - 24, run.eventText().c_str(), rgba(240, 240, 240), sc, textLines);
+    int cyTop = top + shown * lh + 8;
+    if (maxScroll > 0) icons->drawRich(*small, float(x + w - 60), float(cyTop - 12), "{L}{R} more", rgba(170, 175, 185));
+    if (boxH) {
+        outcomeBox(qb, x + w / 2, cyTop, summ, false);
+        cyTop += boxH + 10;
     }
-    qb.rect(x + 8, choicesTop - 4, w - 16, 1, rgba(70, 90, 130));
-    qb.flush();
     icons->drawRich(*small, float(x + 4), float(y + h + 4), "{UPDOWN} Choose  {X} Confirm", rgba(190, 195, 210));
-    int cy = choicesTop;
+    int cy = cyTop;
     for (int i = 0; i < int(cs.size()) && i < 8; ++i) {
         const game::Run::ChoiceView& c = cs[size_t(i)];
         bool s = i == sel_;
@@ -552,18 +640,18 @@ void RunUi::drawEvent(const game::Run& run, gfx::QuadBatch& qb) const {
                      : s ? rgba(255, 210, 60) : c.blue ? rgba(110, 190, 255) : rgba(225, 225, 230);
         char num[8];
         snprintf(num, sizeof num, "%d.", i + 1);
-        body->draw(float(x + 10), float(cy), num, col);
-        body->drawWrapped(float(x + 26), float(cy), cw, c.text.c_str(), col);
+        body->draw(float(x + 12), float(cy), num, col);
+        body->drawWrapped(float(x + 28), float(cy), cw, c.text.c_str(), col);
         cy += choiceLines[i] * lh;
-        if (previewLines[i]) {
+        if (previewH[i]) {
             const std::string& p = c.preview;
             bool cost = p.find('-') != std::string::npos || p.find("Lose") != std::string::npos ||
                         p.find("Fight") != std::string::npos;
             uint32_t pc = c.disabled ? rgba(200, 90, 80) : cost ? rgba(255, 170, 90) : rgba(120, 220, 140);
-            drawRich(*small, float(x + 26), float(cy), cw, p.c_str(), pc);
-            cy += previewLines[i] * slh;
+            drawRich(*small, float(x + 28), float(cy), cw, p.c_str(), pc);
+            cy += previewH[i];
         }
-        cy += 2;
+        cy += 3;
     }
     if (!run.toast.empty())
         small->draw(float(x + w - 8 - small->measure(run.toast.c_str())), float(y + h + 4), run.toast.c_str(),
@@ -577,7 +665,7 @@ void RunUi::drawStore(const game::Run& run, gfx::QuadBatch& qb, const game::Ship
     title->draw(float(x + 10), float(y + 10), "STORE", rgba(120, 230, 140));
     drawResources(run, ship, float(x + 70), float(y + 8));
     const int rows = storeRows(run, ship);
-    const int lh = small->lineHeight() + 1;
+    const int lh = kIconPx + 1;  // rows may carry a 16 px resource icon
     const int visible = (h - 58) / lh;
     int first = sel_ - visible / 2;
     if (first > rows - visible) first = rows - visible;
@@ -593,20 +681,21 @@ void RunUi::drawStore(const game::Run& run, gfx::QuadBatch& qb, const game::Ship
             col = it.soldOut ? rgba(110, 110, 120) : run.scrap >= it.price ? rgba(230, 230, 235) : rgba(200, 120, 110);
             char price[24];
             snprintf(price, sizeof price, it.soldOut ? "SOLD" : "%d", it.price);
-            small->draw(float(x + w - 60), float(ry), price, col);
+            small->draw(float(x + w - 60), float(ry + (lh - small->lineHeight()) / 2), price, col);
         } else {
             const data::WeaponBlueprint* wb = ship.weapons()[size_t(i - ns)].bp;
             snprintf(buf, sizeof buf, "Sell weapon: %s", wb->name.c_str());
             col = rgba(200, 200, 150);
             char price[24];
             snprintf(price, sizeof price, "+%d", wb->cost / 2);
-            small->draw(float(x + w - 60), float(ry), price, col);
+            small->draw(float(x + w - 60), float(ry + (lh - small->lineHeight()) / 2), price, col);
         }
         if (i == sel_) {
             qb.rect(x + 6, ry, w - 12, lh, rgba(60, 90, 140, 160));
             qb.flush();
         }
-        drawRich(*small, float(x + 12), float(ry), 0, buf, i == sel_ ? rgba(255, 210, 60) : col);
+        const int off = (lh - small->lineHeight()) / 2;  // plain text centred in the 17 px row
+        drawRich(*small, float(x + 12), float(strchr(buf, '{') ? ry : ry + off), 0, buf, i == sel_ ? rgba(255, 210, 60) : col);
         ry += lh;
     }
     icons->drawRich(*small, float(x + 10), float(y + h - 16), "{UPDOWN} Choose  {X} Buy / sell  {O} Leave store",

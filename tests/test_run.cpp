@@ -228,6 +228,45 @@ void testRun() {
         RCHECK(ship.crew(0).female == (nm == "Ann"));
         data::NameDb::setGlobal(nullptr);
     }
+    {  // crew stations: defaults = start tile, return after a move order, save new stations
+        data::ShipBlueprint bp;
+        data::ShipLayout L;
+        makeShip(bp, L);
+        bp.crewClasses = {"human", "engi"};
+        game::Ship ship;
+        ship.init(bp, L);
+        RCHECK(ship.crewCount() == 2);
+        const int sx0 = ship.crew(0).stationX, sy0 = ship.crew(0).stationY;
+        RCHECK(sx0 == ship.crew(0).tileX && sy0 == ship.crew(0).tileY);
+        const int other = ship.crew(0).room == 0 ? 1 : 0;
+        RCHECK(ship.moveCrew(0, other));
+        for (int k = 0; k < 600; ++k) ship.tick(1.0f / 60.0f);
+        RCHECK(ship.crew(0).room == other && ship.crew(0).stationX == sx0);
+        ship.returnToStations();
+        RCHECK(ship.crew(0).destX == sx0 && ship.crew(0).destY == sy0);
+        for (int k = 0; k < 600; ++k) ship.tick(1.0f / 60.0f);
+        RCHECK(ship.crew(0).tileX == sx0 && ship.crew(0).tileY == sy0);
+        // Swap: each crew member's station is the other's tile.
+        const int ax = ship.crew(0).destX, ay = ship.crew(0).destY, bx = ship.crew(1).destX, by = ship.crew(1).destY;
+        ship.crewMut(0).stationX = bx;
+        ship.crewMut(0).stationY = by;
+        ship.crewMut(1).stationX = ax;
+        ship.crewMut(1).stationY = ay;
+        ship.returnToStations();
+        RCHECK(ship.crew(0).destX == bx && ship.crew(0).destY == by && ship.crew(1).destX == ax && ship.crew(1).destY == ay);
+        for (int k = 0; k < 900; ++k) ship.tick(1.0f / 60.0f);
+        ship.saveStations();
+        RCHECK(ship.crew(0).stationX == bx && ship.crew(0).stationY == by);
+        // Saved stations survive a save file.
+        core::SaveWriter w;
+        ship.saveState(w);
+        game::Ship ship2;
+        ship2.init(bp, L);
+        core::SaveReader r(w.str());
+        static data::Blueprints noBps;
+        RCHECK(ship2.loadState(r, noBps));
+        RCHECK(ship2.crew(0).stationX == bx && ship2.crew(0).stationY == by);
+    }
     {  // serialization helpers
         core::SaveWriter w;
         w.key("k").s("a b%c\nd").s("").i(-5).f(0.25f).u64(18000000000000000000ull);

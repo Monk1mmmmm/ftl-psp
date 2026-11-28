@@ -205,6 +205,8 @@ bool Ship::init(const data::ShipBlueprint& bp, const data::ShipLayout& layout, c
         c.x = (c.tileX + 0.5f) * T;
         c.y = (c.tileY + 0.5f) * T;
         c.room = c.stationRoom = roomId;
+        c.stationX = c.tileX;  // default stations = starting positions
+        c.stationY = c.tileY;
         nameCrew(c);
         crew_.push_back(c);
         updateManning(crew_.back());
@@ -377,10 +379,92 @@ bool Ship::moveCrew(int ci, int roomId) {
     return false;  // room full
 }
 
+bool Ship::moveCrewToTile(int ci, int tx, int ty) {
+    if (ci < 0 || ci >= int(crew_.size())) return false;
+    Crew& c = crew_[size_t(ci)];
+    int room = roomAt(tx, ty);
+    if (!c.alive || room < 0 || tileReserved(tx, ty, ci)) return false;
+    if (c.destX == tx && c.destY == ty) {
+        c.stationRoom = room;
+        return true;
+    }
+    int sx = int(floorf(c.x / T)), sy = int(floorf(c.y / T));
+    if (roomAt(sx, sy) < 0) {
+        sx = c.tileX;
+        sy = c.tileY;
+    }
+    if (!findPath(sx, sy, tx, ty, c)) return false;
+    c.working = false;
+    c.workX = c.workY = -1;
+    c.stationRoom = room;
+    c.destX = tx;
+    c.destY = ty;
+    c.moving = c.pathLen > 0 || fabsf(c.x - (tx + 0.5f) * T) > 0.5f || fabsf(c.y - (ty + 0.5f) * T) > 0.5f;
+    c.manning = false;
+    if (c.pathLen == 0) {
+        c.pathX[0] = int16_t(tx);
+        c.pathY[0] = int16_t(ty);
+        c.pathLen = 1;
+    }
+    return true;
+}
+
 void Ship::returnToStations() {
+    // Several passes: a station tile may be reserved by a crew member that is about to leave it.
+    std::vector<char> done(crew_.size(), 0);
+    for (int pass = 0; pass < 4; ++pass) {
+        bool progress = false;
+        for (int i = 0; i < int(crew_.size()); ++i) {
+            const Crew& c = crew_[size_t(i)];
+            if (done[size_t(i)] || !c.alive || hostile(c) || c.traits.drone || c.stationX < 0) {
+                done[size_t(i)] = 1;
+                continue;
+            }
+            if (c.destX == c.stationX && c.destY == c.stationY) {
+                done[size_t(i)] = 1;
+                continue;
+            }
+            if (moveCrewToTile(i, c.stationX, c.stationY)) {
+                done[size_t(i)] = 1;
+                progress = true;
+                continue;
+            }
+            // Swap: the tile is held by j whose station is where we stand. Release j's tile, take
+            // it, then send j to ours.
+            for (int j = 0; j < int(crew_.size()); ++j) {
+                Crew& o = crew_[size_t(j)];
+                if (j == i || done[size_t(j)] || !o.alive || o.destX != c.stationX || o.destY != c.stationY) continue;
+                if (o.stationX != c.destX || o.stationY != c.destY) break;
+                const int ox = o.destX, oy = o.destY;
+                o.destX = o.destY = -9999;
+                if (moveCrewToTile(i, c.stationX, c.stationY)) {
+                    if (!moveCrewToTile(j, o.stationX, o.stationY)) moveCrew(j, roomAt(o.stationX, o.stationY));
+                    done[size_t(i)] = done[size_t(j)] = 1;
+                    progress = true;
+                } else {
+                    o.destX = ox;
+                    o.destY = oy;
+                }
+                break;
+            }
+        }
+        if (!progress) break;
+    }
+    // Still blocked (station taken by someone who stays): go to the station's room instead.
     for (int i = 0; i < int(crew_.size()); ++i)
-        if (crew_[i].alive && !hostile(crew_[i]) && crew_[i].stationRoom >= 0 && crew_[i].room != crew_[i].stationRoom)
-            moveCrew(i, crew_[i].stationRoom);
+        if (!done[size_t(i)]) {
+            const Crew& c = crew_[size_t(i)];
+            int room = roomAt(c.stationX, c.stationY);
+            if (room >= 0 && c.room != room) moveCrew(i, room);
+        }
+}
+
+void Ship::saveStations() {
+    for (Crew& c : crew_)
+        if (c.alive && !hostile(c) && !c.traits.drone) {
+            c.stationX = c.destX;
+            c.stationY = c.destY;
+        }
 }
 
 void Ship::updateManning(Crew& c) {
@@ -810,7 +894,13 @@ int Ship::addCrew(Crew c, int roomId) {
                 c.moving = c.working = c.manning = c.fighting = false;
                 c.pathLen = c.pathPos = 0;
                 c.workX = c.workY = -1;
-                if (!hostile(c)) c.stationRoom = rr.id;
+                if (!hostile(c)) {
+                    c.stationRoom = rr.id;
+                    if (c.stationX < 0) {  // new crew: station where they appear
+                        c.stationX = tx;
+                        c.stationY = ty;
+                    }
+                }
                 crew_.push_back(c);
                 updateManning(crew_.back());
                 return int(crew_.size()) - 1;
@@ -1401,7 +1491,7 @@ void Ship::saveState(core::SaveWriter& w) const {
     for (const Crew& c : crew_) {
         if (!c.alive || c.traits.drone) continue;  // boarding drones are re-launched, bodies dropped
         w.key("crew").s(c.race).i(c.owner).f(c.hp).i(c.destX).i(c.destY).i(c.stationRoom).i(c.uid).s(c.name)
-            .i(c.female ? 1 : 0);
+            .i(c.female ? 1 : 0).i(c.stationX).i(c.stationY);
     }
     for (int y = 0; y < gh_; ++y)
         for (int x = 0; x < gw_; ++x) {
@@ -1478,6 +1568,10 @@ bool Ship::loadState(core::SaveReader& r, const data::Blueprints& bps) {
             c.uid = int(r.i(6));
             c.name = r.s(7);
             c.female = r.i(8) != 0;
+            if (r.count() > 10 && roomAt(int(r.i(9)), int(r.i(10))) >= 0) {
+                c.stationX = int(r.i(9));
+                c.stationY = int(r.i(10));
+            }
             int room = roomAt(tx, ty);
             if (room >= 0 && !tileReserved(tx, ty, -1)) {
                 c.tileX = c.destX = tx;
@@ -1486,6 +1580,10 @@ bool Ship::loadState(core::SaveReader& r, const data::Blueprints& bps) {
                 c.y = (ty + 0.5f) * T;
                 c.room = room;
                 c.stationRoom = int(r.i(5));
+                if (c.stationX < 0) {
+                    c.stationX = tx;
+                    c.stationY = ty;
+                }
                 crew_.push_back(c);
                 updateManning(crew_.back());
             } else {

@@ -26,6 +26,9 @@ public:
     // Text with {SCRAP} {FUEL} {MISSILES} {DRONES} icons, word-wrapped to maxW (0 = no wrap).
     // Returns lines drawn (measureOnly: count only).
     int drawRich(const gfx::Font& f, float x, float y, int maxW, const char* s, uint32_t color, bool measureOnly = false) const;
+    // Line pitch drawRich uses for `s` (icon rows are kIconPx tall).
+    int richPitch(const gfx::Font& f, const char* s) const;
+    static constexpr int kIconPx = 16;  // ui_icons are 32 px art stored at 0.5
 
     bool mapOpen = false;
     bool shipOpen = false;       // upgrades & cargo screen
@@ -45,6 +48,9 @@ private:
     void updateMap(game::Run& run, const plat::InputState& in);
     void drawMap(const game::Run& run, gfx::QuadBatch& qb, const game::Ship& ship) const;
     void drawEvent(const game::Run& run, gfx::QuadBatch& qb) const;
+    void windowFrame(gfx::QuadBatch& qb, int x, int y, int w, int h) const;
+    // Outcome box centred on cx; returns its height (0 = nothing to show).
+    int outcomeBox(gfx::QuadBatch& qb, int cx, int y, const std::string& summary, bool measureOnly) const;
     void drawStore(const game::Run& run, gfx::QuadBatch& qb, const game::Ship& ship) const;
     void drawSectorSelect(const game::Run& run, gfx::QuadBatch& qb) const;
     void drawResources(const game::Run& run, const game::Ship& ship, float x, float y) const;

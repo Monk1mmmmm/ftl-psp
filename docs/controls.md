@@ -35,7 +35,8 @@ Implementation: `src/ui/hybrid_input.cpp` → `ui::Cmd` commands (game logic nev
 |---|---|
 | ✕ | FTL jump / star map |
 | □ / ○ | Open all doors / close all doors |
-| △ | Return crew to stations |
+| △ (tap) | Return crew to their saved stations (default: starting positions) |
+| △ (hold ~0.75 s) | Save where the crew stand now as their stations (also Menu ▸ Save crew stations) |
 | ↑ | Cloak (when charged) |
 | ↓ | Teleporter: crew in the teleporter room → aim, ✕ on enemy room sends them; nobody in the room → recall boarders |
 | ← | Hacking: no drone yet → aim, ✕ on an enemy system room launches it; drone attached → hack pulse |

@@ -26,6 +26,7 @@ bool Settings::load() {
         if (!strcmp(line, "cursor_speed")) cursorSpeed = v < 0 ? 0 : v > 2 ? 2 : v;
         else if (!strcmp(line, "show_hints")) showHints = v != 0;
         else if (!strcmp(line, "select_power_bars")) selectPowerBars = v != 0;
+        else if (!strcmp(line, "debug_overlay")) debugOverlay = v != 0;
     }
     fclose(f);
     return true;
@@ -39,8 +40,8 @@ bool Settings::save() const {
         plat::log("settings: cannot write %s", p);
         return false;
     }
-    fprintf(f, "cursor_speed=%d\nshow_hints=%d\nselect_power_bars=%d\n", cursorSpeed, showHints ? 1 : 0,
-            selectPowerBars ? 1 : 0);
+    fprintf(f, "cursor_speed=%d\nshow_hints=%d\nselect_power_bars=%d\ndebug_overlay=%d\n", cursorSpeed, showHints ? 1 : 0,
+            selectPowerBars ? 1 : 0, debugOverlay ? 1 : 0);
     fclose(f);
     return true;
 }

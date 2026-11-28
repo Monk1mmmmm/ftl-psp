@@ -949,6 +949,15 @@ bool Run::tickCombat(float dt, Battle& battle, Ship& enemy) {
     if (escapeAt_ >= 0 && !escaping_ && enemy.hull() <= escapeAt_) {
         escaping_ = true;
         enemy.setFtlCharge(0.0f);
+        // The ship's <escape load="..."> event (e.g. PIRATE_ESCAPE: "...powering up its FTL. It's
+        // trying to escape!") as a dialog over the paused fight, like a surrender offer.
+        int idx = ev_->resolve(encounter_->escape, rng_);
+        plat::log("run: enemy charging FTL to escape (hull %d, event %d)", enemy.hull(), idx);
+        if (idx >= 0) {
+            inCombatDialog_ = true;
+            enterEvent(idx);
+            return false;
+        }
         toast = "The enemy ship is trying to escape!";
     }
     if (escaping_ && enemy.ftlReady()) {

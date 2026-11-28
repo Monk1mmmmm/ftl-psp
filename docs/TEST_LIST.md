@@ -2,6 +2,29 @@
 
 Newest first. Each item: commit, what to check. Copy `build/psp/EBOOT.PBP` (and `out/FTLPSP.PAK` when noted).
 
+## HW feedback: stations, HUD art, reward box, escape event — copy EBOOT.PBP (PAK unchanged)
+
+- Crew stations: every crew member starts with a station (their starting tile). Move crew around, then
+  L+R+△ (tap): everyone walks back to their own tile (crew that swapped tiles swap back). Hold L+R+△ ~0.75 s
+  (or Menu ▸ "Save crew stations"): "Crew stations saved"; a tap now returns them to the new spots. Saved
+  stations survive save/continue. New crew get their arrival tile as station.
+- Top-left HUD redone with the original statusUI art (your reference): HULL tab + box with the 30-segment bar
+  (green > 2/3, yellow, red ≤ 1/3 with the red frame), scrap box with FTL charge bar under it, shields box with
+  layer squares (charging layer fills from the bottom; Zoltan shield bar under them), fuel / missiles / drone
+  parts boxes, evade + O2 box (red variants at 0 % evade / < 25 % O2), CLOAK/TELE/HACK/BATT readiness next to it.
+- Counter numbers are centred in the dark window of each box (measured on the art).
+- The debug lines at the top (ship id, FPS, memory) are now off by default: Menu ▸ Developer ▸ "Debug info".
+- Event dialogs use the original window look (light outline, cut corners, grey fill). Text, then the
+  reward/cost box centred under it (black, white outline, green icons + white numbers for gains, red for
+  costs; weapon / crew / hull lines inside the box), then the choices.
+- Resource icons are the original's 16 px reward icons drawn 1:1 (crisp) in dialogs, previews and the store
+  (green = gain, red = cost in choice previews). Store rows are a bit taller for them.
+- Enemy starting to flee: the ship's escape event appears as a dialog over the paused fight ("The enemy ship
+  appears to be powering up its FTL. It's trying to escape!"), then the fight resumes with the FTL bar on the
+  enemy panel. (Not seen in my autoplay runs — it's a 50 % roll on pirate ships at low hull.)
+- Check: HUD readable at PSP size, nothing overlapping the ship (Kestrel / wider ships), dialog text never
+  overlapping the reward box.
+
 ## Sensors vision + enemy event limits — copy EBOOT.PBP
 
 - Sensors now matter (docs/mechanics/sensors.md): with sensors level 1 (Kestrel start) the enemy interior is dark —

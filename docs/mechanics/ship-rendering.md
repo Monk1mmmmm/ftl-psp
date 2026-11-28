@@ -23,3 +23,17 @@ Source: observation + data files. Confidence noted per item.
 - Doors open via door_sheet columns 0..4 over ~0.25 s (timing UNVERIFIED).
 - Station crew use blueprint `<slot><number>` (tile index, row-major) and `<direction>`, `*_type_<dir>` anim.
   Other crew idle on frame 0 of `*_walk_down`. Weapon art drawn at native 0.5 size like crew.
+
+## Status HUD (statusUI art, measured on the original images; PAK stores them at 0.5)
+
+- 	op_hull.png 385x65: frame from y≈21 (right part) / y≈30 (left part) to y≈46. 	op_hull_bar_mask.png
+  360x65 overlays it at (+9..10, 0): 30 segments on a 12 px pitch (rows 25-40, stepped like the frame).
+  We draw the mask dark for empty segments and tinted for filled ones (hull scaled to 30 segments).
+  	op_hull_label.png 52x28 is a plain tab (x 4-44, y 8-27); the word HULL is drawn by the game's font.
+- Counter boxes (	op_fuel_on / 	op_missiles_on 80x40, 	op_drones_on 75x40): dark window x 38-68,
+  y 8-31. 	op_scrap.png 135x55: window x 39-125, y 13-43.
+- 	op_shields4_on.png 135x52: four layer slots centred at x 45 + 23 i, y ≈ 20; thin bar y 34-43 below
+  (energy / Zoltan shield). 	op_shieldsquare1_on/off.png 30x30 drawn in the slots.
+- 	op_evade_oxygen.png 104x56: evade row y 9-26, O2 row y 30-47, text area x 33-96.
+- Reward icons: img/ui_icons/icon_{scrap,fuel,missiles,drones}.png 32x32 white (the game tints them).
+- UNVERIFIED: exact screen placement and colours of the original HUD (we lay it out for 480x272).

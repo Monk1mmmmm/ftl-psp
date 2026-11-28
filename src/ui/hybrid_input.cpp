@@ -9,7 +9,7 @@ const char* cmdName(Cmd c) {
         "None", "TogglePause", "OpenMenu", "ToggleZoom", "SelectCrew", "SelectAllCrew", "Deselect", "MoveCrew",
         "PowerUp", "PowerDown", "ToggleWeapon", "ToggleDrone", "ToggleAutofire", "TargetRoom", "ToggleDoor",
         "OpenAllDoors", "CloseAllDoors", "ReturnToStations", "Jump", "Cloak", "TeleportSend", "Hack",
-        "MindControl", "Battery", "RoomAction",
+        "MindControl", "Battery", "RoomAction", "SaveStations",
     };
     unsigned i = unsigned(c);
     return i < sizeof kNames / sizeof kNames[0] ? kNames[i] : "?";
@@ -123,6 +123,18 @@ void HybridInput::update(const plat::InputState& in, const TargetSet& targets, C
         selectDown_ = false;
     }
 
+    // L+R+Triangle: tap = return to stations, hold ~0.75 s = save current positions as stations.
+    // Fires on release (or at the hold threshold) so the two never both happen.
+    if (triArmed_) {
+        if ((in.held & BTN_TRIANGLE) && ++triHold_ == kSaveHoldFrames) {
+            out.push(Cmd::SaveStations);
+            triArmed_ = false;
+        } else if (!(in.held & BTN_TRIANGLE)) {
+            out.push(Cmd::ReturnToStations);
+            triArmed_ = false;
+        }
+    }
+
     if (S) {  // Select held: system power
         // System ids = data::SystemId: shields 0, engines 1, oxygen 2, medbay 5.
         if (in.pressed & BTN_TRIANGLE) out.push(Cmd::PowerUp, 0);
@@ -139,7 +151,10 @@ void HybridInput::update(const plat::InputState& in, const TargetSet& targets, C
         if (in.pressed & BTN_CROSS) out.push(Cmd::Jump);
         if (in.pressed & BTN_SQUARE) out.push(Cmd::OpenAllDoors);
         if (in.pressed & BTN_CIRCLE) out.push(Cmd::CloseAllDoors);
-        if (in.pressed & BTN_TRIANGLE) out.push(Cmd::ReturnToStations);
+        if (in.pressed & BTN_TRIANGLE) {
+            triArmed_ = true;
+            triHold_ = 0;
+        }
         if (in.pressed & BTN_UP) out.push(Cmd::Cloak);
         if (in.pressed & BTN_DOWN) out.push(Cmd::TeleportSend);
         if (in.pressed & BTN_LEFT) out.push(Cmd::Hack);
