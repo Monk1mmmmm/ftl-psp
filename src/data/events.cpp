@@ -14,7 +14,7 @@ namespace data {
 namespace {
 // Load order: later files override events with the same name (dlcEventsOverwrite last).
 const char* const kFiles[] = {
-    "data/events.xml",          "data/newEvents.xml",       "data/events_ships.xml",   "data/events_boss.xml",
+    "data/events_imageList.xml", "data/events.xml",          "data/newEvents.xml",       "data/events_ships.xml",   "data/events_boss.xml",
     "data/events_crystal.xml",  "data/events_engi.xml",     "data/events_fuel.xml",    "data/events_mantis.xml",
     "data/events_nebula.xml",   "data/events_pirate.xml",   "data/events_rebel.xml",   "data/events_rock.xml",
     "data/events_slug.xml",     "data/events_zoltan.xml",   "data/nameEvents.xml",     "data/dlcEvents.xml",
@@ -31,6 +31,7 @@ TextRef EventDb::parseText(const core::XmlNode* n) const {
     if (const char* id = n->attr("id")) t.id = id;
     else if (const char* l = n->attr("load")) t.list = l;
     else t.literal = str(n->text);
+    t.planet = str(n->attr("planet"));
     return t;
 }
 
@@ -56,7 +57,10 @@ int EventDb::parseEvent(const core::XmlNode* n) {
     pool_.push_back(EventDef{});
     for (const core::XmlNode* c = n->first(); c; c = c->next) {
         if (is(c, "text")) e.text = parseText(c);
-        else if (is(c, "ship")) {
+        else if (is(c, "img")) {
+            e.imgBack = str(c->attr("back"));
+            e.imgPlanet = str(c->attr("planet"));
+        } else if (is(c, "ship")) {
             e.shipLoad = str(c->attr("load"));
             e.hasShip = true;
             e.shipHostile = c->attrBool("hostile");
@@ -192,6 +196,19 @@ void EventDb::addDocument(const core::XmlNode* root) {
                 d.events.push_back(c);
             }
             sectors_[d.name] = std::move(d);
+        } else if (is(n, "imageList")) {
+            const char* nm = n->attr("name");
+            if (!nm || n->attr("ui")) continue;  // ui="ipad": other screen layout
+            std::vector<ListImage>& l = imageLists_[nm];
+            l.clear();
+            for (const core::XmlNode* i = n->first("img"); i; i = i->nextNamed("img")) {
+                if (!i->text || !*i->text) continue;
+                ListImage li;
+                li.path = std::string("img/") + i->text;
+                li.w = i->attrInt("w");
+                li.h = i->attrInt("h", li.w);
+                l.push_back(std::move(li));
+            }
         } else if (is(n, "sectorType")) {
             const char* nm = n->attr("name");
             if (!nm) continue;
@@ -277,6 +294,11 @@ const SectorDesc* EventDb::sector(const char* name) const {
 const std::vector<std::string>* EventDb::sectorType(const char* name) const {
     auto it = sectorTypes_.find(name);
     return it == sectorTypes_.end() ? nullptr : &it->second;
+}
+
+const std::vector<ListImage>* EventDb::imageList(const char* name) const {
+    auto it = imageLists_.find(name);
+    return it == imageLists_.end() || it->second.empty() ? nullptr : &it->second;
 }
 
 std::string EventDb::text(const TextRef& t, const TextDb& db, core::Rng& rng) const {

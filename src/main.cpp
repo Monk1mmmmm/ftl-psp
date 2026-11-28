@@ -2355,8 +2355,80 @@ struct ShipViewer {
         icons->drawRich(*small, float(bx), 8, badge, rgba(120, 220, 255));
     }
 
+    // ---- Backdrop: space background + planet behind the ships (docs/mechanics/events.md) ----
+    // Picked once per beacon: hazard beacons use their hazard art, otherwise the beacon event's
+    // <img back= planet=> lists (or <text planet=>), else the default BACKGROUND / PLANET lists.
+    // Deterministic from the run seed + sector + beacon, so a continued run looks the same.
+    struct Backdrop {
+        uint64_t key = ~0ull;
+        std::string back, planet;
+        float px = 0, py = 0, pw = 0, ph = 0;  // planet rect, screen pixels
+    } backdrop;
+    static uint64_t mix64(uint64_t x) {
+        x += 0x9E3779B97F4A7C15ull;
+        x = (x ^ (x >> 30)) * 0xBF58476D1CE4E5B9ull;
+        x = (x ^ (x >> 27)) * 0x94D049BB133111EBull;
+        return x ^ (x >> 31);
+    }
+    void pickBackdrop() {
+        const bool inRun = runMode && run.active() && run.current() >= 0;
+        const uint64_t key = inRun ? mix64(run.seed() ^ (uint64_t(run.sector) << 40) ^ uint64_t(run.current()))
+                                   : mix64(0x5A4DB0ull + uint64_t(enemyCur));
+        if (key == backdrop.key) return;
+        backdrop = Backdrop{};
+        backdrop.key = key;
+        uint64_t h = key;
+        auto roll = [&h](uint32_t n) { h = mix64(h); return n ? uint32_t(h % n) : 0u; };
+        std::string backList = "BACKGROUND", planetList = "PLANET", env;
+        if (inRun) {
+            const game::Beacon& b = run.beacons()[size_t(run.current())];
+            env = b.env.empty() && b.nebula ? "nebula" : b.env;
+            if (events && b.event >= 0 && b.event < events->eventCount()) {
+                const data::EventDef& e = events->event(b.event);
+                if (!e.imgBack.empty()) backList = e.imgBack;
+                if (!e.imgPlanet.empty()) planetList = e.imgPlanet;
+                else if (!e.text.planet.empty()) planetList = e.text.planet;
+            }
+        }
+        // Hazards: the game's single-image hazard backdrops, no planet. UNVERIFIED which art the
+        // original uses at which detail level; these "low_" images match each hazard.
+        if (env == "sun") backdrop.back = "img/stars/low_sun.png";
+        else if (env == "pulsar") backdrop.back = "img/stars/low_pulsar.png";
+        else if (env == "asteroid") backdrop.back = "img/stars/low_asteroid.png";
+        else if (env == "storm") backdrop.back = "img/stars/low_storm.png";
+        else if (env == "nebula") backdrop.back = "img/stars/low_nebula.png";
+        if (!backdrop.back.empty()) return;
+        const std::vector<data::ListImage>* bl = events ? events->imageList(backList.c_str()) : nullptr;
+        if (!bl && events) bl = events->imageList("BACKGROUND");
+        if (bl) backdrop.back = (*bl)[roll(uint32_t(bl->size()))].path;
+        if (planetList == "NONE" || !events) return;
+        const std::vector<data::ListImage>* pl = events->imageList(planetList.c_str());
+        if (!pl) pl = events->imageList("PLANET");
+        if (!pl) return;
+        const data::ListImage& p = (*pl)[roll(uint32_t(pl->size()))];
+        backdrop.planet = p.path;
+        // Size from the list (1280x720 space -> screen), centre anywhere on screen with a margin.
+        backdrop.pw = float(p.w) * plat::kScreenW / 1280.0f;
+        backdrop.ph = float(p.h) * plat::kScreenH / 720.0f;
+        backdrop.px = float(plat::kScreenW) * (0.15f + 0.70f * float(roll(1000)) / 1000.0f) - backdrop.pw / 2;
+        backdrop.py = float(plat::kScreenH) * (0.20f + 0.60f * float(roll(1000)) / 1000.0f) - backdrop.ph / 2;
+    }
+    void drawBackdrop() {
+        pickBackdrop();
+        if (const gfx::Texture* bg = backdrop.back.empty() ? nullptr : cache.get(backdrop.back.c_str())) {
+            plat::Sprite sp{0, 0, float(plat::kScreenW), float(plat::kScreenH), 0, 0, float(bg->w), float(bg->h), 0xFFFFFFFF};
+            plat::drawSprites(bg->handle, &sp, 1, bg->w != plat::kScreenW || bg->h != plat::kScreenH);
+        }
+        if (const gfx::Texture* pt = backdrop.planet.empty() ? nullptr : cache.get(backdrop.planet.c_str())) {
+            plat::Sprite sp{floorf(backdrop.px), floorf(backdrop.py), backdrop.pw, backdrop.ph, 0, 0, float(pt->w), float(pt->h),
+                            0xFFFFFFFF};
+            plat::drawSprites(pt->handle, &sp, 1, true);
+        }
+    }
+
     void draw() {
         plat::beginFrame(rgba(8, 10, 20));
+        drawBackdrop();
         batch.clear();
         if (enemyOk && !zoom) {
             batch.rect(kEnemyPanelX, kEnemyPanelY, kEnemyPanelW, kEnemyPanelH, rgba(20, 30, 50, 200));

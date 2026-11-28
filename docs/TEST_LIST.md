@@ -2,6 +2,15 @@
 
 Newest first. Each item: commit, what to check. Copy `build/psp/EBOOT.PBP` (and `out/FTLPSP.PAK` when noted).
 
+## Space backgrounds — copy EBOOT.PBP (PAK unchanged)
+
+- Behind the ships there is now a space background (star field / nebula / red star) and usually a
+  planet, instead of flat dark blue. Each beacon has its own; it changes when you jump.
+- Hazard beacons have their own backdrop: sun, pulsar, asteroid field, ion storm, nebula (pink).
+- Continue a saved run: the beacon shows the same backdrop as before quitting.
+- FPS doesn't drop (the background is one full-screen image per frame), and the backdrop doesn't
+  flicker or go black after many jumps (texture cache eviction).
+
 ## Fix: long sounds looping forever — copy EBOOT.PBP (PAK unchanged)
 
 - Jump to a beacon: the jump sound plays once (~5 s) and stops. Before, its first ~3 s looped

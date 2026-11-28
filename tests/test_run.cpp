@@ -51,6 +51,9 @@ const char* kXml =
     "<event name=\"BOSS_AUTOMATED\"><text>AI took over.</text></event>"
     "<event name=\"BOSS_DESTROYED\"><text>You did it.</text></event>"
     "<event name=\"BOSS_NEUTRAL\"><text>Quiet.</text></event>"
+    "<imageList name=\"BG_DARK\"><img w=\"1280\" h=\"720\">stars/a.png</img><img w=\"1280\">stars/b.png</img></imageList>"
+    "<imageList name=\"BG_DARK\" ui=\"ipad\"><img w=\"1024\" h=\"768\">ipad/stars/a.png</img></imageList>"
+    "<event name=\"DARK_BEACON\"><img back=\"BG_DARK\" planet=\"NONE\"/><text planet=\"PLANET_GAS\">Dark.</text></event>"
     "<sectorDescription name=\"FINAL\" minSector=\"7\" unique=\"true\">"
     "  <nameList><name id=\"sec_final\"/></nameList><startEvent>BOSS_NEUTRAL</startEvent>"
     "  <event name=\"BOSS_NEUTRAL\" min=\"7\" max=\"10\"/><event name=\"STORE\" min=\"1\" max=\"1\"/>"
@@ -107,6 +110,18 @@ void testRun() {
             sawChoice |= e >= 0 && db.event(e).name == "CHOICE";
         }
         RCHECK(sawFuel && sawChoice);
+    }
+    {  // backdrop image lists (iPad variant ignored) and per-event overrides
+        const std::vector<data::ListImage>* l = db.imageList("BG_DARK");
+        RCHECK(l && l->size() == 2 && (*l)[0].path == "img/stars/a.png" && (*l)[0].w == 1280 && (*l)[0].h == 720);
+        RCHECK(l && (*l)[1].h == 1280);  // h defaults to w
+        RCHECK(!db.imageList("PLANET"));
+        const data::EventRef r = db.find("DARK_BEACON");
+        RCHECK(r.kind == data::EventRef::Event);
+        if (r.kind == data::EventRef::Event) {
+            const data::EventDef& e = db.event(r.index);
+            RCHECK(e.imgBack == "BG_DARK" && e.imgPlanet == "NONE" && e.text.planet == "PLANET_GAS");
+        }
         RCHECK(db.resolve(db.find("MISSING"), rng) == -1);
         RCHECK(db.sector("CIVILIAN_SECTOR") && db.sector("CIVILIAN_SECTOR")->events.size() == 2);
     }

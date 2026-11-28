@@ -25,6 +25,7 @@ struct EventRef {
 // Text: literal, text id, or random pick from a textList.
 struct TextRef {
     std::string literal, id, list;
+    std::string planet;  // <text planet=LIST>: backdrop planet image list (NONE = no planet)
     bool empty() const { return literal.empty() && id.empty() && list.empty(); }
 };
 
@@ -77,6 +78,13 @@ struct EventDef {
     std::string quest;           // <quest event=...>
     std::string unlockShip;
     std::string upgradeSystem; int upgradeAmount = 0;
+    std::string imgBack, imgPlanet;  // <img back=LIST planet=LIST> backdrop image lists ("" = default)
+};
+
+// One <imageList> entry: image path under img/ and the size to draw it at (original 1280x720 space).
+struct ListImage {
+    std::string path;  // e.g. "img/stars/planet_red.png"
+    int w = 0, h = 0;
 };
 
 struct ShipEventDef {
@@ -117,6 +125,8 @@ public:
     const ShipEventDef* ship(const char* name) const;
     const SectorDesc* sector(const char* name) const;
     const std::vector<std::string>* sectorType(const char* name) const;
+    // <imageList> by name (BACKGROUND, PLANET, BG_DARK, ...); the iPad variants are skipped.
+    const std::vector<ListImage>* imageList(const char* name) const;
     // Text: literal, id lookup or random textList entry.
     std::string text(const TextRef& t, const TextDb& db, core::Rng& rng) const;
 
@@ -133,6 +143,7 @@ private:
     std::unordered_map<std::string, ShipEventDef> ships_;
     std::unordered_map<std::string, SectorDesc> sectors_;
     std::unordered_map<std::string, std::vector<std::string>> sectorTypes_;
+    std::unordered_map<std::string, std::vector<ListImage>> imageLists_;
     std::vector<std::string> listNames_;  // stable index for EventRef::List
 };
 
