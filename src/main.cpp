@@ -23,6 +23,7 @@
 #include "data/blueprints.h"
 #include "data/text_db.h"
 #include "game/battle.h"
+#include "game/enemy_gen.h"
 #include "game/ship_view.h"
 #include "gfx/debug_text.h"
 #include "gfx/font.h"
@@ -179,12 +180,33 @@ struct ShipViewer {
     game::ShipView ship;  // rendering
     game::Ship sim;       // simulation
     game::Battle battle;
-    int targeting = -1;  // weapon slot awaiting a target, -1 none
+    // Aiming at the enemy ship: weapon (slot in `targeting`), beam end room, hack drone, teleport.
+    enum class Aim : uint8_t { None, Weapon, Beam2, Hack, Teleport };
+    Aim aim = Aim::None;
+    int targeting = -1;  // weapon slot being aimed
+    int aimRoom1 = -1;   // beam start room
     game::ShipView enemyView;
     game::Ship enemy;
+    data::ShipBlueprint enemyBp;  // generated instance (ShipView keeps a pointer to it)
     game::View eview;
     int enemyCur = 0, enemyLoaded = -1;
+    int sector = 1;
     bool enemyOk = false;
+    bool autoplay = false;  // AI controls the player ship too (dev / automated tests)
+    int lastCrewCount = -1;
+    char toast[64] = "";
+    float toastT = 0;
+    void say(const char* msg) {
+        snprintf(toast, sizeof toast, "%s", msg);
+        toastT = 2.0f;
+        plat::log("toast: %s", msg);
+    }
+    // k-th own crew member (selection shortcuts skip intruders), -1 if none.
+    int ownCrew(int k) const {
+        for (int i = 0; i < sim.crewCount(); ++i)
+            if (!sim.hostile(sim.crew(i)) && k-- == 0) return i;
+        return -1;
+    }
     ui::PowerHud power;
     gfx::QuadBatch batch;
     plat::InputState in;
@@ -240,6 +262,39 @@ struct ShipViewer {
         }
     }
 
+    // Autoplay diagnostics: one line per ship every 5 s.
+    void logBattle() {
+        for (int s = 0; s < 2; ++s) {
+            const game::Ship& sh = s ? enemy : sim;
+            char w[160] = "";
+            size_t n = 0;
+            for (const game::WeaponState& ws : sh.weapons())
+                n += size_t(snprintf(w + n, sizeof w - n, " %s:%s%.0f%%t%d", ws.bp->name.c_str(), ws.powered ? "P" : "-",
+                                     ws.chargeFrac() * 100, ws.targetRoom));
+            char d[96] = "";
+            size_t m = 0;
+            for (const game::DroneState& ds : sh.drones())
+                m += size_t(snprintf(d + m, sizeof d - m, " %s:%s%s", ds.bp->name.c_str(), ds.deployed ? "D" : "-", ds.powered ? "P" : "-"));
+            plat::log("t=%.0f %s hull %d/%d sh %d/%d ev %d crew %d intr %d react %d/%d |%s |%s", t, s ? "ENEMY " : "PLAYER",
+                      sh.hull(), sh.hullMax(), sh.shieldLayers(), sh.shieldMax(), sh.evasion(), sh.nativeCount(),
+                      sh.intruderCount(), sh.reactorFree(), sh.reactorMax(), w, d);
+            char sy[256] = "";
+            size_t k = 0;
+            for (const game::SystemState& st : sh.systems())
+                k += size_t(snprintf(sy + k, sizeof sy - k, " %.4s:%d/%d/%d-d%d-i%d%s", data::systemName(st.id), st.power, st.want,
+                                     st.capacity, st.damage, st.ion, st.manned ? "M" : ""));
+            char cr[200] = "";
+            size_t q = 0;
+            for (int i = 0; i < sh.crewCount() && q < sizeof cr - 24; ++i) {
+                const game::Crew& c = sh.crew(i);
+                if (!c.alive) continue;
+                q += size_t(snprintf(cr + q, sizeof cr - q, " r%d/s%d%s%s%s%.0f", c.room, c.stationRoom, c.moving ? "m" : "",
+                                     c.working ? "w" : "", c.fighting ? "f" : "", c.hp));
+            }
+            plat::log("      sys%s | crew%s", sy, cr);
+        }
+    }
+
     void apply(const ui::Command& c) {
         snprintf(lastCmd, sizeof lastCmd, "%s %d", ui::cmdName(c.type), c.a);
         plat::log("cmd %s", lastCmd);
@@ -253,40 +308,120 @@ struct ShipViewer {
                 pageSel[0] = 0;
                 break;
             case ui::Cmd::ToggleZoom: zoom = !zoom; break;
-            case ui::Cmd::SelectCrew:
-                if (c.a >= sim.crewCount() || !sim.crew(c.a).alive) break;
-                if (!c.b) ship.clearSelection();
-                ship.setSelected(c.a, true);
+            case ui::Cmd::SelectCrew: {
+                // b: 0 = k-th own crew (shortcut), 1 = add k-th own crew, 2 = direct crew index (cursor)
+                int i = c.b == 2 ? c.a : ownCrew(c.a);
+                if (i < 0 || i >= sim.crewCount() || !sim.crew(i).alive || sim.hostile(sim.crew(i))) break;
+                if (c.b != 1) ship.clearSelection();
+                ship.setSelected(i, true);
                 break;
+            }
             case ui::Cmd::SelectAllCrew:
-                for (int i = 0; i < sim.crewCount(); ++i) ship.setSelected(i, sim.crew(i).alive);
+                for (int i = 0; i < sim.crewCount(); ++i) ship.setSelected(i, sim.crew(i).alive && !sim.hostile(sim.crew(i)));
                 break;
             case ui::Cmd::Deselect:
                 ship.clearSelection();
                 targeting = -1;
+                aim = Aim::None;
                 break;
             case ui::Cmd::ToggleWeapon: {
                 // R+face: unpowered -> power + aim; aiming this one -> depower; else aim it.
                 auto& ws = sim.weapons();
                 if (c.a >= int(ws.size())) break;
                 if (!ws[size_t(c.a)].powered) {
-                    if (sim.setWeaponPowered(c.a, true)) targeting = enemyOk ? c.a : -1;
-                } else if (targeting == c.a) {
+                    if (sim.setWeaponPowered(c.a, true)) {
+                        targeting = enemyOk ? c.a : -1;
+                    } else {
+                        say("Not enough power for weapon");
+                        break;
+                    }
+                } else if (targeting == c.a && aim != Aim::None) {
                     sim.setWeaponPowered(c.a, false);
                     sim.setWeaponTarget(c.a, -1);
                     targeting = -1;
                 } else {
                     targeting = enemyOk ? c.a : -1;
                 }
+                aim = targeting >= 0 ? Aim::Weapon : Aim::None;
                 break;
             }
             case ui::Cmd::TargetRoom:
-                if (targeting >= 0) {
-                    sim.setWeaponTarget(targeting, c.a);
-                    targeting = -1;
+                switch (aim) {
+                    case Aim::Weapon:
+                        if (targeting >= 0 && sim.weapons()[size_t(targeting)].bp->kind == data::WeaponType::Beam) {
+                            aimRoom1 = c.a;
+                            aim = Aim::Beam2;
+                            say("Beam: pick the room to sweep toward");
+                            return;
+                        }
+                        sim.setWeaponTarget(targeting, c.a);
+                        break;
+                    case Aim::Beam2: sim.setWeaponTarget(targeting, aimRoom1, c.a); break;
+                    case Aim::Hack:
+                        say(battle.launchHack(0, c.a) ? "Hacking drone launched" : "Can't hack that (needs a system room + drone part)");
+                        break;
+                    case Aim::Teleport: {
+                        int n = battle.teleportSend(0, c.a);
+                        char m[48];
+                        snprintf(m, sizeof m, n ? "Teleported %d crew" : "Teleport failed", n);
+                        say(m);
+                        break;
+                    }
+                    case Aim::None: break;
+                }
+                aim = Aim::None;
+                targeting = -1;
+                break;
+            case ui::Cmd::ToggleAutofire:
+                sim.setAutofire(!sim.autofire());
+                say(sim.autofire() ? "Autofire ON" : "Autofire OFF");
+                break;
+            case ui::Cmd::ToggleDrone: {
+                const auto& ds = sim.drones();
+                if (c.a >= int(ds.size())) break;
+                bool on = !ds[size_t(c.a)].powered;
+                if (!sim.setDronePowered(c.a, on))
+                    say(sim.droneParts() <= 0 && !ds[size_t(c.a)].deployed ? "No drone parts" : "Not enough drone power");
+                break;
+            }
+            case ui::Cmd::Cloak:
+                if (!sim.system(data::SYS_CLOAKING)) say("No cloaking system");
+                else if (!sim.activateCloak()) say("Cloak not ready");
+                break;
+            case ui::Cmd::Battery:
+                if (!sim.system(data::SYS_BATTERY)) say("No backup battery");
+                else if (!sim.activateBattery()) say("Battery not ready");
+                break;
+            case ui::Cmd::Hack:
+                if (!sim.system(data::SYS_HACKING)) say("No hacking system");
+                else if (battle.hackAttached(0)) say(battle.hackPulse(0) ? "Hack pulse!" : "Hacking not charged");
+                else if (battle.hackInFlight(0)) say("Hacking drone in flight");
+                else if (enemyOk) {
+                    aim = Aim::Hack;
+                    say("Hack: pick an enemy system room");
                 }
                 break;
-            case ui::Cmd::ToggleAutofire: sim.setAutofire(!sim.autofire()); break;
+            case ui::Cmd::TeleportSend: {
+                int tr = sim.teleporterRoom();
+                if (tr < 0) { say("No teleporter"); break; }
+                bool inRoom = false;
+                for (int i = 0; i < sim.crewCount(); ++i)
+                    inRoom |= sim.crew(i).alive && !sim.hostile(sim.crew(i)) && sim.crew(i).room == tr;
+                if (!sim.systemReady(data::SYS_TELEPORTER)) say("Teleporter not charged");
+                else if (inRoom && enemyOk) {
+                    aim = Aim::Teleport;
+                    say("Teleport: pick an enemy room");
+                } else if (battle.crewAway(0) > 0) {
+                    battle.teleportRecall(0);
+                    say("Crew recalled");
+                } else {
+                    say("Move crew into the teleporter room first");
+                }
+                break;
+            }
+            case ui::Cmd::ReturnToStations: sim.returnToStations(); break;
+            case ui::Cmd::MindControl: say("Mind control: not implemented yet"); break;
+            case ui::Cmd::Jump: say("FTL jump: comes with the sector map (M6)"); break;
             case ui::Cmd::MoveCrew:
             case ui::Cmd::RoomAction: {
                 bool any = false;
@@ -301,7 +436,7 @@ struct ShipViewer {
                     int n = sim.crewCount(), pick = -1;
                     for (int k = 1; k <= n && pick < 0; ++k) {
                         int i = (lastPick + k + n) % n;
-                        if (sim.crew(i).alive && sim.crew(i).room == c.a) pick = i;
+                        if (sim.crew(i).alive && !sim.hostile(sim.crew(i)) && sim.crew(i).room == c.a) pick = i;
                     }
                     if (pick >= 0) {
                         ship.setSelected(pick, true);
@@ -332,7 +467,10 @@ struct ShipViewer {
             cache.trim(8u << 20);
             uint64_t t0 = plat::timeUs();
             const data::ShipBlueprint* bp = bps.ship(bps.playerShips()[cur].c_str());
+            sim.setSide(0);
             ok = bp && ship.load(pak, anims, bps, *bp, cache) && sim.init(*bp, ship.layout(), &bps);
+            aim = Aim::None;
+            targeting = -1;
             enemyLoaded = -1;  // restart the fight with the new ship
             if (ok) power.layout(sim);
             loadUs = plat::timeUs() - t0;
@@ -344,17 +482,33 @@ struct ShipViewer {
         }
         input.setCursorSpeed(settings ? settings->cursorPxPerFrame() : 2.5f);
         input.setSystemsMode(settings && settings->selectPowerBars);
-        input.setTargeting(targeting >= 0);
+        input.setTargeting(aim != Aim::None);
         const int ne = int(bps.enemyShips().size());
         if (ne && enemyLoaded != enemyCur) {
             enemyCur %= ne;
             const data::ShipBlueprint* eb = bps.ship(bps.enemyShips()[enemyCur].c_str());
-            enemyOk = eb && enemyView.load(pak, anims, bps, *eb, cache) && enemy.init(*eb, enemyView.layout(), &bps);
+            enemyOk = false;
+            if (eb) {
+                core::Rng grng(1234 + uint64_t(enemyCur) * 7919 + uint64_t(sector), 11);
+                enemyBp = game::generateEnemy(*eb, bps, sector, grng);
+                enemy.setSide(1);
+                enemyOk = enemyView.load(pak, anims, bps, enemyBp, cache) && enemy.init(enemyBp, enemyView.layout(), &bps);
+            }
             enemyLoaded = enemyCur;
             targeting = -1;
-            if (ok && enemyOk) battle.start(&sim, &enemy, 1234 + uint64_t(enemyCur));
-            else battle.stop();
+            aim = Aim::None;
+            if (ok && enemyOk) {
+                battle.start(&sim, &enemy, 1234 + uint64_t(enemyCur), &bps);
+                battle.setAi(0, autoplay);
+            } else {
+                battle.stop();
+            }
         }
+        if (sim.crewCount() != lastCrewCount) {  // teleport / boarding changed crew indices
+            ship.clearSelection();
+            lastCrewCount = sim.crewCount();
+        }
+        if (toastT > 0) toastT -= 1.0f / 60.0f;
         computeView();
         targets.clear();
         if (ok) {
@@ -383,11 +537,15 @@ struct ShipViewer {
                 enemy.tick(1.0f / 60.0f);
                 enemyView.tick(1.0f / 60.0f, enemy);
             }
+            game::Battle::Result before = battle.result();
             battle.tick(1.0f / 60.0f);
             battle.events().clear();
+            if (before == game::Battle::Result::None && battle.result() != before) plat::log("battle result %d", int(battle.result()));
+            if (autoplay && enemyOk && (int(t * 60.0f + 0.5f) % 300) == 0) logBattle();
         }
-        const game::SystemState* sh = ok ? sim.system(data::SYS_SHIELDS) : nullptr;
-        ship.setShieldAlpha(sh && sh->power >= 2 ? 0.55f + 0.1f * sinf(t * 3) : 0);
+        float pulse = 0.55f + 0.1f * sinf(t * 3);
+        ship.setShieldAlpha(ok && (sim.shieldLayers() > 0 || sim.superShield() > 0) ? pulse : 0);
+        enemyView.setShieldAlpha(enemyOk && (enemy.shieldLayers() > 0 || enemy.superShield() > 0) ? pulse : 0);
     }
 
     // One menu row; values are formatted into `label` by menuItems().
@@ -400,6 +558,7 @@ struct ShipViewer {
         kResume, kOpenSettings, kOpenHelp, kOpenDev, kOpenSettingsControls,
         kCursorSpeed, kHintBar, kPowerBars, kControlsHelp, kDevTextures, kDevFonts,
         kDevFire, kDevBreach, kDevDamage, kDevReset, kDevNextEnemy, kDevPrevEnemy,
+        kDevSector, kDevAutoplay, kDevRestart,
     };
 
     int menuItems(Page p, Item* out) const {
@@ -434,6 +593,13 @@ struct ShipViewer {
                 add(Item::Action, kDevReset, "Reset ship");
                 add(Item::Action, kDevNextEnemy, "Next enemy ship");
                 add(Item::Action, kDevPrevEnemy, "Previous enemy ship");
+                add(Item::Action, kDevRestart, "Restart fight");
+                {
+                    char s[8];
+                    snprintf(s, sizeof s, "%d", sector);
+                    add(Item::Choice, kDevSector, "Enemy sector: %s", s);
+                }
+                add(Item::Toggle, kDevAutoplay, "AI plays my ship: %s", autoplay ? "On" : "Off");
                 add(Item::Action, kDevTextures, "Texture viewer");
                 add(Item::Action, kDevFonts, "Font viewer");
                 break;
@@ -524,6 +690,15 @@ struct ShipViewer {
             case kDevDamage: sim.damageSystemInRoom(lastRoom, 1); menuOpen = false; break;
             case kDevReset: loaded = -1; enemyLoaded = -1; menuOpen = false; break;
             case kDevNextEnemy: ++enemyCur; break;
+            case kDevRestart: loaded = -1; enemyLoaded = -1; menuOpen = false; break;
+            case kDevSector:
+                sector = (sector - 1 + (dir ? dir : 1) + 8) % 8 + 1;
+                enemyLoaded = -1;
+                break;
+            case kDevAutoplay:
+                autoplay = !autoplay;
+                battle.setAi(0, autoplay);
+                break;
             case kDevPrevEnemy: enemyCur = (enemyCur + int(bps.enemyShips().size()) - 1) % int(bps.enemyShips().size()); break;
             case kDevTextures: wantMode = 1; menuOpen = false; break;
             case kDevFonts: wantMode = 2; menuOpen = false; break;
@@ -538,9 +713,12 @@ struct ShipViewer {
         if (L && R) { snprintf(out, n, "{X} Jump  {SQ}{O} Open/close doors  {TRI} Stations  {UP}Cloak {DOWN}Teleport {LEFT}Hack {RIGHT}Mind"); return; }
         if (R) { snprintf(out, n, "{X}{O}{SQ}{TRI} Weapons 1-4  {UP}{RIGHT}{DOWN} Drones  {LEFT} Autofire  {START} Zoom"); return; }
         if (L) { snprintf(out, n, "{X}{O}{SQ}{TRI} Crew 1-4  {DPAD} Crew 5-8  {START} All  Tap {L}: D-pad mode"); return; }
-        if (targeting >= 0) {
-            snprintf(out, n, "{X} Fire at room  {DPAD} Enemy rooms  {O} Cancel  {R}+same key: power off");
-            return;
+        switch (aim) {
+            case Aim::Weapon: snprintf(out, n, "{X} Fire at room  {DPAD} Enemy rooms  {O} Cancel  {R}+same key: power off"); return;
+            case Aim::Beam2: snprintf(out, n, "{X} Beam sweeps toward this room  {DPAD} Enemy rooms  {O} Cancel"); return;
+            case Aim::Hack: snprintf(out, n, "{X} Launch hacking drone at system  {O} Cancel"); return;
+            case Aim::Teleport: snprintf(out, n, "{X} Teleport crew to room  {O} Cancel"); return;
+            case Aim::None: break;
         }
         int h = input.hovered();
         bool anySel = false;
@@ -575,14 +753,25 @@ struct ShipViewer {
         Item items[12];
         int n = menuItems(page, items);
         font->draw(120, 30, pageTitle(page), hi);
-        int y = 60;
-        for (int i = 0; i < n; ++i) {
+        // Scrolling window: rows between y=56 and the help line at 236.
+        const int rowH = font->lineHeight() + 2;
+        const int rows = rowH > 0 ? (236 - 56) / rowH : n;
+        int first = 0;
+        if (n > rows) {
+            first = sel - rows / 2;
+            if (first < 0) first = 0;
+            if (first > n - rows) first = n - rows;
+        }
+        int y = 56;
+        for (int i = first; i < n && i < first + rows; ++i) {
             font->draw(140, float(y), items[i].label, i == sel ? hi : white);
             if (items[i].kind == Item::Sub)
                 font->draw(float(140 + font->measure(items[i].label) + 6), float(y), ">", dim);
             if (i == sel) icons->draw("RIGHT", 5, 124, float(y + 3));
-            y += font->lineHeight() + 2;
+            y += rowH;
         }
+        if (first > 0) font->draw(120, 56, "^", dim);
+        if (first + rows < n) font->draw(120, float(56 + (rows - 1) * rowH), "v", dim);
         icons->drawRich(*small, 70, 240, "{UPDOWN} Choose  {X} Open/change  {LEFTRIGHT} Change  {O} Back  {START} Close", dim);
     }
 
@@ -647,11 +836,84 @@ struct ShipViewer {
             if (up) batch.rect(sx + 1, sy + 1, 8, 4, rgba(90, 170, 255));
             else if (i == s.shieldLayers()) batch.rect(sx + 1, sy + 1, int(8 * s.shieldCharge()), 4, rgba(60, 100, 160));
         }
+        // Zoltan super shield: green pips after the shield boxes.
+        for (int i = 0; i < s.superShieldMax(); ++i) {
+            int sx = x + s.shieldMax() * 12 + 4 + i * 5;
+            batch.rect(sx, sy, 4, 6, i < s.superShield() ? rgba(120, 255, 140) : rgba(30, 50, 35, 200));
+        }
         batch.flush();
         if (!compact && small) {
-            char buf[48];
-            snprintf(buf, sizeof buf, "EVADE %d%%  MISSILES %d", s.evasion(), s.missiles());
-            small->draw(float(x), float(sy + 6), buf, rgba(200, 210, 230));
+            char buf[96];
+            snprintf(buf, sizeof buf, "EVADE %d%%  MISSILES %d  DRONES %d%s", s.evasion(), s.missiles(), s.droneParts(),
+                     s.cloaked() ? "  CLOAKED" : "");
+            small->draw(float(x), float(sy + 6), buf, s.cloaked() ? rgba(150, 220, 255) : rgba(200, 210, 230));
+            // Activated systems readiness.
+            static const data::SystemId kAct[] = {data::SYS_CLOAKING, data::SYS_TELEPORTER, data::SYS_HACKING,
+                                                  data::SYS_BATTERY};
+            static const char* kNm[] = {"CLOAK", "TELE", "HACK", "BATT"};
+            int lx = x;
+            for (int k = 0; k < 4; ++k) {
+                const game::SystemState* st = s.system(kAct[k]);
+                if (!st) continue;
+                char b2[24];
+                if (st->active > 0) snprintf(b2, sizeof b2, "%s %ds", kNm[k], int(st->active + 0.99f));
+                else if (st->charge >= 1.0f && (st->power > 0 || st->subsystem)) snprintf(b2, sizeof b2, "%s READY", kNm[k]);
+                else snprintf(b2, sizeof b2, "%s %d%%", kNm[k], int(st->charge * 100));
+                if (kAct[k] == data::SYS_HACKING && battle.hackAttached(0)) snprintf(b2 + strlen(b2), sizeof b2 - strlen(b2), "*");
+                small->draw(float(lx), float(sy + 15), b2, st->charge >= 1.0f ? rgba(120, 230, 120) : rgba(170, 175, 190));
+                lx += small->measure(b2) + 6;
+            }
+        }
+    }
+
+    void drawDroneBar() {
+        const auto& ds = sim.drones();
+        if (ds.empty() || !small || !icons) return;
+        static const char* kKeys[3] = {"{UP}", "{RIGHT}", "{DOWN}"};
+        int y = 62;
+        for (int i = 0; i < int(ds.size()) && i < 3; ++i) {
+            const game::DroneState& d = ds[size_t(i)];
+            batch.rect(4, y, 92, 12, rgba(15, 20, 28, 200));
+            for (int p = 0; p < d.bp->power; ++p)
+                batch.rect(90 - p * 5, y + 4, 4, 4, d.powered ? rgba(110, 230, 90) : rgba(60, 60, 66));
+            batch.flush();
+            const char* nm = !d.bp->shortId.empty() ? text.get(d.bp->shortId.c_str()) : d.bp->shortText.c_str();
+            char label[64];
+            snprintf(label, sizeof label, "{R}%s %.10s", kKeys[i], nm);
+            icons->drawRich(*small, 6, float(y - 3), label,
+                            d.powered ? rgba(235, 235, 235) : d.deployed ? rgba(170, 200, 170) : rgba(130, 130, 140));
+            y += 13;
+        }
+    }
+
+    void drawResultAndToast() {
+        using R = game::Battle::Result;
+        const char* msg = nullptr;
+        uint32_t col = rgba(120, 255, 140);
+        switch (battle.result()) {
+            case R::EnemyDestroyed: msg = "ENEMY DESTROYED"; break;
+            case R::EnemyCrewDead: msg = "ENEMY CREW ELIMINATED"; break;
+            case R::PlayerDestroyed: msg = "YOUR SHIP WAS DESTROYED"; col = rgba(255, 90, 70); break;
+            case R::PlayerCrewDead: msg = "YOUR CREW IS DEAD"; col = rgba(255, 90, 70); break;
+            case R::None: break;
+        }
+        if (msg && font) {
+            int w = font->measure(msg);
+            batch.rect(plat::kScreenW / 2 - w / 2 - 10, 100, w + 20, font->lineHeight() + 18, rgba(0, 0, 0, 210));
+            batch.flush();
+            font->draw(float(plat::kScreenW / 2 - w / 2), 103, msg, col);
+            if (small) {
+                const char* sub = "Menu > Developer: next enemy / restart";
+                small->draw(float(plat::kScreenW / 2 - small->measure(sub) / 2), float(104 + font->lineHeight()), sub,
+                            rgba(200, 200, 210));
+            }
+        }
+        if (toastT > 0 && toast[0] && small) {
+            int w = small->measure(toast);
+            int a = toastT > 0.5f ? 255 : int(toastT * 510);
+            batch.rect(plat::kScreenW / 2 - w / 2 - 6, 78, w + 12, 14, rgba(0, 0, 0, a * 200 / 255));
+            batch.flush();
+            small->draw(float(plat::kScreenW / 2 - w / 2), 77, toast, rgba(255, 220, 120, a));
         }
     }
 
@@ -665,6 +927,63 @@ struct ShipViewer {
         return t;
     }
 
+    // Thick line out of small rects (no line primitive on the quad batch).
+    void drawLine(float x0, float y0, float x1, float y1, uint32_t col, int thick) {
+        float dx = x1 - x0, dy = y1 - y0;
+        int steps = int(fmaxf(fabsf(dx), fabsf(dy))) + 1;
+        if (steps > 600) steps = 600;
+        for (int i = 0; i <= steps; i += 1) {
+            float f = float(i) / float(steps);
+            batch.rect(int(x0 + dx * f) - thick / 2, int(y0 + dy * f) - thick / 2, thick, thick, col);
+        }
+    }
+
+    // Screen position of a space drone of `side` (combat drones orbit the enemy, defense drones their owner).
+    bool droneScreenPos(int side, int slot, float& x, float& y) {
+        game::Ship& own = side == 0 ? sim : enemy;
+        if (slot < 0 || slot >= int(own.drones().size())) return false;
+        const game::DroneState& d = own.drones()[size_t(slot)];
+        bool attack = d.bp->kind == data::DroneType::Combat;
+        int around = attack ? 1 - side : side;
+        game::ShipView& sv = around == 0 ? ship : enemyView;
+        const game::View& v = around == 0 ? view : eview;
+        if (around == 1 && (!enemyOk || zoom)) return false;
+        float x0, y0, x1, y1;
+        sv.bounds(x0, y0, x1, y1);
+        float cx = v.sx((x0 + x1) / 2), cy = v.sy((y0 + y1) / 2);
+        float rx = (x1 - x0) * v.scale * 0.55f, ry = (y1 - y0) * v.scale * 0.55f;
+        x = cx + cosf(d.angle) * rx;
+        y = cy + sinf(d.angle) * ry;
+        return true;
+    }
+
+    void drawSpaceDrones() {
+        for (int s = 0; s < 2; ++s) {
+            if (s == 1 && !enemyOk) continue;
+            game::Ship& own = s == 0 ? sim : enemy;
+            for (int i = 0; i < int(own.drones().size()); ++i) {
+                const game::DroneState& d = own.drones()[size_t(i)];
+                if (!d.deployed || !d.powered) continue;
+                if (d.bp->kind != data::DroneType::Combat && d.bp->kind != data::DroneType::Defense) continue;
+                float x, y;
+                if (!droneScreenPos(s, i, x, y)) continue;
+                char path[96];
+                snprintf(path, sizeof path, "img/ship/drones/%s_base.png", d.bp->droneImage.c_str());
+                const gfx::Texture* t = cache.get(path);
+                uint32_t tint = d.flash > 0 ? rgba(255, 255, 200) : 0xFFFFFFFF;
+                if (t) {
+                    float w = t->origW * 0.375f, h = t->origH * 0.375f;
+                    plat::Sprite sp{floorf(x - w / 2), floorf(y - h / 2), w, h, 0, 0, float(t->w), float(t->h), tint};
+                    sp.flipX = s == 1;
+                    plat::drawSprites(t->handle, &sp, 1, true);
+                } else {
+                    batch.rect(int(x) - 3, int(y) - 3, 6, 6, s == 0 ? rgba(120, 220, 120) : rgba(230, 100, 90));
+                    batch.flush();
+                }
+            }
+        }
+    }
+
     void drawProjectiles() {
         for (const game::Projectile& p : battle.projectiles()) {
             const bool fromPlayer = p.fromSide == 0;
@@ -672,10 +991,37 @@ struct ShipViewer {
             game::ShipView& target = fromPlayer ? enemyView : ship;
             const game::View& sv = fromPlayer ? view : eview;
             const game::View& tv = fromPlayer ? eview : view;
-            float mx, my, tx, ty;
+            if (!enemyOk || zoom) continue;
+            float mx, my;
+            float tx = target.gridToWorldX(p.tx), ty = target.gridToWorldY(p.ty);
             if (!shooter.mountWorld(p.weaponSlot, mx, my)) shooter.roomCenter(0, mx, my);
-            if (!target.roomCenter(p.targetRoom, tx, ty)) continue;
             float ax = sv.sx(mx), ay = sv.sy(my), bx = tv.sx(tx), by = tv.sy(ty);
+            if (p.droneSlot >= 0 && p.kind != game::ProjKind::BoarderDrone) {
+                float dx, dy;
+                if (droneScreenPos(p.fromSide, p.droneSlot, dx, dy)) {  // drone shot: straight from the drone
+                    float f = p.inTime > 0 ? fminf(1.0f, p.t / p.inTime) : 1.0f;
+                    if (p.kind == game::ProjKind::Beam) {
+                        if (!p.resolved) continue;
+                    } else {
+                        batch.rect(int(dx + (bx - dx) * f) - 1, int(dy + (by - dy) * f) - 1, 3, 3, rgba(255, 160, 80));
+                        batch.flush();
+                        continue;
+                    }
+                }
+            }
+            if (p.kind == game::ProjKind::Beam) {
+                if (!p.resolved) continue;  // charging up / travelling: invisible
+                float hx = tv.sx(target.gridToWorldX(p.tx + (p.bx1 - p.tx) * p.sweep));
+                float hy = tv.sy(target.gridToWorldY(p.ty + (p.by1 - p.ty) * p.sweep));
+                uint32_t col = p.blocked ? rgba(120, 170, 255, 200) : rgba(255, 70, 50, 230);
+                if (p.droneSlot < 0) {  // beam from the mount to the panel edge
+                    const float edge = float(kEnemyPanelX);
+                    drawLine(ax, ay, fromPlayer ? edge : edge - 20, ay + (by - ay) * 0.3f, rgba(255, 90, 60, 160), 2);
+                }
+                drawLine(bx, by, hx, hy, col, p.blocked ? 1 : 2);
+                batch.flush();
+                continue;
+            }
             const float edge = float(kEnemyPanelX);
             float x, y;
             if (p.t < p.outTime) {  // leaving the shooter towards the gap between views
@@ -694,6 +1040,20 @@ struct ShipViewer {
                     x += dirx / len * (f - 1.0f) * 200.0f;
                     y += diry / len * (f - 1.0f) * 200.0f;
                 }
+            }
+            if (!p.bp) {  // hacking / boarding drone in flight
+                const gfx::Texture* dt = cache.get(p.kind == game::ProjKind::HackDrone ? "img/ship/drones/drone_hack_base.png"
+                                                                                       : "img/ship/drones/boarder_engine.png");
+                if (dt) {
+                    float w = dt->origW * 0.375f, h = dt->origH * 0.375f;
+                    plat::Sprite sp{floorf(x - w / 2), floorf(y - h / 2), w, h, 0, 0, float(dt->w), float(dt->h), 0xFFFFFFFF};
+                    sp.flipX = !fromPlayer;
+                    plat::drawSprites(dt->handle, &sp, 1, true);
+                } else {
+                    batch.rect(int(x) - 3, int(y) - 3, 6, 6, rgba(200, 120, 255));
+                    batch.flush();
+                }
+                continue;
             }
             const data::Anim* a = nullptr;
             int cols = 1, rows = 1;
@@ -722,17 +1082,22 @@ struct ShipViewer {
         for (int i = 0; i < int(ws.size()) && i < 4; ++i) {
             const game::WeaponState& wsi = ws[size_t(i)];
             int x = x0 + i * (w + 1);
-            bool aim = targeting == i;
-            batch.rect(x, y0, w, h, aim ? rgba(60, 90, 140, 230) : rgba(15, 20, 28, 220));
+            bool aiming = targeting == i && aim != Aim::None;
+            batch.rect(x, y0, w, h, aiming ? rgba(60, 90, 140, 230) : rgba(15, 20, 28, 220));
             batch.rect(x, y0, w, 1, rgba(90, 100, 120));
-            float f = wsi.bp->cooldown > 0 ? wsi.charge / wsi.bp->cooldown : 0;
+            float f = wsi.chargeFrac();
+            for (int b = 0; b < wsi.boost; ++b) batch.rect(x + 2 + b * 4, y0 + h - 9, 3, 3, rgba(255, 170, 60));  // chain boost
+            if (wsi.bp->chargeLevels > 1)
+                for (int b = 0; b < wsi.bp->chargeLevels; ++b)
+                    batch.rect(x + w - 6 - b * 5, y0 + h - 9, 4, 3, b < wsi.chargedLevels ? rgba(90, 230, 90) : rgba(60, 60, 66));
             uint32_t barCol = !wsi.powered ? rgba(70, 70, 75) : wsi.charged() ? rgba(90, 230, 90) : rgba(240, 200, 60);
             batch.rect(x + 2, y0 + h - 5, w - 4, 3, rgba(0, 0, 0, 200));
             batch.rect(x + 2, y0 + h - 5, int((w - 4) * f), 3, barCol);
             for (int p = 0; p < wsi.bp->power; ++p)
                 batch.rect(x + w - 6 - p * 5, y0 + 3, 4, 4, wsi.powered ? rgba(110, 230, 90) : rgba(60, 60, 66));
             batch.flush();
-            const char* nm = !wsi.bp->shortId.empty() ? text.get(wsi.bp->shortId.c_str()) : wsi.bp->name.c_str();
+            const char* nm = !wsi.bp->shortId.empty() ? text.get(wsi.bp->shortId.c_str())
+                           : !wsi.bp->shortText.empty() ? wsi.bp->shortText.c_str() : wsi.bp->name.c_str();
             char label[48];
             snprintf(label, sizeof label, "{R}%s", kKeys[i]);
             icons->drawRich(*small, float(x + 2), float(y0 - 2), label, rgba(200, 200, 210));
@@ -816,12 +1181,14 @@ struct ShipViewer {
         if (ok) {
             ship.draw(view, batch, sim);
             drawTargetMarkers();
-            if (battle.active()) drawProjectiles();
+            if (battle.active()) {
+                drawSpaceDrones();
+                drawProjectiles();
+            }
             drawHullAndShields(6, 26, sim, false);
             if (enemyOk && !zoom) drawHullAndShields(kEnemyPanelX + 4, kEnemyPanelY + kEnemyPanelH - 18, enemy, true);
             drawWeaponBar();
-            if (enemyOk && enemy.destroyed()) font->draw(kEnemyPanelX + 20, kEnemyPanelY + 90, "DESTROYED", rgba(255, 120, 80));
-            if (sim.destroyed()) font->draw(120, 120, "SHIP DESTROYED", rgba(255, 80, 60));
+            drawDroneBar();
             int h = input.hovered();
             int hs = h >= 0 && (targets.items[h].kind == ui::TargetKind::Room ||
                                 targets.items[h].kind == ui::TargetKind::System)
@@ -845,6 +1212,7 @@ struct ShipViewer {
         }
         gfx::debugTextf(batch, 250, 3, rgba(120, 125, 140), 1, "%s", lastCmd);
         batch.flush();
+        if (!menuOpen) drawResultAndToast();
         if (!menuOpen && small && icons) drawDpadCue();
         if (settings && settings->showHints && !menuOpen && small && icons) {
             char hint[256];
@@ -864,7 +1232,7 @@ struct ShipViewer {
         }
         if (menuOpen) {
             drawMenu();
-        } else if (const gfx::Texture* cur = cache.get(targeting >= 0 ? "img/mouse/mouse_crosshairs.png"
+        } else if (const gfx::Texture* cur = cache.get(aim != Aim::None ? "img/mouse/mouse_crosshairs.png"
                                                                          : "img/mouse/pointerValid.png")) {
             plat::Sprite sp{floorf(input.cursorX()), floorf(input.cursorY()), float(cur->w), float(cur->h), 0, 0,
                             float(cur->w), float(cur->h), 0xFFFFFFFF};
@@ -968,6 +1336,15 @@ int main(int, char**) {
     sv.small = &smallFont;
     sv.icons = &icons;
     sv.settings = &settings;
+    // Dev/test hooks (desktop automation; harmless on PSP where getenv returns null).
+    if (const char* e = getenv("FTLPSP_AUTOPLAY")) sv.autoplay = atoi(e) != 0;
+    if (const char* e = getenv("FTLPSP_SECTOR")) sv.sector = atoi(e) >= 1 && atoi(e) <= 8 ? atoi(e) : 1;
+    if (const char* e = getenv("FTLPSP_SHIP"))
+        for (int i = 0; i < int(bps.playerShips().size()); ++i)
+            if (bps.playerShips()[size_t(i)] == e) sv.cur = i;
+    if (const char* e = getenv("FTLPSP_ENEMY"))
+        for (int i = 0; i < int(bps.enemyShips().size()); ++i)
+            if (bps.enemyShips()[size_t(i)] == e) sv.enemyCur = i;
     static FontViewer fv;
     int mode = 0;  // 0 ship, 1 textures, 2 fonts
     if (!tv.init()) plat::log("texture viewer: no textures");

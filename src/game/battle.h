@@ -1,37 +1,69 @@
-// Two-ship combat: weapon volleys, projectiles in flight, hit resolution, simple enemy AI.
-// Tuning and assumptions: docs/mechanics/combat.md.
+// Two-ship combat: weapon volleys, projectiles/beams in flight, hit resolution, space drones,
+// hacking, boarding (teleporter + boarding drones) and the AI that drives the enemy (and the
+// player ship in autoplay tests). Tuning and assumptions: docs/mechanics/combat.md.
 #pragma once
+#include <stdint.h>
+
 #include <vector>
 
 #include "core/rng.h"
 #include "game/ship_state.h"
 
+namespace data { class Blueprints; }
+
 namespace game {
 
+enum class ProjKind : uint8_t { Shot, Beam, HackDrone, BoarderDrone };
+
 struct Projectile {
-    const data::WeaponBlueprint* bp = nullptr;
-    int fromSide = 0;   // 0 player, 1 enemy (shooter)
-    int weaponSlot = 0;
+    ProjKind kind = ProjKind::Shot;
+    const data::WeaponBlueprint* bp = nullptr;  // null for drone carriers
+    int fromSide = 0;    // 0 player, 1 enemy (shooter)
+    int weaponSlot = -1; // launching weapon (render origin), -1 = drone
+    int droneSlot = -1;  // launching drone (render origin)
     int targetRoom = -1;
-    float t = 0;        // seconds since launch
+    float tx = 0, ty = 0;  // aim point in target-ship grid px
+    float t = 0;           // seconds since launch
     float outTime = 0.5f, inTime = 0.6f;  // leave own ship, approach target
-    bool resolved = false, hit = false;
-    float missOffset = 0;  // grid px past the target when missed
+    bool resolved = false, hit = false, destroyed = false;
+    float missOffset = 0;
+    // Beams: segment in target grid px, sweep progress 0..1 after arrival.
+    float bx1 = 0, by1 = 0;
+    float sweep = 0;
+    uint64_t roomsHit = 0;  // bit per room index already damaged
+    bool blocked = false;
+    int layersAtContact = -1;  // beam: shield layers when it first touched the hull (fixed for the sweep)
 };
 
 class Battle {
 public:
-    void start(Ship* player, Ship* enemy, uint64_t seed);
+    enum class Result : uint8_t { None, EnemyDestroyed, EnemyCrewDead, PlayerDestroyed, PlayerCrewDead };
+
+    void start(Ship* player, Ship* enemy, uint64_t seed, const data::Blueprints* bps = nullptr);
     void stop() { active_ = false; }
     bool active() const { return active_; }
     void tick(float dt);
+    Result result() const { return result_; }
 
     Ship* side(int i) const { return i == 0 ? player_ : enemy_; }
     const std::vector<Projectile>& projectiles() const { return proj_; }
 
-    // Events since the last call (for HUD flashes / sounds later).
+    // AI per side (enemy always on by default; player side for autoplay / tests).
+    void setAi(int side, bool on) { ai_[side] = on; }
+
+    // Player (or AI) actions. Return false if not possible right now.
+    bool launchHack(int side, int roomId);
+    bool hackPulse(int side);
+    int hackRoom(int side) const { return hack_[side].room; }
+    bool hackAttached(int side) const { return hack_[side].attached; }
+    bool hackInFlight(int side) const { return hack_[side].inFlight; }
+    int teleportSend(int side, int roomId);  // sends crew standing in the teleporter room
+    int teleportRecall(int side);
+    int crewAway(int side) const;  // own crew aboard the other ship
+
+    // Events since the last clear (HUD flashes / sounds later).
     struct Event {
-        enum Kind { ShieldHit, HullHit, Miss } kind;
+        enum Kind { ShieldHit, HullHit, Miss, ShotDown, Boarded } kind;
         int side;  // ship that was targeted
         int room;
     };
@@ -39,16 +71,33 @@ public:
 
 private:
     void fireReady(int side);
+    void spawnVolleyShots(int side, float dt);
+    void spawnShot(int side, const data::WeaponBlueprint* bp, int room, int room2, int weaponSlot, int droneSlot);
     void resolve(Projectile& p);
-    void enemyAi(float dt);
+    void tickBeam(Projectile& p, float dt);
+    void tickDrones(int side, float dt);
+    void tickBoarders(int side);
+    void ai(int side, float dt);
+    void aiCrew(int side);
+    int pickTarget(int side, const data::WeaponBlueprint* bp);
+    void checkResult();
 
+    struct Hack {
+        int room = -1;
+        bool attached = false, inFlight = false;
+    };
     Ship* player_ = nullptr;
     Ship* enemy_ = nullptr;
+    const data::Blueprints* bps_ = nullptr;
     bool active_ = false;
+    bool ai_[2] = {false, true};
+    Result result_ = Result::None;
     core::Rng rng_;
     std::vector<Projectile> proj_;
     std::vector<Event> events_;
-    float aiTimer_ = 0;
+    float aiTimer_[2] = {0, 0};
+    float aiBoardWait_[2] = {0, 0};
+    Hack hack_[2];
 };
 
 }  // namespace game

@@ -31,6 +31,21 @@ constexpr float kFightRate = 30.0f;        // fire strength/s removed per crew
 constexpr float kBreachRepair = 20.0f;     // breach points/s per crew
 constexpr float kSysRepair = 0.18f;        // bars/s per crew (one bar ~5.5 s)
 constexpr float kMedbayHealPerBar = 6.4f;  // hp/s per powered medbay bar
+
+// ---- Combat tuning. ALL UNVERIFIED (docs/mechanics/combat.md). ----
+constexpr float kShieldRechargeTime = 2.0f;   // s per layer
+constexpr float kMannedChargeBonus = 0.10f;   // weapons charge faster when manned
+constexpr float kCrewDamagePerPoint = 15.0f;  // hp per point of personnel damage
+constexpr float kIonTime = 5.0f;              // s per ion bar
+constexpr float kCrewDps = 6.0f;              // melee hp/s
+constexpr float kSabotage = 0.12f;            // system bars/s per intruder with no defenders
+constexpr float kDefaultStun = 3.0f;
+constexpr float kCloakPerLevel = 5.0f;        // s of cloak per cloaking level
+constexpr float kBatteryTime = 30.0f;
+constexpr float kShieldDrainHacked = 1.0f;    // s per layer lost while shields are hacked
+constexpr float kHullRepairInterval = 3.0f;   // hull repair drone
+constexpr int kHullRepairMax = 5;
+constexpr int kEngineEvasion[9] = {0, 5, 10, 15, 20, 25, 28, 31, 35};
 constexpr int T = data::kTile;
 
 bool isSubsystem(data::SystemId id) {
@@ -40,20 +55,45 @@ bool hasStation(data::SystemId id) {
     return id == data::SYS_PILOT || id == data::SYS_ENGINES || id == data::SYS_WEAPONS || id == data::SYS_SHIELDS ||
            id == data::SYS_SENSORS || id == data::SYS_DOORS;
 }
+bool isActivated(data::SystemId id) {
+    return id == data::SYS_CLOAKING || id == data::SYS_TELEPORTER || id == data::SYS_HACKING ||
+           id == data::SYS_BATTERY || id == data::SYS_MIND;
+}
+// Seconds to charge an activated system at a given level. UNVERIFIED.
+float chargeTime(data::SystemId id, int level) {
+    if (level < 1) level = 1;
+    switch (id) {
+        case data::SYS_TELEPORTER: return level >= 3 ? 10.0f : level == 2 ? 15.0f : 20.0f;
+        case data::SYS_CLOAKING: return 20.0f;
+        case data::SYS_HACKING: return 15.0f;
+        case data::SYS_BATTERY: return 20.0f;
+        case data::SYS_MIND: return 20.0f;
+        default: return 10.0f;
+    }
+}
 Facing facingFromChar(char c) {
     return c == 'u' ? Facing::Up : c == 'l' ? Facing::Left : c == 'r' ? Facing::Right : Facing::Down;
 }
 }  // namespace
 
+float WeaponState::chargeFrac() const {
+    if (!bp) return 0;
+    float cd = cooldown();
+    if (bp->chargeLevels > 1)
+        return fminf(1.0f, (float(chargedLevels) + (cd > 0 ? charge / cd : 0)) / float(bp->chargeLevels));
+    return cd > 0 ? fminf(1.0f, charge / cd) : 0;
+}
+
 RaceTraits raceTraits(const std::string& r) {
     RaceTraits t;
-    if (r == "engi") t.repairMul = 2.0f;
-    else if (r == "mantis") { t.repairMul = 0.5f; t.moveMul = 1.2f; }
+    if (r == "engi") { t.repairMul = 2.0f; t.fightMul = 0.5f; }
+    else if (r == "mantis") { t.repairMul = 0.5f; t.moveMul = 1.2f; t.fightMul = 1.5f; }
     else if (r == "rock") { t.maxHp = 150; t.fireImmune = true; t.moveMul = 0.5f; }
     else if (r == "crystal") { t.maxHp = 125; t.moveMul = 0.8f; }
     else if (r == "energy") { t.maxHp = 70; }  // zoltan
     else if (r == "slug") { t.maxHp = 100; }
     else if (r == "anaerobic") { t.needsO2 = false; t.drainsO2 = true; }  // lanius
+    else if (r == "drone_boarder") { t.maxHp = 150; t.needsO2 = false; t.drone = true; t.fireImmune = true; t.fightMul = 1.2f; }
     return t;
 }
 
@@ -66,17 +106,32 @@ bool Ship::init(const data::ShipBlueprint& bp, const data::ShipLayout& layout, c
     layout_ = layout;
     hull_ = hullMax_ = bp.health > 0 ? bp.health : 30;
     missiles_ = bp.missiles;
+    droneParts_ = bp.droneParts;
     shieldLayers_ = 0;
     shieldCharge_ = 0;
+    shieldDrain_ = 0;
+    superShield_ = superShieldMax_ = 0;
     autofire_ = false;
+    chargePaused_ = false;
+    nextUid_ = side_ * 1000 + 1;
     weapons_.clear();
-    if (bps)
+    drones_.clear();
+    if (bps) {
         for (const std::string& wn : bp.weapons)
             if (const data::WeaponBlueprint* w = bps->weapon(wn.c_str())) {
                 WeaponState ws;
                 ws.bp = w;
                 weapons_.push_back(ws);
             }
+        for (const std::string& dn : bp.drones)
+            if (const data::DroneBlueprint* d = bps->drone(dn.c_str())) {
+                DroneState ds;
+                ds.bp = d;
+                drones_.push_back(ds);
+            }
+        for (const std::string& a : bp.augments)
+            if (a == "ENERGY_SHIELD") superShield_ = superShieldMax_ = 5;  // UNVERIFIED layer count
+    }
     crew_.clear();
     systems_.clear();
     doors_.assign(layout_.doorCount, DoorState{});
@@ -114,16 +169,16 @@ bool Ship::init(const data::ShipBlueprint& bp, const data::ShipLayout& layout, c
         systems_.push_back(s);
     }
     // Initial power: subsystems full; main systems filled in blueprint order while the
-    // reactor allows; weapons/drones start unpowered (powered per weapon later). UNVERIFIED.
+    // reactor allows; weapons/drones start unpowered (powered per slot later). UNVERIFIED.
     int free = reactorMax_;
     for (SystemState& s : systems_) {
         if (s.subsystem) {
-            s.power = s.capacity;
+            s.power = s.want = s.capacity;
             continue;
         }
         if (s.id == data::SYS_WEAPONS || s.id == data::SYS_DRONES) continue;
         int p = s.capacity < free ? s.capacity : free;
-        s.power = p;
+        s.power = s.want = p;
         free -= p;
     }
 
@@ -137,11 +192,13 @@ bool Ship::init(const data::ShipBlueprint& bp, const data::ShipLayout& layout, c
         c.race = bp.crewClasses[next++];
         c.traits = raceTraits(c.race);
         c.hp = c.traits.maxHp;
+        c.uid = nextUid_++;
+        c.owner = side_;
         c.tileX = c.destX = r->x + slot % r->w;
         c.tileY = c.destY = r->y + slot / r->w;
         c.x = (c.tileX + 0.5f) * T;
         c.y = (c.tileY + 0.5f) * T;
-        c.room = roomId;
+        c.room = c.stationRoom = roomId;
         crew_.push_back(c);
         updateManning(crew_.back());
     };
@@ -156,6 +213,7 @@ bool Ship::init(const data::ShipBlueprint& bp, const data::ShipLayout& layout, c
             break;  // one per room while filling
         }
     }
+    automated_ = crew_.empty() && side_ != 0;
     return true;
 }
 
@@ -163,6 +221,16 @@ int Ship::roomAt(int tx, int ty) const {
     int x = tx - gx0_, y = ty - gy0_;
     if (x < 0 || y < 0 || x >= gw_ || y >= gh_) return -1;
     return grid_[size_t(y * gw_ + x)];
+}
+
+int Ship::roomAtPoint(float gx, float gy) const { return roomAt(int(floorf(gx / T)), int(floorf(gy / T))); }
+
+bool Ship::roomCenterPx(int roomId, float& gx, float& gy) const {
+    const data::Room* r = layout_.room(roomId);
+    if (!r) return false;
+    gx = (r->x + r->w * 0.5f) * T;
+    gy = (r->y + r->h * 0.5f) * T;
+    return true;
 }
 
 int Ship::doorBetween(int ax, int ay, int bx, int by) const {
@@ -179,12 +247,18 @@ int Ship::doorBetween(int ax, int ay, int bx, int by) const {
 
 bool Ship::tileReserved(int tx, int ty, int exceptCrew) const {
     for (int i = 0; i < int(crew_.size()); ++i)
-        if (i != exceptCrew && crew_[i].destX == tx && crew_[i].destY == ty) return true;
+        if (i != exceptCrew && crew_[i].alive && crew_[i].destX == tx && crew_[i].destY == ty) return true;
     return false;
 }
 
 const SystemState* Ship::system(data::SystemId id) const {
     for (const SystemState& s : systems_)
+        if (s.id == id) return &s;
+    return nullptr;
+}
+
+SystemState* Ship::systemMut(data::SystemId id) {
+    for (SystemState& s : systems_)
         if (s.id == id) return &s;
     return nullptr;
 }
@@ -199,12 +273,18 @@ int Ship::reactorFree() const {
     int used = 0;
     for (const SystemState& s : systems_)
         if (!s.subsystem) used += s.power;
-    return reactorMax_ - used;
+    return reactorMax() - used;
+}
+
+int Ship::batteryBonus() const {
+    const SystemState* b = system(data::SYS_BATTERY);
+    return b && b->active > 0 ? 2 * b->usable() : 0;
 }
 
 bool Ship::findPath(int sx, int sy, int dx, int dy, Crew& c) const {
     // BFS over tiles. Moves: 8-neighbour inside a room, 4-neighbour through doors.
     const int n = gw_ * gh_;
+    if (roomAt(sx, sy) < 0 || roomAt(dx, dy) < 0) return false;
     std::vector<int16_t> prev(size_t(n), int16_t(-2));
     std::vector<int16_t> queue;
     queue.reserve(size_t(n));
@@ -258,13 +338,14 @@ bool Ship::moveCrew(int ci, int roomId) {
     if (!c.alive) return false;
     c.working = false;
     c.workX = c.workY = -1;
+    if (!hostile(c)) c.stationRoom = roomId;
     if (c.room == roomId && !c.moving && c.tileX == c.destX && c.tileY == c.destY) return true;
     // Candidate slots: station slot first, then row-major.
     int slots[64], n = 0;
     const SystemState* sys = systemInRoom(roomId);
-    if (sys && sys->stationSlot >= 0) slots[n++] = sys->stationSlot;
+    if (sys && sys->stationSlot >= 0 && !hostile(c)) slots[n++] = sys->stationSlot;
     for (int i = 0; i < r->w * r->h && n < 64; ++i)
-        if (!sys || i != sys->stationSlot) slots[n++] = i;
+        if (!sys || i != sys->stationSlot || hostile(c)) slots[n++] = i;
     for (int k = 0; k < n; ++k) {
         int tx = r->x + slots[k] % r->w, ty = r->y + slots[k] / r->w;
         if (tileReserved(tx, ty, ci)) continue;
@@ -289,8 +370,15 @@ bool Ship::moveCrew(int ci, int roomId) {
     return false;  // room full
 }
 
+void Ship::returnToStations() {
+    for (int i = 0; i < int(crew_.size()); ++i)
+        if (crew_[i].alive && !hostile(crew_[i]) && crew_[i].stationRoom >= 0 && crew_[i].room != crew_[i].stationRoom)
+            moveCrew(i, crew_[i].stationRoom);
+}
+
 void Ship::updateManning(Crew& c) {
     c.manning = false;
+    if (hostile(c) || c.traits.drone) return;
     const SystemState* s = systemInRoom(c.room);
     if (!s || s->stationSlot < 0) return;
     const data::Room* r = layout_.room(c.room);
@@ -304,15 +392,23 @@ void Ship::updateManning(Crew& c) {
 void Ship::tick(float dt) {
     for (DoorState& d : doors_)
         if (d.passTimer > 0) d.passTimer -= dt;
+    tickSystemsState(dt);
     tickOxygen(dt);
     tickFire(dt);
+    tickFights(dt);
+    tickIntruders(dt);
     tickJobs(dt);
+    tickInternalDrones(dt);
     tickCrewHazards(dt);
     tickCombatSystems(dt);
 
     for (Crew& c : crew_) {
         if (!c.alive) continue;
         c.animTime += dt;
+        if (c.stun > 0) {
+            c.stun -= dt;
+            continue;
+        }
         if (!c.moving) continue;
         if (c.pathPos >= c.pathLen) {
             c.moving = false;
@@ -345,33 +441,180 @@ void Ship::tick(float dt) {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Power
+
 bool Ship::powerUp(data::SystemId id) {
+    if (id == data::SYS_WEAPONS) {
+        for (int i = 0; i < int(weapons_.size()); ++i)
+            if (!weapons_[size_t(i)].powered) return setWeaponPowered(i, true);
+        return false;
+    }
+    if (id == data::SYS_DRONES) {
+        for (int i = 0; i < int(drones_.size()); ++i)
+            if (!drones_[size_t(i)].powered) return setDronePowered(i, true);
+        return false;
+    }
     for (SystemState& s : systems_) {
         if (s.id != id || s.subsystem) continue;
         if (s.power >= s.usable() || reactorFree() <= 0) return false;
         ++s.power;
+        s.want = s.power;
         return true;
     }
     return false;
 }
 
 bool Ship::powerDown(data::SystemId id) {
+    if (id == data::SYS_WEAPONS) {
+        for (int i = int(weapons_.size()) - 1; i >= 0; --i)
+            if (weapons_[size_t(i)].powered) return setWeaponPowered(i, false);
+        return false;
+    }
+    if (id == data::SYS_DRONES) {
+        for (int i = int(drones_.size()) - 1; i >= 0; --i)
+            if (drones_[size_t(i)].powered) return setDronePowered(i, false);
+        return false;
+    }
     for (SystemState& s : systems_) {
         if (s.id != id || s.subsystem || s.power <= 0) continue;
         --s.power;
+        s.want = s.power;
         return true;
     }
     return false;
 }
 
+bool Ship::setSlotPowered(data::SystemId sysId, int need, bool& flag, bool on) {
+    if (flag == on) return true;
+    SystemState* sys = systemMut(sysId);
+    if (!sys) return false;
+    if (on) {
+        if (sys->power + need > sys->usable() || reactorFree() < need) return false;
+        sys->power += need;
+    } else {
+        sys->power -= need;
+        if (sys->power < 0) sys->power = 0;
+    }
+    sys->want = sys->power;
+    flag = on;
+    return true;
+}
+
+bool Ship::setWeaponPowered(int i, bool on) {
+    if (i < 0 || i >= int(weapons_.size())) return false;
+    WeaponState& w = weapons_[size_t(i)];
+    if (!setSlotPowered(data::SYS_WEAPONS, w.bp->power, w.powered, on)) return false;
+    if (!on) {
+        w.boost = 0;
+        w.chargedLevels = 0;
+    }
+    return true;
+}
+
+bool Ship::setDronePowered(int i, bool on) {
+    if (i < 0 || i >= int(drones_.size())) return false;
+    DroneState& d = drones_[size_t(i)];
+    if (on && !d.powered && !d.deployed && droneParts_ <= 0) return false;
+    if (!setSlotPowered(data::SYS_DRONES, d.bp->power, d.powered, on)) return false;
+    if (on && !d.deployed) {
+        --droneParts_;
+        d.deployed = true;
+        d.launched = false;
+        d.timer = 0;
+        d.uses = 0;
+        d.room = -1;
+        d.angle = float(i) * 2.1f;
+        if (d.bp->kind == data::DroneType::Shield && superShieldMax_ < 2) superShieldMax_ = 2;
+    }
+    return true;
+}
+
+void Ship::enforcePower() {
+    // Battery ended or reactor shrank: drop power from the end until the reactor balances.
+    for (int i = int(drones_.size()) - 1; i >= 0 && reactorFree() < 0; --i)
+        if (drones_[size_t(i)].powered) setDronePowered(i, false);
+    for (int i = int(weapons_.size()) - 1; i >= 0 && reactorFree() < 0; --i)
+        if (weapons_[size_t(i)].powered) setWeaponPowered(i, false);
+    for (int i = int(systems_.size()) - 1; i >= 0 && reactorFree() < 0; --i) {
+        SystemState& s = systems_[size_t(i)];
+        while (!s.subsystem && s.power > 0 && reactorFree() < 0 && s.id != data::SYS_WEAPONS && s.id != data::SYS_DRONES)
+            --s.power;  // keeps `want`, restored when power returns
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Activated systems
+
+bool Ship::systemReady(data::SystemId id) const {
+    const SystemState* s = system(id);
+    return s && s->power > 0 && s->charge >= 1.0f && s->hacked <= 0 && s->active <= 0;
+}
+
+void Ship::consumeCharge(data::SystemId id) {
+    if (SystemState* s = systemMut(id)) s->charge = 0;
+}
+
+bool Ship::activateCloak() {
+    if (!systemReady(data::SYS_CLOAKING)) return false;
+    SystemState* s = systemMut(data::SYS_CLOAKING);
+    s->active = kCloakPerLevel * float(s->power);
+    s->charge = 0;
+    return true;
+}
+
+bool Ship::cloaked() const {
+    const SystemState* s = system(data::SYS_CLOAKING);
+    return s && s->active > 0;
+}
+
+bool Ship::activateBattery() {
+    SystemState* s = systemMut(data::SYS_BATTERY);
+    if (!s || s->usable() <= 0 || s->charge < 1.0f || s->active > 0 || s->hacked > 0) return false;
+    s->active = kBatteryTime;
+    s->charge = 0;
+    return true;
+}
+
+void Ship::tickSystemsState(float dt) {
+    bool batteryWasOn = batteryBonus() > 0;
+    for (SystemState& s : systems_) {
+        if (s.ion > 0) {
+            s.ionTimer -= dt;
+            if (s.ionTimer <= 0) {
+                --s.ion;
+                s.ionTimer = s.ion > 0 ? kIonTime : 0;
+            }
+        }
+        if (s.hacked > 0) s.hacked -= dt;
+        if (s.active > 0) {
+            s.active -= dt;
+            if (s.hacked > 0 && s.id == data::SYS_CLOAKING) s.active = 0;  // hacking breaks cloak
+            if (s.power <= 0 && s.id != data::SYS_BATTERY) s.active = 0;
+        }
+        if (isActivated(s.id)) {
+            int level = s.subsystem ? s.usable() : s.power;
+            if (level > 0 && s.active <= 0 && s.hacked <= 0) s.charge = fminf(1.0f, s.charge + dt / chargeTime(s.id, level));
+            else if (level <= 0) s.charge = 0;
+        }
+        if (s.subsystem) {
+            s.power = s.usable();
+            continue;
+        }
+        if (s.id == data::SYS_WEAPONS || s.id == data::SYS_DRONES) continue;  // slot-driven
+        if (s.power > s.usable()) s.power = s.usable();
+    }
+    if (batteryWasOn && batteryBonus() == 0) enforcePower();
+    if (reactorFree() < 0) enforcePower();
+    // Restore requested power after damage / ion if the reactor allows.
+    for (SystemState& s : systems_) {
+        if (s.subsystem || s.id == data::SYS_WEAPONS || s.id == data::SYS_DRONES) continue;
+        while (s.power < s.want && s.power < s.usable() && reactorFree() > 0) ++s.power;
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Combat systems. UNVERIFIED tuning (docs/mechanics/combat.md).
-
-namespace {
-constexpr float kShieldRechargeTime = 2.0f;   // s per layer
-constexpr float kMannedChargeBonus = 0.10f;   // weapons charge faster when manned
-constexpr float kCrewDamagePerHit = 15.0f;    // hp per point of personnel damage
-}  // namespace
 
 int Ship::shieldMax() const {
     const SystemState* s = system(data::SYS_SHIELDS);
@@ -381,40 +624,35 @@ int Ship::shieldMax() const {
 int Ship::evasion() const {
     const SystemState* eng = system(data::SYS_ENGINES);
     const SystemState* pil = system(data::SYS_PILOT);
-    if (!eng || !pil || eng->power <= 0 || pil->power <= 0) return 0;
-    if (!pil->manned) return 0;  // no pilot: no evasion (autopilot later)
-    int e = 5 * eng->power;
-    if (pil->manned) e += 5;
-    if (eng->manned) e += 5;
-    return e;
-}
-
-bool Ship::setWeaponPowered(int i, bool on) {
-    if (i < 0 || i >= int(weapons_.size())) return false;
-    WeaponState& w = weapons_[size_t(i)];
-    if (w.powered == on) return true;
-    SystemState* sys = nullptr;
-    for (SystemState& s : systems_)
-        if (s.id == data::SYS_WEAPONS) sys = &s;
-    if (!sys) return false;
-    int need = w.bp->power;
-    if (on) {
-        if (sys->power + need > sys->usable() || reactorFree() < need) return false;
-        sys->power += need;
+    int cloak = cloaked() ? 60 : 0;
+    if (!eng || !pil || eng->power <= 0 || pil->power <= 0 || eng->hacked > 0 || pil->hacked > 0) return cloak;
+    int e = kEngineEvasion[eng->power > 8 ? 8 : eng->power];
+    bool pilotManned = pil->manned || automated_;
+    if (eng->manned || automated_) e += 5;
+    if (pilotManned) {
+        e += 5;
     } else {
-        sys->power -= need;
-        if (sys->power < 0) sys->power = 0;
+        int lvl = pil->usable();  // autopilot by pilot level (UNVERIFIED: 0 / 50 % / 80 %)
+        e = lvl >= 3 ? e * 8 / 10 : lvl == 2 ? e / 2 : 0;
     }
-    w.powered = on;
-    return true;
+    return e + cloak;
 }
 
 void Ship::tickCombatSystems(float dt) {
-    // Shields: recharge one layer at a time up to power/2.
+    // Shields: recharge one layer at a time up to power/2; hacked shields drain.
+    const SystemState* sh = system(data::SYS_SHIELDS);
     int smax = shieldMax();
     if (shieldLayers_ > smax) shieldLayers_ = smax;
-    if (shieldLayers_ < smax) {
-        shieldCharge_ += dt / kShieldRechargeTime;
+    if (sh && sh->hacked > 0) {
+        shieldCharge_ = 0;
+        shieldDrain_ += dt;
+        if (shieldDrain_ >= kShieldDrainHacked && shieldLayers_ > 0) {
+            shieldDrain_ = 0;
+            --shieldLayers_;
+        }
+    } else if (shieldLayers_ < smax) {
+        float rate = sh && sh->manned ? 1.1f : 1.0f;
+        shieldCharge_ += dt * rate / kShieldRechargeTime;
         if (shieldCharge_ >= 1.0f) {
             shieldCharge_ = 0;
             ++shieldLayers_;
@@ -422,48 +660,289 @@ void Ship::tickCombatSystems(float dt) {
     } else {
         shieldCharge_ = 0;
     }
-    // Weapons: depower from the last slot if damage reduced the system below demand.
-    SystemState* sys = nullptr;
-    for (SystemState& s : systems_)
-        if (s.id == data::SYS_WEAPONS) sys = &s;
-    if (sys) {
+    // Weapons / drones: depower from the last slot if damage/ion reduced the system below demand.
+    SystemState* ws = systemMut(data::SYS_WEAPONS);
+    if (ws) {
         int demand = 0;
         for (const WeaponState& w : weapons_) demand += w.powered ? w.bp->power : 0;
-        for (int i = int(weapons_.size()) - 1; i >= 0 && demand > sys->usable(); --i)
+        for (int i = int(weapons_.size()) - 1; i >= 0 && demand > ws->usable(); --i)
             if (weapons_[size_t(i)].powered) {
                 demand -= weapons_[size_t(i)].bp->power;
                 weapons_[size_t(i)].powered = false;
+                weapons_[size_t(i)].boost = 0;
+                weapons_[size_t(i)].chargedLevels = 0;
             }
-        sys->power = demand;
+        ws->power = demand;
     }
-    float rate = 1.0f + (sys && sys->manned ? kMannedChargeBonus : 0.0f);
+    if (SystemState* ds = systemMut(data::SYS_DRONES)) {
+        int demand = 0;
+        for (const DroneState& d : drones_) demand += d.powered ? d.bp->power : 0;
+        for (int i = int(drones_.size()) - 1; i >= 0 && demand > ds->usable(); --i)
+            if (drones_[size_t(i)].powered) {
+                demand -= drones_[size_t(i)].bp->power;
+                drones_[size_t(i)].powered = false;
+            }
+        ds->power = demand;
+    }
+    bool hacked = ws && ws->hacked > 0;
+    float rate = 1.0f + (ws && (ws->manned || automated_) ? kMannedChargeBonus : 0.0f);
     for (WeaponState& w : weapons_) {
-        if (w.powered) w.charge = fminf(w.bp->cooldown, w.charge + dt * rate);
-        else w.charge = fmaxf(0.0f, w.charge - dt * 2.0f);
+        if (!w.powered) {
+            w.charge = fmaxf(0.0f, w.charge - dt * 2.0f);
+            w.chargedLevels = 0;
+            continue;
+        }
+        if (hacked) {
+            w.charge = fmaxf(0.0f, w.charge - dt);
+            continue;
+        }
+        if (chargePaused_ || w.shotsLeft > 0) continue;
+        float cd = w.cooldown();
+        if (w.bp->chargeLevels > 1) {
+            if (w.chargedLevels >= w.bp->chargeLevels) continue;
+            w.charge += dt * rate;
+            if (w.charge >= cd) {
+                w.charge = 0;
+                ++w.chargedLevels;
+            }
+        } else {
+            w.charge = fminf(cd, w.charge + dt * rate);
+        }
     }
 }
 
-void Ship::damageCrewInRoom(int roomId, float hp) {
+void Ship::damageCrewInRoom(int roomId, float hp, bool hostileOnly) {
     for (Crew& c : crew_)
-        if (c.alive && c.room == roomId) c.hp -= hp;
+        if (c.alive && c.room == roomId && (!hostileOnly || hostile(c))) {
+            if (hp < 0 && c.traits.drone) continue;  // heal bombs don't repair drones
+            c.hp -= hp;
+            if (c.hp > c.traits.maxHp) c.hp = c.traits.maxHp;
+        }
 }
 
-void Ship::takeHit(int roomId, const data::WeaponBlueprint& w) {
-    hull_ -= w.damage;
+void Ship::ionize(int roomId, int bars) {
+    if (bars <= 0) return;
+    for (SystemState& s : systems_) {
+        if (s.room != roomId) continue;
+        s.ion = s.ion + bars > s.capacity ? s.capacity : s.ion + bars;
+        s.ionTimer = kIonTime;
+        if (s.id == data::SYS_CLOAKING) s.active = 0;
+    }
+}
+
+void Ship::stunRoom(int roomId, float seconds) {
+    for (Crew& c : crew_)
+        if (c.alive && c.room == roomId && !c.traits.drone) {
+            c.stun = fmaxf(c.stun, seconds);
+            c.fighting = c.working = false;
+        }
+}
+
+int Ship::takeHit(int roomId, const data::WeaponBlueprint& w, int damageOverride) {
+    int dmg = damageOverride >= 0 ? damageOverride : w.damage;
+    int hullDmg = dmg;
+    if (w.hullBust && !systemInRoom(roomId)) hullDmg *= 2;
+    hull_ -= hullDmg;
     if (hull_ < 0) hull_ = 0;
-    int sysDmg = w.sysDamage >= 0 ? w.sysDamage : w.damage;
-    if (sysDmg > 0) damageSystemInRoom(roomId, sysDmg);
-    int pers = w.persDamage >= 0 ? w.persDamage : w.damage;
-    if (pers > 0) damageCrewInRoom(roomId, kCrewDamagePerHit * float(pers));
+    int sysDmg = dmg + w.sysDamage;
+    if (sysDmg != 0) damageSystemInRoom(roomId, sysDmg);
+    int pers = dmg + w.persDamage;
+    if (pers != 0) damageCrewInRoom(roomId, kCrewDamagePerPoint * float(pers));
+    ionize(roomId, w.ion);
+    if (w.stun > 0) stunRoom(roomId, w.stun);
+    else if (w.stunChance > 0 && rng_.below(10) < uint32_t(w.stunChance)) stunRoom(roomId, kDefaultStun);
     if (w.fireChance > 0 && rng_.below(10) < uint32_t(w.fireChance)) startFire(roomId);
     if (w.breachChance > 0 && rng_.below(10) < uint32_t(w.breachChance)) breachRoom(roomId);
+    return hullDmg;
 }
 
 int Ship::randomSystemRoom() {
-    std::vector<int> rooms;
-    for (const SystemState& s : systems_) rooms.push_back(s.room);
-    if (rooms.empty()) return layout_.roomCount ? layout_.rooms[0].id : -1;
-    return rooms[rng_.below(uint32_t(rooms.size()))];
+    int rooms[data::SYS_COUNT], n = 0;
+    for (const SystemState& s : systems_)
+        if (n < data::SYS_COUNT) rooms[n++] = s.room;
+    if (n == 0) return layout_.roomCount ? layout_.rooms[0].id : -1;
+    return rooms[rng_.below(uint32_t(n))];
+}
+
+int Ship::randomRoom() {
+    if (!layout_.roomCount) return -1;
+    return layout_.rooms[rng_.below(uint32_t(layout_.roomCount))].id;
+}
+
+// ---------------------------------------------------------------------------
+// Boarding / crew fights
+
+Crew Ship::removeCrew(int i) {
+    Crew c = crew_[size_t(i)];
+    crew_.erase(crew_.begin() + i);
+    return c;
+}
+
+int Ship::addCrew(Crew c, int roomId) {
+    const data::Room* r = layout_.room(roomId);
+    for (int pass = 0; pass < 2; ++pass) {
+        for (int ri = 0; ri < layout_.roomCount; ++ri) {
+            const data::Room& rr = pass == 0 && r ? *r : layout_.rooms[ri];
+            for (int slot = 0; slot < rr.w * rr.h; ++slot) {
+                int tx = rr.x + slot % rr.w, ty = rr.y + slot / rr.w;
+                if (tileReserved(tx, ty, -1)) continue;
+                c.tileX = c.destX = tx;
+                c.tileY = c.destY = ty;
+                c.x = (tx + 0.5f) * T;
+                c.y = (ty + 0.5f) * T;
+                c.room = rr.id;
+                c.moving = c.working = c.manning = c.fighting = false;
+                c.pathLen = c.pathPos = 0;
+                c.workX = c.workY = -1;
+                if (!hostile(c)) c.stationRoom = rr.id;
+                crew_.push_back(c);
+                updateManning(crew_.back());
+                return int(crew_.size()) - 1;
+            }
+            if (pass == 0) break;
+        }
+    }
+    return -1;
+}
+
+int Ship::intruderCount() const {
+    int n = 0;
+    for (const Crew& c : crew_) n += c.alive && hostile(c);
+    return n;
+}
+
+int Ship::nativeCount() const {
+    int n = 0;
+    for (const Crew& c : crew_) n += c.alive && !hostile(c) && !c.traits.drone;
+    return n;
+}
+
+int Ship::teleporterRoom() const {
+    const SystemState* s = system(data::SYS_TELEPORTER);
+    return s ? s->room : -1;
+}
+
+bool Ship::hostileInRoom(int roomId, int owner) const {
+    for (const Crew& c : crew_)
+        if (c.alive && c.room == roomId && c.owner != owner) return true;
+    return false;
+}
+
+void Ship::tickFights(float dt) {
+    // Crew standing in a room with hostile crew fight the first hostile there. UNVERIFIED rates.
+    for (size_t i = 0; i < crew_.size(); ++i) {
+        Crew& c = crew_[i];
+        c.fighting = false;
+        if (!c.alive || c.stun > 0 || c.moving) continue;
+        Crew* target = nullptr;
+        for (Crew& o : crew_)
+            if (o.alive && o.owner != c.owner && o.room == c.room) {
+                target = &o;
+                break;
+            }
+        if (!target) continue;
+        c.fighting = true;
+        c.working = false;
+        c.manning = false;
+        if (fabsf(target->x - c.x) > fabsf(target->y - c.y)) c.facing = target->x > c.x ? Facing::Right : Facing::Left;
+        else if (target->y != c.y) c.facing = target->y > c.y ? Facing::Down : Facing::Up;
+        target->hp -= kCrewDps * c.traits.fightMul * dt;
+    }
+}
+
+void Ship::tickIntruders(float dt) {
+    for (int i = 0; i < int(crew_.size()); ++i) {
+        Crew& c = crew_[size_t(i)];
+        if (!c.alive || !hostile(c) || c.stun > 0 || c.moving || c.fighting) continue;
+        // Sabotage the system in this room while no defenders are present.
+        SystemState* here = nullptr;
+        for (SystemState& s : systems_)
+            if (s.room == c.room && s.damage < s.capacity) here = &s;
+        if (here) {
+            here->damageAcc += kSabotage * c.traits.fightMul * dt;
+            while (here->damageAcc >= 1.0f && here->damage < here->capacity) {
+                here->damageAcc -= 1.0f;
+                damageSystemInRoom(c.room, 1);
+            }
+            continue;
+        }
+        // Walk to the nearest room with an intact system (by room-center distance).
+        float cx = c.x, cy = c.y, best = 1e9f;
+        int bestRoom = -1;
+        for (const SystemState& s : systems_) {
+            if (s.damage >= s.capacity) continue;
+            float rx, ry;
+            if (!roomCenterPx(s.room, rx, ry)) continue;
+            float d = fabsf(rx - cx) + fabsf(ry - cy);
+            if (d < best) {
+                best = d;
+                bestRoom = s.room;
+            }
+        }
+        if (bestRoom >= 0 && bestRoom != c.room) moveCrew(i, bestRoom);
+    }
+}
+
+void Ship::tickInternalDrones(float dt) {
+    for (DroneState& d : drones_) {
+        if (!d.deployed || !d.powered) continue;
+        const SystemState* ds = system(data::SYS_DRONES);
+        if (ds && ds->hacked > 0) continue;
+        switch (d.bp->kind) {
+            case data::DroneType::ShipRepair:
+                if (hull_ >= hullMax_) break;
+                d.timer += dt;
+                if (d.timer >= kHullRepairInterval) {
+                    d.timer = 0;
+                    repairHull(1);
+                    if (++d.uses >= kHullRepairMax) {  // used up
+                        d.deployed = false;
+                        bool f = d.powered;
+                        setSlotPowered(data::SYS_DRONES, d.bp->power, f, false);
+                        d.powered = f;
+                    }
+                }
+                break;
+            case data::DroneType::Repair: {
+                // Fix the first damaged system (or breach) found; works like one engi.
+                if (d.room >= 0) {
+                    const SystemState* s = systemInRoom(d.room);
+                    if (!s || s->damage <= 0) d.room = -1;
+                }
+                if (d.room < 0)
+                    for (const SystemState& s : systems_)
+                        if (s.damage > 0) { d.room = s.room; break; }
+                if (d.room < 0) break;
+                for (SystemState& s : systems_)
+                    if (s.room == d.room && s.damage > 0) {
+                        s.repairProgress += kSysRepair * 2.0f * dt;
+                        if (s.repairProgress >= 1.0f) {
+                            s.repairProgress = 0;
+                            --s.damage;
+                        }
+                    }
+                break;
+            }
+            case data::DroneType::Battle: {
+                if (d.room < 0 || !hostileInRoom(d.room, side_)) {
+                    d.room = -1;
+                    for (const Crew& c : crew_)
+                        if (c.alive && hostile(c)) { d.room = c.room; break; }
+                }
+                if (d.room >= 0) damageCrewInRoom(d.room, kCrewDps * 1.5f * dt, true);
+                break;
+            }
+            case data::DroneType::Shield:
+                if (superShield_ >= superShieldMax_) break;
+                d.timer += dt;
+                if (d.timer >= (d.bp->cooldown > 1 ? d.bp->cooldown : 15.0f)) {
+                    d.timer = 0;
+                    ++superShield_;
+                }
+                break;
+            default: break;  // space drones: Battle
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -512,14 +991,17 @@ void Ship::breachRoom(int roomId) {
 void Ship::damageSystemInRoom(int roomId, int bars) {
     for (SystemState& s : systems_) {
         if (s.room != roomId) continue;
-        s.damage = s.damage + bars > s.capacity ? s.capacity : s.damage + bars;
+        int d = s.damage + bars;
+        s.damage = d > s.capacity ? s.capacity : d < 0 ? 0 : d;
         if (s.power > s.usable()) s.power = s.usable();  // damage removes power first
+        if (s.damage >= s.capacity && s.id == data::SYS_CLOAKING) s.active = 0;
     }
 }
 
 void Ship::tickOxygen(float dt) {
     const SystemState* o2 = system(data::SYS_OXYGEN);
     float refill = o2 && o2->power > 0 ? kO2RefillPerBar * float(o2->power) : -kO2Leak;
+    if (o2 && o2->hacked > 0) refill = -kO2Leak * 3.0f;
     for (int i = 0; i < layout_.roomCount; ++i) {
         const data::Room& r = layout_.rooms[i];
         float d = refill;
@@ -579,7 +1061,7 @@ void Ship::tickFire(float dt) {
     fireSpreadAcc_ += dt;
     if (fireSpreadAcc_ < 1.0f) return;
     fireSpreadAcc_ -= 1.0f;
-    std::vector<int> ignite;
+    int ignite[64], ni = 0;
     for (int ty = gy0_; ty < gy0_ + gh_; ++ty)
         for (int tx = gx0_; tx < gx0_ + gw_; ++tx) {
             const TileState* t = tileMut(tx, ty);
@@ -594,11 +1076,12 @@ void Ship::tickFire(float dt) {
                     if (d < 0 || !doors_[size_t(d)].open()) continue;
                 }
                 if (roomOxygen(nr) < kFireNeedsO2) continue;
-                if (rng_.below(1000) < uint32_t(kFireSpreadChance * 1000)) ignite.push_back((ny - gy0_) * gw_ + (nx - gx0_));
+                if (rng_.below(1000) < uint32_t(kFireSpreadChance * 1000) && ni < 64)
+                    ignite[ni++] = (ny - gy0_) * gw_ + (nx - gx0_);
             }
         }
-    for (int idx : ignite)
-        if (tiles_[size_t(idx)].fire <= 0) tiles_[size_t(idx)].fire = 20;
+    for (int k = 0; k < ni; ++k)
+        if (tiles_[size_t(ignite[k])].fire <= 0) tiles_[size_t(ignite[k])].fire = 20;
 }
 
 bool Ship::walkTo(Crew& c, int tx, int ty) {
@@ -622,7 +1105,7 @@ void Ship::tickJobs(float dt) {
     // Idle crew handle hazards in their own room: fire first, then breaches, then system
     // repair; afterwards they walk back to their assigned tile. (FTL-like priority, UNVERIFIED)
     for (Crew& c : crew_) {
-        if (!c.alive) continue;
+        if (!c.alive || hostile(c) || c.traits.drone || c.stun > 0 || c.fighting) continue;
         if (c.moving && !c.working) continue;  // player-ordered walk: don't interrupt
         const data::Room* r = layout_.room(c.room);
         if (!r) continue;
@@ -660,6 +1143,8 @@ void Ship::tickJobs(float dt) {
                 c.workX = c.workY = -1;
                 if (c.tileX != c.destX || c.tileY != c.destY) walkTo(c, c.destX, c.destY);
                 else updateManning(c);
+            } else if (!c.moving && !c.manning) {
+                updateManning(c);  // e.g. after a fight ended
             }
             continue;
         }
@@ -687,18 +1172,23 @@ void Ship::tickJobs(float dt) {
 
 void Ship::tickCrewHazards(float dt) {
     const SystemState* med = system(data::SYS_MEDBAY);
+    if (!med) med = system(data::SYS_CLONEBAY);  // clonebay heals a little too (UNVERIFIED)
     for (Crew& c : crew_) {
         if (!c.alive) continue;
         float o2 = roomOxygen(c.room);
         if (c.traits.needsO2 && o2 < kSuffocateBelow) c.hp -= kSuffocateDps * dt;
         const TileState* t = tileMut(c.tileX, c.tileY);
         if (t && t->fire > 0 && !c.traits.fireImmune) c.hp -= kFireDps * dt;
-        if (med && med->power > 0 && c.room == med->room) c.hp += kMedbayHealPerBar * float(med->power) * dt;
+        if (med && med->power > 0 && c.room == med->room && !c.traits.drone) {
+            float heal = kMedbayHealPerBar * float(med->power) * dt * (med->id == data::SYS_CLONEBAY ? 0.25f : 1.0f);
+            if (med->hacked > 0) c.hp -= heal;  // hacked medbay hurts
+            else if (!hostile(c)) c.hp += heal;
+        }
         if (c.hp > c.traits.maxHp) c.hp = c.traits.maxHp;
         if (c.hp <= 0) {
             c.hp = 0;
             c.alive = false;
-            c.moving = c.working = c.manning = false;
+            c.moving = c.working = c.manning = c.fighting = false;
             c.destX = c.destY = -9999;  // free reservation
         }
     }

@@ -57,6 +57,11 @@ public:
 
     // World-space bounding box of hull image (for framing).
     void bounds(float& x0, float& y0, float& x1, float& y1) const;
+    // Ship grid px (sim coordinates) -> world.
+    float gridToWorldX(float gx) const { return gridX() + gx; }
+    float gridToWorldY(float gy) const { return gridY() + gy; }
+    // Draw a sim-space texture (e.g. drones) centered at world point.
+    void drawCentered(const gfx::Texture* t, const View& v, float wx, float wy, uint32_t tint = 0xFFFFFFFF) const;
 
     const data::ShipLayout& layout() const { return layout_; }
     const data::ShipBlueprint* blueprint() const { return bp_; }

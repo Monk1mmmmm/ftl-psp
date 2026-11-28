@@ -44,6 +44,7 @@ bool ShipView::load(const core::Pak& pak, const data::AnimDb& anims, const data:
     doorSheet_ = tc.get("img/effects/door_sheet.png");
     snprintf(path, sizeof path, "img/ship/%s_shields1.png", bp.img.c_str());
     shields_ = tc.get(path);
+    if (!shields_ && bp.name.compare(0, 12, "PLAYER_SHIP_") != 0) shields_ = tc.get("img/ship/enemy_shields.png");
 
     // Weapons: blueprint weaponList order -> mount index.
     for (size_t i = 0; i < bp.weapons.size() && int(i) < layout_.mountCount; ++i) {
@@ -199,7 +200,7 @@ void ShipView::addTargets(const View& v, const Ship& ship, ui::TargetSet& ts) co
     }
     for (int i = 0; i < ship.crewCount(); ++i) {
         const Crew& c = ship.crew(i);
-        if (!c.alive) continue;
+        if (!c.alive || ship.hostile(c)) continue;
         ui::Target t;
         t.kind = ui::TargetKind::Crew;
         t.id = i;
@@ -248,6 +249,13 @@ void ShipView::bounds(float& x0, float& y0, float& x1, float& y1) const {
     y0 = gridY() + layout_.imgY;
     x1 = x0 + (hull_ ? hull_->origW : layout_.imgW);
     y1 = y0 + (hull_ ? hull_->origH : layout_.imgH);
+}
+
+void ShipView::drawCentered(const gfx::Texture* t, const View& v, float wx, float wy, uint32_t tint) const {
+    if (!t) return;
+    float w = t->origW * v.scale, h = t->origH * v.scale;
+    plat::Sprite s{floorf(v.sx(wx) - w / 2 + 0.5f), floorf(v.sy(wy) - h / 2 + 0.5f), w, h, 0, 0, float(t->w), float(t->h), tint};
+    plat::drawSprites(t->handle, &s, 1, true);
 }
 
 void ShipView::drawTex(const gfx::Texture* t, const View& v, float wx, float wy, uint32_t tint) const {
@@ -412,16 +420,20 @@ void ShipView::draw(const View& v, gfx::QuadBatch& qb, const Ship& ship) const {
         const Crew& c = ship.crew(i);
         if (!c.alive) continue;
         const RaceGfx* rg = race(c.race);
-        const AnimRef& a = rg->anim[(c.manning || (c.working && !c.moving)) ? 1 : 0][int(c.facing)];
+        const bool busy = c.manning || c.fighting || (c.working && !c.moving);
+        const AnimRef& a = rg->anim[busy ? 1 : 0][int(c.facing)];
         if (!a.tex) continue;
-        int frame = (c.moving || c.manning || c.working) ? int(c.animTime / a.time * a.len) % a.len : 0;
+        int frame = (c.moving || busy) && c.stun <= 0 ? int(c.animTime / a.time * a.len) % a.len : 0;
         // Anim desc y counts rows from the BOTTOM of the sheet (docs/formats/animations.md).
         int col = a.x + frame, row = a.rows - 1 - a.y;
         float fu = float(a.tex->w) / a.cols, fv = float(a.tex->h) / a.rows;
         float w = fu * k, h = fv * k;
         float cx = v.sx(gx + c.x), cy = v.sy(gy + c.y);
+        // Boarders: enemy crew on our ship tinted red, our crew on the enemy ship tinted green.
+        uint32_t tint = !ship.hostile(c) ? 0xFFFFFFFF : c.owner == 0 ? rgba(150, 255, 150) : rgba(255, 140, 140);
+        if (c.stun > 0) tint = rgba(170, 170, 255);
         plat::Sprite s{floorf(cx - w / 2 + 0.5f), floorf(cy - h / 2 + 0.5f), w, h, col * fu, row * fv,
-                       (col + 1) * fu, (row + 1) * fv, 0xFFFFFFFF};
+                       (col + 1) * fu, (row + 1) * fv, tint};
         plat::drawSprites(a.tex->handle, &s, 1, false);
         if (c.hp < c.traits.maxHp) {  // health bar above head
             int bw = int(w) - 2, bx = int(floorf(cx - bw / 2.0f)), by = int(floorf(cy - h / 2 - 2));
@@ -437,6 +449,16 @@ void ShipView::draw(const View& v, gfx::QuadBatch& qb, const Ship& ship) const {
             qb.rect(x, y, 1, s2, g);
             qb.rect(x + s2 - 1, y, 1, s2, g);
         }
+    }
+    // Internal drones (repair / anti-personnel): small marker in their room (art TODO).
+    for (const DroneState& d : ship.drones()) {
+        if (!d.deployed || !d.powered || d.room < 0) continue;
+        const data::Room* r = layout_.room(d.room);
+        if (!r) continue;
+        int x = int(v.sx(gx + (r->x + r->w * 0.5f) * data::kTile)), y = int(v.sy(gy + (r->y + r->h * 0.5f) * data::kTile));
+        uint32_t c = d.bp->kind == data::DroneType::Battle ? rgba(255, 120, 60) : rgba(120, 220, 255);
+        qb.rect(x - 3, y - 3, 6, 6, rgba(0, 0, 0, 200));
+        qb.rect(x - 2, y - 2, 4, 4, c);
     }
     qb.flush();
 

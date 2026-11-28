@@ -25,9 +25,9 @@ Implementation: `src/ui/hybrid_input.cpp` → `ui::Cmd` commands (game logic nev
 ## R held — weapons & drones
 | Button | Action |
 |---|---|
-| R + ✕ ○ □ △ | Weapon 1–4 (power on/off; then ✕ on an enemy room to target) |
-| R + ↑ → ↓ | Drone 1–3 |
-| R + ← | Autofire toggle |
+| R + ✕ ○ □ △ | Weapon 1–4: unpowered → power + aim; aiming → power off; powered → aim. ✕ on an enemy room sets the target. Beams: ✕ start room, then ✕ the room to sweep toward |
+| R + ↑ → ↓ | Drone 1–3 power on/off (first deploy costs a drone part) |
+| R + ← | Autofire toggle (off: a target is used for one volley) |
 | R + Start | Zoom toggle |
 
 ## L + R held — ship actions
@@ -36,8 +36,13 @@ Implementation: `src/ui/hybrid_input.cpp` → `ui::Cmd` commands (game logic nev
 | ✕ | FTL jump / star map |
 | □ / ○ | Open all doors / close all doors |
 | △ | Return crew to stations |
-| ↑ ↓ ← → | Cloak / teleport send / hack / mind control |
+| ↑ | Cloak (when charged) |
+| ↓ | Teleporter: crew in the teleporter room → aim, ✕ on enemy room sends them; nobody in the room → recall boarders |
+| ← | Hacking: no drone yet → aim, ✕ on an enemy system room launches it; drone attached → hack pulse |
+| → | Mind control (not implemented yet) |
 | Start | Battery |
+
+Aiming (any of the above) puts the cursor in enemy-room mode: D-pad jumps between enemy rooms, ○ cancels.
 
 ## Select held — system power
 | Button | Action |

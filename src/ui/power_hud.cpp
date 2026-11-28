@@ -67,9 +67,16 @@ void PowerHud::draw(const game::Ship& ship, gfx::TextureCache& tc, gfx::QuadBatc
             int h = kIcon + 4 + s->capacity * (kBarH + kBarGap);
             qb.rect(x - 2, kBaseY - h - 2, kIcon + 4, h + 4, rgba(120, 200, 255, 70));
         }
+        if (s->hacked > 0 || s->hackAttached) {
+            int h = kIcon + 4 + s->capacity * (kBarH + kBarGap);
+            qb.rect(x - 2, kBaseY - h - 2, kIcon + 4, h + 4, rgba(200, 80, 255, s->hacked > 0 ? 110 : 45));
+        }
         for (int b = 0; b < s->capacity; ++b) {
             int y = kBaseY - kIcon - 2 - (b + 1) * (kBarH + kBarGap);
-            uint32_t col = b >= s->capacity - s->damage ? dmg : b < s->power ? (s->subsystem ? sub : on) : off;
+            // top bars: damaged (red), then ionized (blue outline); below: powered / unpowered.
+            uint32_t col = b >= s->capacity - s->damage ? dmg
+                         : b >= s->capacity - s->damage - s->ion ? rgba(70, 120, 255)
+                         : b < s->power ? (s->subsystem ? sub : on) : off;
             int bx = x + (kIcon - kBarW) / 2;
             qb.rect(bx - 1, y - 1, kBarW + 2, kBarH + 2, rim);
             qb.rect(bx, y, kBarW, kBarH, col);

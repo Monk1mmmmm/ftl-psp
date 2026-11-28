@@ -86,16 +86,21 @@ void Blueprints::parseShip(const core::XmlNode* n) {
     for (const core::XmlNode* c = n->first("crewCount"); c; c = c->nextNamed("crewCount")) {
         int amount = c->attrInt("amount");
         const char* cls = c->attr("class", "human");
+        b.crewMax += c->attrInt("max", amount);
         b.crewCount += amount;
         if (b.crewClass.empty()) b.crewClass = cls;
         for (int i = 0; i < amount; ++i) b.crewClasses.push_back(cls);
     }
     if (const core::XmlNode* wl = n->first("weaponList")) {
         b.missiles = wl->attrInt("missiles");
+        b.weaponLoad = str(wl->attr("load"));
+        b.weaponCount = wl->attrInt("count");
         for (const core::XmlNode* w = wl->first("weapon"); w; w = w->nextNamed("weapon")) b.weapons.push_back(str(w->attr("name")));
     }
     if (const core::XmlNode* dl = n->first("droneList")) {
         b.droneParts = dl->attrInt("drones");
+        b.droneLoad = str(dl->attr("load"));
+        b.droneCount = dl->attrInt("count");
         for (const core::XmlNode* d = dl->first("drone"); d; d = d->nextNamed("drone")) b.drones.push_back(str(d->attr("name")));
     }
     for (const core::XmlNode* a = n->first("aug"); a; a = a->nextNamed("aug")) b.augments.push_back(str(a->attr("name")));
@@ -105,46 +110,133 @@ void Blueprints::parseShip(const core::XmlNode* n) {
     ships_[b.name] = std::move(b);
 }
 
+void Blueprints::parseWeapon(const core::XmlNode* n) {
+    WeaponBlueprint w;
+    w.name = str(n->attr("name"));
+    if (w.name.empty()) return;
+    w.type = str(n->childText("type"));
+    w.weaponArt = str(n->childText("weaponArt"));
+    w.kind = w.type == "LASER" ? WeaponType::Laser : w.type == "MISSILES" ? WeaponType::Missile
+           : w.type == "BOMB" ? WeaponType::Bomb : w.type == "BEAM" ? WeaponType::Beam
+           : w.type == "BURST" ? WeaponType::Burst : WeaponType::Unknown;
+    if (const core::XmlNode* t = n->first("title")) {
+        w.titleId = str(t->attr("id"));
+        w.title = str(t->text);
+    }
+    if (const core::XmlNode* t = n->first("short")) {
+        w.shortId = str(t->attr("id"));
+        w.shortText = str(t->text);
+    }
+    w.image = str(n->childText("image"));
+    w.damage = n->childInt("damage");
+    w.shots = n->childInt("shots", 1);
+    w.sp = n->childInt("sp");
+    w.ion = n->childInt("ion");
+    w.sysDamage = n->childInt("sysDamage");
+    w.persDamage = n->childInt("persDamage");
+    w.fireChance = n->childInt("fireChance");
+    w.breachChance = n->childInt("breachChance");
+    w.stunChance = n->childInt("stunChance");
+    if (const char* s = n->childText("stun")) w.stun = float(atof(s));
+    if (const char* cd = n->childText("cooldown")) w.cooldown = float(atof(cd));
+    w.power = n->childInt("power", 1);
+    w.missiles = n->childInt("missiles");
+    w.length = n->childInt("length");
+    if (const char* sp = n->childText("speed")) w.speed = float(atof(sp));
+    w.radius = n->childInt("radius");
+    if (const core::XmlNode* pl = n->first("projectiles"))
+        for (const core::XmlNode* p = pl->first("projectile"); p; p = p->nextNamed("projectile")) {
+            const char* fake = p->attr("fake", "false");
+            if (strcmp(fake, "true") == 0) continue;
+            w.burstProjectiles += p->attrInt("count", 1);
+            if (w.burstImage.empty()) w.burstImage = str(p->text);
+        }
+    w.chargeLevels = n->childInt("chargeLevels");
+    if (const core::XmlNode* b = n->first("boost")) {
+        const char* t = b->childText("type");
+        if (t && strcmp(t, "cooldown") == 0) {
+            if (const char* a = b->childText("amount")) w.boostAmount = float(atof(a));
+            w.boostCount = b->childInt("count");
+        }
+    }
+    w.hullBust = n->childInt("hullBust") != 0;
+    w.lockdown = n->childInt("lockdown") != 0;
+    w.droneTargetable = n->childInt("drone_targetable") != 0;
+    if (w.image.empty() && !w.burstImage.empty()) w.image = w.burstImage;
+    weapons_[w.name] = w;
+}
+
+void Blueprints::parseDrone(const core::XmlNode* n) {
+    DroneBlueprint d;
+    d.name = str(n->attr("name"));
+    if (d.name.empty()) return;
+    d.typeName = str(n->childText("type"));
+    const std::string& t = d.typeName;
+    d.kind = t == "COMBAT" ? DroneType::Combat : t == "DEFENSE" ? DroneType::Defense : t == "SHIELD" ? DroneType::Shield
+           : t == "SHIP_REPAIR" ? DroneType::ShipRepair : t == "REPAIR" ? DroneType::Repair
+           : t == "BATTLE" ? DroneType::Battle : t == "BOARDER" ? DroneType::Boarder
+           : t == "HACKING" ? DroneType::Hacking : DroneType::Unknown;
+    if (const core::XmlNode* x = n->first("title")) {
+        d.titleId = str(x->attr("id"));
+        if (d.titleId.empty()) d.shortText = str(x->text);
+    }
+    if (const core::XmlNode* x = n->first("short")) {
+        d.shortId = str(x->attr("id"));
+        if (x->text && *x->text) d.shortText = str(x->text);
+    }
+    d.droneImage = str(n->childText("droneImage"));
+    d.weapon = str(n->childText("weaponBlueprint"));
+    d.target = str(n->childText("target", "MISSILES"));
+    d.power = n->childInt("power", 1);
+    d.level = n->childInt("level");
+    if (const char* c = n->childText("cooldown")) d.cooldown = float(atof(c)) / 1000.0f;
+    if (const char* s = n->childText("speed")) d.speed = float(atof(s));
+    drones_[d.name] = d;
+}
+
+const std::vector<std::string>* Blueprints::list(const char* name) const {
+    auto it = lists_.find(name);
+    return it == lists_.end() ? nullptr : &it->second;
+}
+
+const DroneBlueprint* Blueprints::drone(const char* name) const {
+    auto it = drones_.find(name);
+    return it == drones_.end() ? nullptr : &it->second;
+}
+
+float Blueprints::augValue(const char* name) const {
+    auto it = augs_.find(name);
+    return it == augs_.end() ? 0.0f : it->second;
+}
+
 bool Blueprints::load(const core::Pak& pak) {
     for (const char* f : kFiles) {
         core::XmlDoc doc;
         if (!doc.load(pak, f)) continue;
         const core::XmlNode* r = doc.ftl();
         for (const core::XmlNode* n = r->first("shipBlueprint"); n; n = n->nextNamed("shipBlueprint")) parseShip(n);
-        for (const core::XmlNode* n = r->first("weaponBlueprint"); n; n = n->nextNamed("weaponBlueprint")) {
-            WeaponBlueprint w;
-            w.name = str(n->attr("name"));
-            w.type = str(n->childText("type"));
-            w.weaponArt = str(n->childText("weaponArt"));
-            w.kind = w.type == "LASER" ? WeaponType::Laser : w.type == "MISSILES" ? WeaponType::Missile
-                   : w.type == "BOMB" ? WeaponType::Bomb : w.type == "BEAM" ? WeaponType::Beam
-                   : w.type == "BURST" ? WeaponType::Burst : WeaponType::Unknown;
-            if (const core::XmlNode* t = n->first("title")) w.titleId = str(t->attr("id"));
-            if (const core::XmlNode* t = n->first("short")) w.shortId = str(t->attr("id"));
-            w.image = str(n->childText("image"));
-            w.damage = n->childInt("damage");
-            w.shots = n->childInt("shots", 1);
-            w.sp = n->childInt("sp");
-            w.ion = n->childInt("ion");
-            w.sysDamage = n->childInt("sysDamage", -1);
-            w.persDamage = n->childInt("persDamage", -1);
-            w.fireChance = n->childInt("fireChance");
-            w.breachChance = n->childInt("breachChance");
-            w.stunChance = n->childInt("stunChance");
-            if (const char* cd = n->childText("cooldown")) w.cooldown = float(atof(cd));
-            w.power = n->childInt("power", 1);
-            w.missiles = n->childInt("missiles");
-            w.length = n->childInt("length");
-            if (const char* sp = n->childText("speed")) w.speed = float(atof(sp));
-            if (!w.name.empty()) weapons_[w.name] = w;
+        for (const core::XmlNode* n = r->first("weaponBlueprint"); n; n = n->nextNamed("weaponBlueprint")) parseWeapon(n);
+        for (const core::XmlNode* n = r->first("droneBlueprint"); n; n = n->nextNamed("droneBlueprint")) parseDrone(n);
+        for (const core::XmlNode* n = r->first("blueprintList"); n; n = n->nextNamed("blueprintList")) {
+            const char* nm = n->attr("name");
+            if (!nm) continue;
+            std::vector<std::string>& l = lists_[nm];
+            l.clear();  // later files override
+            for (const core::XmlNode* e = n->first("name"); e; e = e->nextNamed("name"))
+                if (e->text && *e->text) l.push_back(e->text);
+        }
+        for (const core::XmlNode* n = r->first("augBlueprint"); n; n = n->nextNamed("augBlueprint")) {
+            const char* nm = n->attr("name");
+            const char* v = n->childText("value");
+            if (nm) augs_[nm] = v ? float(atof(v)) : 0.0f;
         }
     }
     std::sort(playerShips_.begin(), playerShips_.end());
     for (const auto& kv : ships_)
         if (kv.first.compare(0, 12, "PLAYER_SHIP_") != 0 && !kv.second.layout.empty()) enemyShips_.push_back(kv.first);
     std::sort(enemyShips_.begin(), enemyShips_.end());
-    plat::log("blueprints: %u ships (%u player), %u weapons", unsigned(ships_.size()), unsigned(playerShips_.size()),
-              unsigned(weapons_.size()));
+    plat::log("blueprints: %u ships (%u player), %u weapons, %u drones", unsigned(ships_.size()),
+              unsigned(playerShips_.size()), unsigned(weapons_.size()), unsigned(drones_.size()));
     return !ships_.empty();
 }
 

@@ -9,6 +9,7 @@
 
 int g_fail = 0, g_pass = 0;
 void testSim();
+void testCombat();
 #define CHECK(cond)                                                       \
     do {                                                                  \
         if (cond) ++g_pass;                                               \
@@ -69,6 +70,7 @@ static void testXml() {
 int main() {
     testXml();
     testSim();
+    testCombat();
     testPcgReference();
     testRange();
     printf("%d passed, %d failed\n", g_pass, g_fail);

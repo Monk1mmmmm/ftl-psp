@@ -37,10 +37,33 @@ struct WeaponBlueprint {
     std::string name, type, weaponArt;
     WeaponType kind = WeaponType::Unknown;
     std::string titleId, shortId, image;  // image = projectile anim name
-    int damage = 0, shots = 1, sp = 0, ion = 0, sysDamage = -1, persDamage = -1;
+    std::string title, shortText;         // literal text (NOLOC blueprints)
+    // sysDamage / persDamage are ADDED to damage (negative heals); crew hp = 15 per point.
+    int damage = 0, shots = 1, sp = 0, ion = 0, sysDamage = 0, persDamage = 0;
     int fireChance = 0, breachChance = 0, stunChance = 0;  // x10 %
+    float stun = 0;            // stun seconds (0 = default)
     float cooldown = 10;
     int power = 1, missiles = 0, length = 0;
+    float speed = 0;
+    int radius = 0;            // flak spread (original px)
+    int burstProjectiles = 0;  // flak: real (non-fake) projectiles per shot
+    std::string burstImage;    // flak: first real projectile image
+    int chargeLevels = 0;      // AE charge weapons: volleys stored
+    float boostAmount = 0;     // chain weapons: cooldown reduction per volley
+    int boostCount = 0;        // max boosts
+    bool hullBust = false;     // double hull damage on rooms without systems
+    bool lockdown = false;
+    bool droneTargetable = false;
+};
+
+enum class DroneType : uint8_t { Combat, Defense, Shield, ShipRepair, Repair, Battle, Boarder, Hacking, Unknown };
+
+struct DroneBlueprint {
+    std::string name, typeName, shortId, titleId, shortText, droneImage, weapon;
+    DroneType kind = DroneType::Unknown;
+    std::string target;  // DEFENSE: "MISSILES" (default) / "LASERS" / "DRONES"
+    int power = 1, level = 0;
+    float cooldown = 1;  // seconds (XML is ms)
     float speed = 0;
 };
 
@@ -56,6 +79,10 @@ struct ShipBlueprint {
     std::vector<std::string> crewClasses;  // explicit <crewCount> entries expanded
     std::vector<std::string> weapons, drones, augments;
     int missiles = 0, droneParts = 0;
+    // Enemy blueprints: random loadout from a blueprintList (see game/enemy_gen.h).
+    std::string weaponLoad, droneLoad;
+    int weaponCount = 0, droneCount = 0;  // "count" attribute, 0 = not given
+    int crewMax = 0;
     const ShipSystemDef* system(SystemId id) const;
 };
 
@@ -65,6 +92,11 @@ public:
     bool load(const core::Pak& pak);
     const ShipBlueprint* ship(const char* name) const;
     const WeaponBlueprint* weapon(const char* name) const;
+    const DroneBlueprint* drone(const char* name) const;
+    // <blueprintList name=...> entries; nullptr if unknown.
+    const std::vector<std::string>* list(const char* name) const;
+    // Augment "value" (e.g. ENERGY_SHIELD = 2 layers); 0 if unknown.
+    float augValue(const char* name) const;
     // Player ship names in stable order (base game, then AE variants).
     const std::vector<std::string>& playerShips() const { return playerShips_; }
     // Non-player ship blueprints (enemies, bosses), sorted.
@@ -74,6 +106,11 @@ private:
     void parseShip(const core::XmlNode* n);
     std::unordered_map<std::string, ShipBlueprint> ships_;
     std::unordered_map<std::string, WeaponBlueprint> weapons_;
+    std::unordered_map<std::string, DroneBlueprint> drones_;
+    std::unordered_map<std::string, float> augs_;
+    std::unordered_map<std::string, std::vector<std::string>> lists_;
+    void parseWeapon(const core::XmlNode* n);
+    void parseDrone(const core::XmlNode* n);
     std::vector<std::string> playerShips_;
     std::vector<std::string> enemyShips_;
 };

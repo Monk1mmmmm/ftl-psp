@@ -5,6 +5,7 @@
 //   FTLPSP_SCALE=N         window scale (default 2)
 //   FTLPSP_DATA=dir/       where FTLPSP.PAK lives (default ./out/)
 //   FTLPSP_PRESS=f:mask,.. synthesize button presses: hold `mask` (plat::Button bits) during frame f
+//   SDL_VIDEODRIVER=dummy  headless (software renderer, straight-alpha fallback)
 #include <SDL.h>
 #include <fenv.h>
 #include <stdarg.h>
@@ -35,6 +36,11 @@ long g_frameLimit = -1;
 long g_frames = 0;
 const char* g_shotPath = nullptr;
 SDL_BlendMode g_premul;
+// Software renderer (e.g. SDL_VIDEODRIVER=dummy for headless screenshots) lacks custom blend
+// modes: fall back to straight alpha by un-premultiplying textures and colors.
+bool g_straight = false;
+
+uint8_t unpremul(uint8_t c, uint8_t a) { return a ? uint8_t(c * 255 / a > 255 ? 255 : c * 255 / a) : 0; }
 
 constexpr int kMaxTex = 2048;
 SDL_Texture* g_tex[kMaxTex];
@@ -82,11 +88,19 @@ void decodeTexture(const TexDesc& d, std::vector<uint8_t>& out) {
                     o[3] = expand((v >> 12) & 15, 4);
                 }
             }
+            if (g_straight)
+                for (int k = 0; k < 3; ++k) o[k] = unpremul(o[k], o[3]);
         }
 }
 
 void setColor(uint32_t abgr) {
-    SDL_SetRenderDrawColor(g_ren, abgr & 0xFF, (abgr >> 8) & 0xFF, (abgr >> 16) & 0xFF, abgr >> 24);
+    uint8_t r = abgr & 0xFF, g = (abgr >> 8) & 0xFF, b = (abgr >> 16) & 0xFF, a = abgr >> 24;
+    if (g_straight) {
+        r = unpremul(r, a);
+        g = unpremul(g, a);
+        b = unpremul(b, a);
+    }
+    SDL_SetRenderDrawColor(g_ren, r, g, b, a);
 }
 
 int8_t clampAxis(int v) {
@@ -142,8 +156,10 @@ bool init() {
     g_premul = SDL_ComposeCustomBlendMode(SDL_BLENDFACTOR_ONE, SDL_BLENDFACTOR_ONE_MINUS_SRC_ALPHA, SDL_BLENDOPERATION_ADD,
                                           SDL_BLENDFACTOR_ONE, SDL_BLENDFACTOR_ONE_MINUS_SRC_ALPHA, SDL_BLENDOPERATION_ADD);
     if (SDL_SetRenderDrawBlendMode(g_ren, g_premul) != 0) {
-        log("premultiplied blend unsupported by renderer: %s", SDL_GetError());
+        log("premultiplied blend unsupported by renderer (%s): straight-alpha fallback", SDL_GetError());
         SDL_SetRenderDrawBlendMode(g_ren, SDL_BLENDMODE_BLEND);
+        g_premul = SDL_BLENDMODE_BLEND;
+        g_straight = true;
     }
     // Mirror the PSP: its FPU traps on invalid ops / divide-by-zero. Enable after SDL init so
     // driver code is unaffected at startup. FTLPSP_FPE=0 disables.
@@ -290,8 +306,14 @@ void drawSprites(TexHandle t, const Sprite* s, int n, bool linear) {
     SDL_SetTextureScaleMode(tex, linear ? SDL_ScaleModeLinear : SDL_ScaleModeNearest);
     for (int i = 0; i < n; ++i) {
         const Sprite& sp = s[i];
-        SDL_SetTextureColorMod(tex, sp.abgr & 0xFF, (sp.abgr >> 8) & 0xFF, (sp.abgr >> 16) & 0xFF);
-        SDL_SetTextureAlphaMod(tex, sp.abgr >> 24);
+        uint8_t r = sp.abgr & 0xFF, g = (sp.abgr >> 8) & 0xFF, b = (sp.abgr >> 16) & 0xFF, a = sp.abgr >> 24;
+        if (g_straight) {
+            r = unpremul(r, a);
+            g = unpremul(g, a);
+            b = unpremul(b, a);
+        }
+        SDL_SetTextureColorMod(tex, r, g, b);
+        SDL_SetTextureAlphaMod(tex, a);
         SDL_Rect src{int(sp.u0), int(sp.v0), int(sp.u1 - sp.u0), int(sp.v1 - sp.v0)};
         if (!sp.rot && !sp.flipX) {
             SDL_FRect dst{sp.x, sp.y, sp.w, sp.h};

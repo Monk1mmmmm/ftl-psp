@@ -1,4 +1,6 @@
-// Ship simulation state (M4): crew movement/pathing, doors, power.
+// Ship simulation state: crew movement/pathing, doors, power (M4) and the per-ship half of
+// combat (M5): weapons/drones power and charge, shields, evasion, ion, hacking effects,
+// cloak, battery, intruders and crew fights.
 // Positions in ship-grid pixels (35 px tiles, origin = layout grid origin).
 // Rules and their sources: docs/mechanics/*.md (UNVERIFIED values marked there).
 #pragma once
@@ -23,29 +25,37 @@ struct RaceTraits {
     float repairMul = 1;   // repair / breach-fixing speed
     float fireMul = 1;     // fire fighting speed
     float moveMul = 1;
+    float fightMul = 1;    // melee damage
     bool fireImmune = false;
     bool needsO2 = true;
     bool drainsO2 = false;  // lanius
+    bool drone = false;     // boarding / internal drone: no O2, no healing
 };
 RaceTraits raceTraits(const std::string& race);
 
 struct Crew {
     std::string race;
     RaceTraits traits;
+    int uid = 0;            // unique per battle; survives moving between ships
+    int owner = 0;          // 0 = player side, 1 = enemy side (hostile if != ship side)
     float hp = 100;
     bool alive = true;
     bool working = false;  // fighting fire / fixing breach / repairing (plays type anim)
+    bool fighting = false; // melee with a hostile in the same room
     int workX = -1, workY = -1;  // tile of the current job
     float x = 0, y = 0;  // grid px, tile center when standing
     int room = -1;
     int tileX = 0, tileY = 0;  // current/last tile
     int destX = 0, destY = 0;  // reserved destination tile
+    int stationRoom = -1;      // AI: room to return to
     int16_t pathX[kMaxPath], pathY[kMaxPath];
     int pathLen = 0, pathPos = 0;
     Facing facing = Facing::Down;
     bool moving = false;
     bool manning = false;  // standing at a station of a powered-or-not system
+    float stun = 0;        // seconds stunned (no move/work/fight)
     float animTime = 0;
+    int droneSlot = -1;    // boarding drone: owner's drone slot
 };
 
 struct SystemState {
@@ -53,14 +63,25 @@ struct SystemState {
     int room = -1;
     int capacity = 0;  // installed bars (upgrade level)
     int power = 0;     // allocated bars
+    int want = 0;      // power the player/AI asked for (restored after damage/ion if possible)
     int damage = 0;    // damaged bars
+    int ion = 0;       // ionized bars (locked, unpowerable)
+    float ionTimer = 0;
     bool subsystem = false;  // pilot/sensors/doors/battery: powered by own capacity, not reactor
-    float damageAcc = 0;     // fractional damage from fire, converts to whole bars
+    float damageAcc = 0;     // fractional damage from fire/sabotage, converts to whole bars
     float repairProgress = 0;  // 0..1 toward fixing one damaged bar
-    bool manned = false;       // a crew member is at the station (bonuses applied in combat, M5)
+    bool manned = false;       // a crew member is at the station
     int stationSlot = -1;    // tile index in room for manning, -1 none
     Facing stationDir = Facing::Down;
-    int usable() const { return capacity - damage; }
+    float hacked = 0;        // >0: hack pulse active on this system (seconds left)
+    bool hackAttached = false;  // enemy hacking drone sits on this room
+    // Activated systems (cloak, teleporter, hacking, battery): readiness 0..1 and active time.
+    float charge = 0;
+    float active = 0;
+    int usable() const {
+        int u = capacity - damage - ion;
+        return u > 0 ? u : 0;
+    }
 };
 
 struct DoorState {
@@ -81,18 +102,45 @@ struct RoomState {
 struct WeaponState {
     const data::WeaponBlueprint* bp = nullptr;
     bool powered = false;
-    float charge = 0;       // seconds charged toward bp->cooldown
+    float charge = 0;       // seconds charged toward cooldown()
     int targetRoom = -1;    // room id on the opposing ship
-    bool autofire = false;
+    int targetRoom2 = -1;   // beams: room the beam sweeps toward
     int shotsLeft = 0;      // volley in progress
     float shotTimer = 0;
-    bool charged() const { return bp && charge >= bp->cooldown; }
+    int boost = 0;          // chain weapons: volleys fired in a row
+    int chargedLevels = 0;  // AE charge weapons: stored volleys
+    int volleyRoom = -1, volleyRoom2 = -1;  // target of the volley in progress
+    float cooldown() const {
+        if (!bp) return 1;
+        float c = bp->cooldown - bp->boostAmount * float(boost);
+        return c > 0.5f ? c : 0.5f;
+    }
+    bool charged() const {
+        if (!bp) return false;
+        if (bp->chargeLevels > 1) return chargedLevels >= bp->chargeLevels;
+        return charge >= cooldown();
+    }
+    // 0..1 for the HUD
+    float chargeFrac() const;
+};
+
+struct DroneState {
+    const data::DroneBlueprint* bp = nullptr;
+    bool powered = false;
+    bool deployed = false;  // alive in space / inside (costs a drone part to deploy)
+    float timer = 0;        // shot / repair / recharge timer
+    float angle = 0;        // orbit angle (space drones), render only
+    int room = -1;          // internal drones: current room
+    int uses = 0;           // hull repair drone: hull repaired so far
+    float flash = 0;        // render: recent shot
+    bool launched = false;  // boarder: launched toward the enemy this deployment
+    int crewUid = 0;        // boarder: uid of the landed drone "crew"
 };
 
 class Ship {
 public:
     bool init(const data::ShipBlueprint& bp, const data::ShipLayout& layout,
-              const data::Blueprints* bps = nullptr);  // bps needed for weapons
+              const data::Blueprints* bps = nullptr);  // bps needed for weapons/drones/augments
     void tick(float dt);
 
     // Commands
@@ -102,18 +150,39 @@ public:
     bool powerDown(data::SystemId id);
     void toggleDoor(int door);
     void setAllDoors(bool open);
+    void returnToStations();
     // Weapons (power is drawn from the weapons system, which draws from the reactor).
     bool setWeaponPowered(int i, bool on);
-    void setWeaponTarget(int i, int roomId) {
-        if (i >= 0 && i < int(weapons_.size())) weapons_[i].targetRoom = roomId;
+    void setWeaponTarget(int i, int roomId, int room2 = -1) {
+        if (i >= 0 && i < int(weapons_.size())) {
+            weapons_[i].targetRoom = roomId;
+            weapons_[i].targetRoom2 = room2;
+        }
     }
     void setAutofire(bool on) { autofire_ = on; }
     bool autofire() const { return autofire_; }
     std::vector<WeaponState>& weaponsMut() { return weapons_; }
     const std::vector<WeaponState>& weapons() const { return weapons_; }
+    // Drones (power from the drones system). Deploying needs a drone part unless already deployed.
+    bool setDronePowered(int i, bool on);
+    std::vector<DroneState>& dronesMut() { return drones_; }
+    const std::vector<DroneState>& drones() const { return drones_; }
+    int droneParts() const { return droneParts_; }
+    bool useDronePart() {
+        if (droneParts_ <= 0) return false;
+        --droneParts_;
+        return true;
+    }
+    // Activated systems. Return false if not installed / not ready.
+    bool activateCloak();
+    bool activateBattery();
+    bool cloaked() const;
+    bool systemReady(data::SystemId id) const;  // charge full and powered
+    void consumeCharge(data::SystemId id);
     // Combat stats
     int hull() const { return hull_; }
     int hullMax() const { return hullMax_; }
+    void repairHull(int n) { hull_ = hull_ + n > hullMax_ ? hullMax_ : hull_ + n; }
     int missiles() const { return missiles_; }
     bool useMissiles(int n) {
         if (missiles_ < n) return false;
@@ -126,33 +195,68 @@ public:
     bool popShield() {
         if (shieldLayers_ <= 0) return false;
         --shieldLayers_;
+        shieldCharge_ = 0;
         return true;
+    }
+    int superShield() const { return superShield_; }
+    int superShieldMax() const { return superShieldMax_; }
+    void setSuperShield(int v, int max) {
+        superShieldMax_ = max;
+        superShield_ = v < 0 ? 0 : v > max ? max : v;
     }
     int evasion() const;  // percent
     bool destroyed() const { return hull_ <= 0; }
-    // Applies a hit to a room (hull, system, crew, fire/breach rolls).
-    void takeHit(int roomId, const data::WeaponBlueprint& w);
-    void damageCrewInRoom(int roomId, float hp);
+    // Applies a projectile hit to a room (hull, system, crew, ion, stun, fire/breach rolls).
+    // hullDamage: false for beams after the first point of a room etc. Returns hull damage done.
+    int takeHit(int roomId, const data::WeaponBlueprint& w, int damageOverride = -1);
+    void damageCrewInRoom(int roomId, float hp, bool hostileOnly = false);
+    void ionize(int roomId, int bars);
+    void stunRoom(int roomId, float seconds);
     int randomSystemRoom();  // for AI targeting
+    int randomRoom();
+    core::Rng& rng() { return rng_; }
 
     // Hazards (combat / events / dev menu).
     void startFire(int roomId);    // ignites a random tile of the room
     void breachRoom(int roomId);   // breaches a random tile of the room
-    void damageSystemInRoom(int roomId, int bars = 1);
+    void damageSystemInRoom(int roomId, int bars = 1);  // negative = repair
+
+    // Boarding. side_ = which side this ship belongs to (0 player, 1 enemy).
+    void setSide(int s) { side_ = s; }
+    int side() const { return side_; }
+    // Set by the battle each tick: opponent is cloaked -> our weapons don't charge.
+    void setChargePaused(bool p) { chargePaused_ = p; }
+    bool automated() const { return automated_; }  // crewless AI ship: pilot/stations count as manned
+    // Removes crew i and returns it (indices of later crew shift down).
+    Crew removeCrew(int i);
+    // Places crew (usually an intruder) on a free tile of roomId (or any room). Returns index or -1.
+    int addCrew(Crew c, int roomId);
+    int intruderCount() const;   // living crew hostile to this ship
+    int nativeCount() const;     // living non-drone crew of this ship's side aboard
+    bool hostile(const Crew& c) const { return c.owner != side_; }
+    // Crew of `owner` currently in the teleporter room.
+    int teleporterRoom() const;
+
+    // Geometry helpers (grid px).
+    int roomAtPoint(float gx, float gy) const;
+    bool roomCenterPx(int roomId, float& gx, float& gy) const;
 
     // Queries
     const data::ShipLayout& layout() const { return layout_; }
     int crewCount() const { return int(crew_.size()); }
     const Crew& crew(int i) const { return crew_[i]; }
+    Crew& crewMut(int i) { return crew_[i]; }
     const std::vector<SystemState>& systems() const { return systems_; }
     const SystemState* system(data::SystemId id) const;
+    SystemState* systemMut(data::SystemId id);
     const SystemState* systemInRoom(int roomId) const;
     bool doorOpen(int door) const { return door >= 0 && door < int(doors_.size()) && doors_[door].open(); }
-    int reactorMax() const { return reactorMax_; }
+    int reactorMax() const { return reactorMax_ + batteryBonus(); }
     float roomOxygen(int roomId) const;
     const TileState* tile(int tx, int ty) const;  // nullptr outside rooms
     int livingCrew() const;
     int reactorFree() const;
+    int batteryBonus() const;
 
 private:
     int roomAt(int tx, int ty) const;
@@ -164,9 +268,15 @@ private:
     void tickFire(float dt);
     void tickCrewHazards(float dt);
     void tickJobs(float dt);
+    void tickFights(float dt);
+    void tickIntruders(float dt);
+    void tickSystemsState(float dt);
+    void tickInternalDrones(float dt);
+    void enforcePower();
     int roomIndex(int roomId) const;
     TileState* tileMut(int tx, int ty);
     bool walkTo(Crew& c, int tx, int ty);  // path within ship; no reservation change
+    bool hostileInRoom(int roomId, int side) const;
 
     data::ShipLayout layout_;
     std::vector<Crew> crew_;
@@ -181,11 +291,19 @@ private:
     core::Rng rng_{0x5eed};
     float fireSpreadAcc_ = 0;
     std::vector<WeaponState> weapons_;
+    std::vector<DroneState> drones_;
     bool autofire_ = false;
-    int hull_ = 0, hullMax_ = 0, missiles_ = 0;
+    int hull_ = 0, hullMax_ = 0, missiles_ = 0, droneParts_ = 0;
     int shieldLayers_ = 0;
     float shieldCharge_ = 0;
+    int superShield_ = 0, superShieldMax_ = 0;
+    int side_ = 0;
+    int nextUid_ = 1;
+    bool chargePaused_ = false;
+    bool automated_ = false;
+    float shieldDrain_ = 0;
     void tickCombatSystems(float dt);
+    bool setSlotPowered(data::SystemId sys, int need, bool& flag, bool on);
 };
 
 const char* facingName(Facing f);  // "down","up","left","right"

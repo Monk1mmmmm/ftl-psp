@@ -1,0 +1,237 @@
+// Combat tests on synthetic ships (no game data needed): shields, missiles, ion, beams, flak,
+// evasion, defense drones, boarding fights, hacking, battle determinism.
+#include <math.h>
+#include <stdio.h>
+
+#include "game/battle.h"
+
+extern int g_fail, g_pass;
+#define CCHECK(cond)                                                                                  \
+    do {                                                                                              \
+        if (cond) ++g_pass;                                                                           \
+        else { ++g_fail; fprintf(stderr, "%s:%d: CHECK(%s) failed\n", __FILE__, __LINE__, #cond); } \
+    } while (0)
+
+namespace {
+
+// Row of rooms: 0 shields(2x2) | 1 weapons(2x2) | 2 pilot(1x2) | 3 engines(1x2) | 4 hacking/teleporter (2x2)
+void makeShip(data::ShipBlueprint& bp, data::ShipLayout& L, int shieldPower, int enginePower) {
+    L = data::ShipLayout{};
+    L.rooms[L.roomCount++] = data::Room{0, 0, 0, 2, 2};
+    L.rooms[L.roomCount++] = data::Room{1, 2, 0, 2, 2};
+    L.rooms[L.roomCount++] = data::Room{2, 4, 0, 1, 2};
+    L.rooms[L.roomCount++] = data::Room{3, 5, 0, 1, 2};
+    L.rooms[L.roomCount++] = data::Room{4, 6, 0, 2, 2};
+    L.doors[L.doorCount++] = data::Door{2, 0, 0, 1, true};
+    L.doors[L.doorCount++] = data::Door{4, 0, 1, 2, true};
+    L.doors[L.doorCount++] = data::Door{5, 0, 2, 3, true};
+    L.doors[L.doorCount++] = data::Door{6, 0, 3, 4, true};
+    bp = data::ShipBlueprint{};
+    bp.name = "TEST";
+    bp.health = 20;
+    bp.maxPower = 20;
+    bp.missiles = 10;
+    bp.droneParts = 5;
+    auto add = [&](data::SystemId id, int room, int power) {
+        data::ShipSystemDef d;
+        d.id = id;
+        d.room = room;
+        d.power = power;
+        d.start = true;
+        bp.systems.push_back(d);
+    };
+    if (shieldPower) add(data::SYS_SHIELDS, 0, shieldPower);
+    add(data::SYS_WEAPONS, 1, 8);
+    add(data::SYS_PILOT, 2, 1);
+    add(data::SYS_ENGINES, 3, enginePower > 0 ? enginePower : 1);
+    add(data::SYS_DRONES, 4, 4);
+    bp.crewClasses = {"human", "human", "human"};
+    bp.crewCount = 3;
+}
+
+data::WeaponBlueprint weapon(data::WeaponType k, int dmg, float cd = 5) {
+    data::WeaponBlueprint w;
+    w.name = "W";
+    w.kind = k;
+    w.damage = dmg;
+    w.cooldown = cd;
+    w.power = 1;
+    w.missiles = k == data::WeaponType::Missile ? 1 : 0;
+    w.length = 120;
+    return w;
+}
+
+struct Fight {
+    data::ShipBlueprint bpA, bpB;
+    data::ShipLayout la, lb;
+    game::Ship a, b;
+    game::Battle battle;
+    void init(int shieldsB, int enginesB = 0, uint64_t seed = 1) {
+        makeShip(bpA, la, 2, 1);
+        makeShip(bpB, lb, shieldsB, enginesB);
+        a.setSide(0);
+        a.init(bpA, la);
+        b.setSide(1);
+        b.init(bpB, lb);
+        if (enginesB == 0) b.powerDown(data::SYS_ENGINES);  // 0 evasion: deterministic hits
+        a.powerDown(data::SYS_ENGINES);
+        battle.start(&a, &b, seed);
+        battle.setAi(0, false);
+        battle.setAi(1, false);
+    }
+    void run(float s) {
+        for (int i = 0; i < int(s * 60); ++i) {
+            a.tick(1.0f / 60);
+            b.tick(1.0f / 60);
+            battle.tick(1.0f / 60);
+        }
+    }
+    void addWeapon(game::Ship& s, const data::WeaponBlueprint* w) {
+        game::WeaponState ws;
+        ws.bp = w;
+        s.weaponsMut().push_back(ws);
+        s.setWeaponPowered(int(s.weapons().size()) - 1, true);
+    }
+};
+
+}  // namespace
+
+void testCombat() {
+    {  // shields absorb a laser and recharge; missiles bypass shields
+        static data::WeaponBlueprint laser = weapon(data::WeaponType::Laser, 1, 4);
+        static data::WeaponBlueprint missile = weapon(data::WeaponType::Missile, 2, 6);
+        Fight f;
+        f.init(2);
+        f.run(3);
+        CCHECK(f.b.shieldLayers() == 1);
+        f.addWeapon(f.a, &laser);
+        f.a.setAutofire(true);
+        f.a.setWeaponTarget(0, 1);
+        f.run(5.5f);
+        CCHECK(f.b.hull() == 20);  // absorbed
+        CCHECK(f.b.shieldLayers() == 0 || f.b.shieldCharge() > 0);
+        f.addWeapon(f.a, &missile);
+        f.a.setWeaponPowered(0, false);
+        f.a.setWeaponTarget(1, 1);
+        int m0 = f.a.missiles();
+        f.run(7.5f);
+        CCHECK(f.b.hull() == 18);
+        CCHECK(f.a.missiles() == m0 - 1);
+        CCHECK(f.b.system(data::SYS_WEAPONS)->damage == 2);
+    }
+    {  // ion on shields: pops a layer and ionizes the shield system
+        static data::WeaponBlueprint ion = weapon(data::WeaponType::Laser, 0, 4);
+        ion.ion = 1;
+        Fight f;
+        f.init(2);
+        f.run(3);
+        f.addWeapon(f.a, &ion);
+        f.a.setWeaponTarget(0, 1);
+        f.run(5.5f);
+        CCHECK(f.b.system(data::SYS_SHIELDS)->ion == 1);
+        CCHECK(f.b.shieldMax() == 0);
+        CCHECK(f.b.hull() == 20);
+        f.run(8);
+        CCHECK(f.b.system(data::SYS_SHIELDS)->ion == 0);  // wore off (no further shots: manual fire)
+    }
+    {  // beam: damage minus shield layers, once per room crossed
+        static data::WeaponBlueprint beam = weapon(data::WeaponType::Beam, 2, 4);
+        beam.length = 60;  // room centers 70 px apart: start in room 0, end inside room 1
+        Fight f;
+        f.init(2);
+        f.run(3);
+        f.addWeapon(f.a, &beam);
+        f.a.setWeaponTarget(0, 0, 1);  // sweep from shields room toward weapons room
+        f.run(7);
+        CCHECK(f.b.hull() == 20 - 2);  // two rooms x (2-1), shields fixed at first contact
+        CCHECK(f.b.system(data::SYS_SHIELDS)->damage == 1);  // beams damage systems, don't pop layers
+    }
+    {  // flak: several pieces per shot, each blocked separately
+        static data::WeaponBlueprint flak = weapon(data::WeaponType::Burst, 1, 4);
+        flak.burstProjectiles = 3;
+        flak.radius = 20;
+        Fight f;
+        f.init(0);
+        f.addWeapon(f.a, &flak);
+        f.a.setWeaponTarget(0, 1);
+        bool sawThree = false;
+        for (int i = 0; i < 6 * 60; ++i) {
+            f.run(1.0f / 60);
+            sawThree |= f.battle.projectiles().size() == 3;
+        }
+        CCHECK(sawThree);
+        CCHECK(f.b.hull() < 20);
+    }
+    {  // evasion table and pilot requirement
+        Fight f;
+        f.init(0, 2);
+        f.run(0.1f);
+        CCHECK(f.b.system(data::SYS_PILOT)->manned);
+        CCHECK(f.b.evasion() == 10 + 5 + 5);  // engines 2 = 10 %, manned pilot +5, manned engines +5
+        f.b.moveCrew(0, 4);  // pilot leaves; level-1 pilot has no autopilot
+        f.run(3);
+        CCHECK(f.b.evasion() == 0);
+    }
+    {  // defense drone shoots down a missile
+        static data::WeaponBlueprint missile = weapon(data::WeaponType::Missile, 3, 4);
+        static data::DroneBlueprint def;
+        def.name = "D";
+        def.kind = data::DroneType::Defense;
+        def.target = "MISSILES";
+        def.power = 2;
+        def.cooldown = 1;
+        Fight f;
+        f.init(0);
+        game::DroneState ds;
+        ds.bp = &def;
+        f.b.dronesMut().push_back(ds);
+        CCHECK(f.b.setDronePowered(0, true));
+        CCHECK(f.b.droneParts() == 4);
+        f.addWeapon(f.a, &missile);
+        f.a.setWeaponTarget(0, 1);
+        f.run(6);
+        CCHECK(f.b.hull() == 20);
+    }
+    {  // boarding: teleported crew fight natives; sabotage when alone
+        Fight f;
+        f.init(0);
+        game::Crew c = f.a.crew(0);
+        f.a.removeCrew(0);
+        int idx = f.b.addCrew(c, 4);
+        CCHECK(idx >= 0 && f.b.intruderCount() == 1);
+        f.run(25);
+        const game::SystemState* d = f.b.system(data::SYS_DRONES);
+        CCHECK(d->damage > 0);  // nobody defended the drone room
+        // natives sent to the intruder room win 3 vs 1
+        for (int i = 0; i < f.b.crewCount(); ++i)
+            if (!f.b.hostile(f.b.crew(i))) f.b.moveCrew(i, f.b.crew(idx).room);
+        f.run(40);
+        CCHECK(f.b.intruderCount() == 0);
+        CCHECK(f.b.nativeCount() >= 1);
+    }
+    {  // battle AI vs AI is deterministic and ends
+        static data::WeaponBlueprint laser = weapon(data::WeaponType::Laser, 1, 4);
+        static data::WeaponBlueprint missile = weapon(data::WeaponType::Missile, 2, 8);
+        int hullA[2], hullB[2];
+        game::Battle::Result res[2];
+        for (int k = 0; k < 2; ++k) {
+            Fight f;
+            f.init(2, 2, 42);
+            for (game::Ship* s : {&f.a, &f.b}) {
+                game::WeaponState w1, w2;
+                w1.bp = &laser;
+                w2.bp = &missile;
+                s->weaponsMut().push_back(w1);
+                s->weaponsMut().push_back(w2);
+            }
+            f.battle.setAi(0, true);
+            f.battle.setAi(1, true);
+            f.run(240);
+            hullA[k] = f.a.hull();
+            hullB[k] = f.b.hull();
+            res[k] = f.battle.result();
+        }
+        CCHECK(hullA[0] == hullA[1] && hullB[0] == hullB[1] && res[0] == res[1]);
+        CCHECK(hullA[0] < 20 || hullB[0] < 20);
+    }
+}

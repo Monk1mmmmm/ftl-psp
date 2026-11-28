@@ -51,6 +51,9 @@ docs/              outline, mechanics notes, format notes (formats/ftl-dat.md, f
 - Desktop run: `build/desktop/ftlpsp_desktop` (reads `out/FTLPSP.PAK`; env `FTLPSP_DATA=dir/` overrides)
   keys: arrows, Z=X, X=O, A=□, S=△, Q=L, W=R, Enter=Start, Backspace=Select, IJKL=nub
   automation env: `FTLPSP_FRAMES=N FTLPSP_SCREENSHOT=x.bmp FTLPSP_PRESS="frame:mask,..."` (mask = plat::Button bits)
+  headless: `SDL_VIDEODRIVER=dummy` (software renderer; backend falls back to straight alpha, screenshots match)
+  combat test hooks: `FTLPSP_AUTOPLAY=1` (AI plays the player ship, logs ship state every 5 s),
+  `FTLPSP_SHIP=PLAYER_SHIP_HARD FTLPSP_ENEMY=REBEL_FAT FTLPSP_SECTOR=1..8`
 - PSP emulator: build memstick dir `<scratch>/ms/PSP/GAME/FTLPSP/` with EBOOT + PAK, then
   `PPSSPPHeadless --memstick=<scratch>/ms --timeout-emulated=5 --press=SEC:PSPMASK:DUR,... --screenshot-at=SEC:<scratch>/p.png <scratch>/ms/PSP/GAME/FTLPSP/EBOOT.PBP`
   (PSP masks: 0x10 up, 0x40 down, 0x100 L, 0x200 R, 0x1000 △, 0x2000 ○, 0x4000 ✕, 0x8000 □)
