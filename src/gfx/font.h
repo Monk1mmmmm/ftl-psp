@@ -30,6 +30,9 @@ public:
 
     // Pixel width of UTF-8 text (single line, up to '\n').
     int measure(const char* s) const;
+    // Line-box y that puts the visible ink of `s` (single line) centred on cy. The line box
+    // has empty space above the glyphs, so centring by lineHeight() draws text too high.
+    float inkCenterY(const char* s, float cy) const;
     // Draws UTF-8 text; (x,y) = top-left of the line box. Color premultiplied. Returns end x.
     // '\n' moves down one line.
     int draw(float x, float y, const char* s, uint32_t abgr) const;

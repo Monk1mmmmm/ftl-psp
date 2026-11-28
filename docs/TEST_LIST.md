@@ -2,6 +2,20 @@
 
 Newest first. Each item: commit, what to check. Copy `build/psp/EBOOT.PBP` (and `out/FTLPSP.PAK` when noted).
 
+## HW feedback 2: text alignment, names, hints — copy EBOOT.PBP (PAK unchanged)
+
+- Numbers no longer sit high: counters, scrap, reward box, evade/O2, HULL/FTL labels are centred on the
+  glyphs' visible ink (the font's line box has empty space on top). Check the map header and the HUD.
+- Shield layer squares 1 px higher.
+- Evade/O2 box widened (icons and right edge kept, middle stretched) so "100%" fits beside the icons.
+- Counter boxes closer together (their art has transparent glow margins, now overlapped).
+- Weapon names: UI shorthands that keep the mark number (Burst II, Bst III, Heavy II, Hull L. II, Brch II,
+  Stunner, Pegas. …); drone names likewise. No more names running into the next slot.
+- Hint bar: holding L+R, L or SELECT shows a 2-line hint (bar grows); R stays 1 line (weapon bar visible).
+- Enemy panel title now shows the real enemy class (e.g. "Rebel Rigger"); it showed a dev list entry.
+- Menu ▸ Developer ▸ "Destroy enemy ship (explosion test)" (when an enemy is present): blows it up now.
+  Please use it to photograph the clipped explosion: I could not reproduce clipping in PPSSPP.
+
 ## HW feedback: stations, HUD art, reward box, escape event — copy EBOOT.PBP (PAK unchanged)
 
 - Crew stations: every crew member starts with a station (their starting tile). Move crew around, then

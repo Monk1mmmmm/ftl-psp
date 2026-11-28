@@ -71,9 +71,10 @@ int RunUi::resBox(int kind, float x, float y, int value, bool low) const {
     // y 8-31 of 40; scrap x 39-125 of 135, y 13-43 of 55).
     const float cx = kind == 0 ? 0.607f : 0.665f, cy = kind == 0 ? 0.51f : 0.49f;
     float tx = x + float(t->w) * cx - float(f.measure(b)) / 2;
-    float ty = y + float(t->h) * cy - float(f.lineHeight()) / 2;
-    f.draw(floorf(tx + 0.5f), floorf(ty + 0.5f), b, low ? rgba(255, 110, 90) : rgba(235, 240, 245));
-    return t->w;
+    float ty = f.inkCenterY(b, y + float(t->h) * cy);
+    f.draw(floorf(tx + 0.5f), ty, b, low ? rgba(255, 110, 90) : rgba(235, 240, 245));
+    // Advance = visible box only: the art has ~4 px (left) + ~5 px (right) of transparent glow.
+    return t->w - 8;
 }
 
 int RunUi::richPitch(const gfx::Font& f, const char* s) const {
@@ -84,7 +85,8 @@ int RunUi::drawRich(const gfx::Font& f, float x, float y, int maxW, const char* 
     // Words separated by spaces; a word may be (or start with) an icon token. Icons are the
     // game's white ui_icons drawn 1:1 (crisp), tinted green before "+n", red before "-n".
     const int lh = richPitch(f, s), icon = kIconPx;
-    const float textDy = float(lh - f.lineHeight()) / 2;  // text centred on icon rows
+    // Icon rows: digits' ink centred on the icon (one baseline for the whole row).
+    const float textDy = lh > f.lineHeight() ? f.inkCenterY("0", float(lh) / 2) : 0.0f;
     float cx = x;
     int lines = 1;
     const float space = float(f.measure(" "));
@@ -432,13 +434,14 @@ void RunUi::updateMap(game::Run& run, const plat::InputState& in) {
 
 void RunUi::drawResources(const game::Run& run, const game::Ship& ship, float x, float y) const {
     float cx = x;
-    cx += float(resBox(0, cx, y - 4, run.scrap)) + 4;
-    cx += float(resBox(1, cx, y, run.fuel, run.fuel <= 3)) + 4;
-    cx += float(resBox(2, cx, y, ship.missiles(), ship.missiles() == 0)) + 4;
-    cx += float(resBox(3, cx, y, ship.droneParts(), ship.droneParts() == 0)) + 6;
+    cx += float(resBox(0, cx, y - 4, run.scrap)) + 5;  // scrap art has less right margin
+    cx += float(resBox(1, cx, y, run.fuel, run.fuel <= 3)) + 2;
+    cx += float(resBox(2, cx, y, ship.missiles(), ship.missiles() == 0)) + 2;
+    cx += float(resBox(3, cx, y, ship.droneParts(), ship.droneParts() == 0)) + 10;
     char buf[32];
     snprintf(buf, sizeof buf, "HULL %d/%d", ship.hull(), ship.hullMax());
-    if (cx + float(small->measure(buf)) < float(plat::kScreenW - 4)) small->draw(cx, y + 4, buf, rgba(220, 225, 235));
+    if (cx + float(small->measure(buf)) < float(plat::kScreenW - 4))
+        small->draw(cx, small->inkCenterY(buf, y + 10), buf, rgba(220, 225, 235));
 }
 
 void RunUi::draw(const game::Run& run, gfx::QuadBatch& qb, const game::Ship& ship) const {
@@ -565,7 +568,7 @@ int RunUi::outcomeBox(gfx::QuadBatch& qb, int cx, int y, const std::string& summ
     char num[16];
     for (int i = 0; i < nr; ++i) {
         snprintf(num, sizeof num, "%d", res[i].value);
-        rowW += icon + 2 + body->measure(num) + (i + 1 < nr ? 10 : 0);
+        rowW += icon + 2 + body->measure(num) + (i + 1 < nr ? 8 : 0);
     }
     int w = rowW;
     for (const std::string& l : lines) w = body->measure(l.c_str()) > w ? body->measure(l.c_str()) : w;
@@ -587,8 +590,9 @@ int RunUi::outcomeBox(gfx::QuadBatch& qb, int cx, int y, const std::string& summ
                 plat::drawSprites(t->handle, &sp, 1, false);
             }
             snprintf(num, sizeof num, "%d", res[i].value);
-            body->draw(float(rx + icon + 2), float(ry + (icon - lh) / 2), num, loss ? rgba(255, 140, 125) : rgba(240, 240, 240));
-            rx += icon + 2 + body->measure(num) + 10;
+            body->draw(float(rx + icon + 2), body->inkCenterY(num, float(ry) + float(icon) / 2), num,
+                       loss ? rgba(255, 140, 125) : rgba(240, 240, 240));
+            rx += icon + 2 + body->measure(num) + 8;
         }
         ry += icon + 2;
     }

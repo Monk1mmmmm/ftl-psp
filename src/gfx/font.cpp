@@ -1,5 +1,6 @@
 #include "gfx/font.h"
 
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -101,6 +102,19 @@ int Font::measure(const char* s) const {
         if (g) w += g->advance;
     }
     return w;
+}
+
+float Font::inkCenterY(const char* s, float cy) const {
+    int top = 1 << 20, bot = -(1 << 20);
+    while (*s && *s != '\n') {
+        const Glyph* g = glyph(utf8Next(s));
+        if (!g || g->h == 0 || g->w == 0) continue;
+        int t = baseline_ - g->bearingY;
+        if (t < top) top = t;
+        if (t + g->h > bot) bot = t + g->h;
+    }
+    if (top > bot) return cy - float(lineH_) / 2;
+    return floorf(cy - float(top + bot) / 2 + 0.5f);
 }
 
 int Font::draw(float x, float y, const char* s, uint32_t abgr) const {
