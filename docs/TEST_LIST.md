@@ -2,6 +2,17 @@
 
 Newest first. Each item: commit, what to check. Copy `build/psp/EBOOT.PBP` (and `out/FTLPSP.PAK` when noted).
 
+## Feedback fixes (after HW test of part 2) — copy EBOOT.PBP
+
+- The green/red "ENEMY DESTROYED" / "YOUR SHIP WAS DESTROYED" banner no longer appears in runs (it was the
+  sandbox banner and stuck after restarts/jumps). It only shows in Menu ▸ Developer ▸ Combat sandbox.
+- Event choices show what they cost/give on a second line: orange = costs (e.g. "[Scrap -25~-15]", "[Fight]"),
+  green = gains. Choices you can't afford (worst case) are greyed with a red cost; ✕ shows "Not enough …".
+  Outcomes that are random event lists show no preview (like the original).
+- Enemy trying to escape: "FTL nn%" with a flashing bar at the bottom-right of the enemy panel.
+- System status colours: power-bar icons orange = damaged, red = destroyed, blue = ionized; the icons inside rooms
+  (both ships) are tinted the same way (purple = hacked).
+
 ## Session 2026-11-28, part 2 (M6 + start of M7) — copy EBOOT.PBP (PAK unchanged)
 
 The game now boots into a **run** (Kestrel by default) instead of the combat sandbox. Sandbox: Menu ▸ Developer ▸

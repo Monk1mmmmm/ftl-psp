@@ -17,6 +17,11 @@ constexpr float kLinkDist = 1.65f;      // in cell units
 constexpr float kFleetStep = 1.0f / 7.5f;  // map width per jump
 constexpr int kStartFuel = 16, kStartScrap = 10;
 const char* const kRaces[] = {"human", "engi", "mantis", "rock", "energy", "slug", "anaerobic"};
+Run::ChoiceView plainChoice(const char* text) {
+    Run::ChoiceView v;
+    v.text = text;
+    return v;
+}
 }  // namespace
 
 int Run::scrapScale(int base) {
@@ -214,7 +219,7 @@ void Run::arrive() {
         evIdx_ = -1;
         evText_ = "The Rebel fleet has caught up with you. An elite warship moves to intercept!";
         setupEncounter("LONG_FLEET", true);
-        choices_.push_back(ChoiceView{"Battle stations!", -1, false});
+        choices_.push_back(plainChoice("Battle stations!"));
         phase_ = Phase::Event;
         b.visited = true;
         return;
@@ -228,7 +233,7 @@ void Run::arrive() {
     evIdx_ = -1;
     evText_ = b.store ? "The store is still here." : "There is nothing more of interest at this beacon.";
     pendingStore_ = b.store;
-    choices_.push_back(ChoiceView{"Continue.", -1, false});
+    choices_.push_back(plainChoice("Continue."));
     phase_ = Phase::Event;
 }
 
@@ -434,11 +439,12 @@ void Run::reward(const std::string& level0, const std::string& type, std::string
 void Run::enterEvent(int idx) {
     phase_ = Phase::Event;
     ++dialogId;
+    toast.clear();
     choices_.clear();
     evIdx_ = idx;
     if (idx < 0) {
         evText_ = "Nothing happens.";
-        choices_.push_back(ChoiceView{"Continue.", -1, false});
+        choices_.push_back(plainChoice("Continue."));
         return;
     }
     const data::EventDef& e = ev_->event(idx);
@@ -570,13 +576,70 @@ void Run::enterEvent(int idx) {
         if (v.text.empty()) v.text = "Continue.";
         v.choice = i;
         v.blue = !c.req.empty() && c.blue;
+        previewChoice(c, v);
         choices_.push_back(v);
     }
-    if (choices_.empty()) choices_.push_back(ChoiceView{"Continue.", -1, false});
+    if (choices_.empty()) choices_.push_back(plainChoice("Continue."));
+}
+
+// Shows what a choice is known to cost / give: only for outcomes that are a single event
+// (random event lists stay a surprise, like the original).
+void Run::previewChoice(const data::ChoiceDef& c, ChoiceView& v) const {
+    data::EventRef r = c.event;
+    if (r.kind == data::EventRef::Named) r = ev_->find(r.name.c_str());
+    if (r.kind != data::EventRef::Event || r.index < 0) return;
+    const data::EventDef& e = ev_->event(r.index);
+    std::string p;
+    char buf[48];
+    auto add = [&](const char* s) {
+        if (!p.empty()) p += ", ";
+        p += s;
+    };
+    for (const data::ItemMod& m : e.items) {
+        const char* nm = m.type == "fuel" ? "Fuel" : m.type == "scrap" ? "Scrap" : m.type == "missiles" ? "Missiles"
+                       : m.type == "drones" ? "Drone parts" : nullptr;
+        if (!nm) continue;
+        int lo = m.min < m.max ? m.min : m.max, hi = m.min < m.max ? m.max : m.min;
+        if (lo == hi) snprintf(buf, sizeof buf, "%s %+d", nm, lo);
+        else snprintf(buf, sizeof buf, "%s %+d~%+d", nm, lo, hi);
+        add(buf);
+        // Can't pay what you don't have: worst case of a cost must be covered.
+        if (lo < 0) {
+            int have = m.type == "fuel" ? fuel : m.type == "scrap" ? scrap : m.type == "missiles" ? player_->missiles()
+                                                                                                   : player_->droneParts();
+            if (have < -lo && !v.disabled) {
+                v.disabled = true;
+                snprintf(buf, sizeof buf, "Not enough %s (need %d)", nm, -lo);
+                v.why = buf;
+            }
+        }
+    }
+    for (const data::EventDamage& d : e.damage)
+        if (d.amount != 0) {
+            snprintf(buf, sizeof buf, "Hull %+d", -d.amount);
+            add(buf);
+        }
+    if (e.crewAmount > 0) {
+        snprintf(buf, sizeof buf, "+%d crew", e.crewAmount);
+        add(buf);
+    }
+    if (e.removeCrew || e.crewAmount < 0) add("Lose a crew member");
+    if (!e.weapon.empty()) add("Weapon");
+    if (!e.drone.empty()) add("Drone");
+    if (!e.augment.empty()) add("Augment");
+    if (!e.rewardType.empty()) add(e.rewardType == "scrap_only" ? "Scrap" : "Reward");
+    if (e.repair) add("Full repair");
+    if (e.store) add("Store");
+    if (e.hasShip && e.shipHostile) add("Fight");
+    v.preview = p;
 }
 
 void Run::choose(int i) {
     if (phase_ != Phase::Event || i < 0 || i >= int(choices_.size())) return;
+    if (choices_[size_t(i)].disabled) {
+        toast = choices_[size_t(i)].why;
+        return;
+    }
     int ci = choices_[size_t(i)].choice;
     if (ci < 0 || evIdx_ < 0) {
         endDialog();
@@ -662,7 +725,7 @@ bool Run::tickCombat(float dt, Battle& battle, Ship& enemy) {
             reward(r == R::EnemyDestroyed ? "MED" : "HIGH", "standard", summary);
             if (!summary.empty()) evText_ += "\n\n" + summary.substr(2);
             choices_.clear();
-            choices_.push_back(ChoiceView{"Continue.", -1, false});
+            choices_.push_back(plainChoice("Continue."));
         }
         player_->setFtlCharge(1.0f);
         return true;
@@ -689,7 +752,7 @@ bool Run::tickCombat(float dt, Battle& battle, Ship& enemy) {
             evIdx_ = -1;
             evText_ = "The enemy ship jumped away.";
             choices_.clear();
-            choices_.push_back(ChoiceView{"Continue.", -1, false});
+            choices_.push_back(plainChoice("Continue."));
         }
         player_->setFtlCharge(1.0f);
         return true;

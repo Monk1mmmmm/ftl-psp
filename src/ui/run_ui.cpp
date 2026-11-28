@@ -349,12 +349,20 @@ void RunUi::drawEvent(const game::Run& run, gfx::QuadBatch& qb) const {
     int choiceLines[8] = {};
     int total = 0;
     const auto& cs = run.choices();
+    int previewLines[8] = {};
+    const int slh = small->lineHeight();
     for (int i = 0; i < int(cs.size()) && i < 8; ++i) {
         choiceLines[i] = body->drawWrapped(0, 0, cw, cs[size_t(i)].text.c_str(), 0, 0, 1 << 20, true);
         total += choiceLines[i];
+        if (!cs[size_t(i)].preview.empty()) {
+            std::string p = "[" + cs[size_t(i)].preview + "]";
+            previewLines[i] = small->drawWrapped(0, 0, cw, p.c_str(), 0, 0, 1 << 20, true);
+        }
     }
+    int previewPx = 0;
+    for (int i = 0; i < 8; ++i) previewPx += previewLines[i] * slh;
     const int lh = body->lineHeight();
-    int choicesTop = y + h - 8 - total * lh - int(cs.size()) * 2;
+    int choicesTop = y + h - 8 - total * lh - previewPx - int(cs.size()) * 2;
     int textLines = (choicesTop - 6 - (y + 8)) / lh;
     if (textLines < 2) textLines = 2;
     int nText = body->drawWrapped(0, 0, w - 20, run.eventText().c_str(), 0, 0, 1 << 20, true);
@@ -367,14 +375,28 @@ void RunUi::drawEvent(const game::Run& run, gfx::QuadBatch& qb) const {
     icons->drawRich(*small, float(x + 4), float(y + h + 4), "{UPDOWN} Choose  {X} Confirm", rgba(190, 195, 210));
     int cy = choicesTop;
     for (int i = 0; i < int(cs.size()) && i < 8; ++i) {
+        const game::Run::ChoiceView& c = cs[size_t(i)];
         bool s = i == sel_;
-        uint32_t col = s ? rgba(255, 210, 60) : cs[size_t(i)].blue ? rgba(110, 190, 255) : rgba(225, 225, 230);
+        uint32_t col = c.disabled ? (s ? rgba(170, 150, 110) : rgba(110, 110, 120))
+                     : s ? rgba(255, 210, 60) : c.blue ? rgba(110, 190, 255) : rgba(225, 225, 230);
         char num[8];
         snprintf(num, sizeof num, "%d.", i + 1);
         body->draw(float(x + 10), float(cy), num, col);
-        body->drawWrapped(float(x + 26), float(cy), cw, cs[size_t(i)].text.c_str(), col);
-        cy += choiceLines[i] * lh + 2;
+        body->drawWrapped(float(x + 26), float(cy), cw, c.text.c_str(), col);
+        cy += choiceLines[i] * lh;
+        if (previewLines[i]) {
+            std::string p = "[" + c.preview + "]";
+            bool cost = p.find('-') != std::string::npos || p.find("Lose") != std::string::npos ||
+                        p.find("Fight") != std::string::npos;
+            uint32_t pc = c.disabled ? rgba(200, 90, 80) : cost ? rgba(255, 170, 90) : rgba(120, 220, 140);
+            small->drawWrapped(float(x + 26), float(cy), cw, p.c_str(), pc);
+            cy += previewLines[i] * slh;
+        }
+        cy += 2;
     }
+    if (!run.toast.empty())
+        small->draw(float(x + w - 8 - small->measure(run.toast.c_str())), float(y + h + 4), run.toast.c_str(),
+                    rgba(255, 120, 100));
 }
 
 void RunUi::drawStore(const game::Run& run, gfx::QuadBatch& qb, const game::Ship& ship) const {

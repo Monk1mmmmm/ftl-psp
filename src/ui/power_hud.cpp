@@ -87,7 +87,11 @@ void PowerHud::draw(const game::Ship& ship, gfx::TextureCache& tc, gfx::QuadBatc
         const game::SystemState* s = ship.system(cols_[c].id);
         if (!s) continue;
         char name[64];
-        const char* state = s->damage > 0 ? "red1" : s->power > 0 ? "green1" : "grey1";
+        // red = destroyed (no working bar), orange = damaged, blue = ionized, green = powered, grey = off
+        const char* state = s->damage > 0 && s->damage >= s->capacity ? "red1"
+                          : s->damage > 0 ? "orange1"
+                          : s->ion > 0 ? "blue1"
+                          : s->power > 0 ? "green1" : "grey1";
         snprintf(name, sizeof name, "img/icons/s_%s_%s.png", data::systemName(s->id), state);
         const gfx::Texture* t = tc.get(name);
         if (!t) continue;

@@ -247,7 +247,13 @@ struct ShipViewer {
         autoTimer = 0.4f;
         using P = game::Run::Phase;
         switch (run.phase()) {
-            case P::Event: run.choose(0); break;
+            case P::Event:
+                for (int i = 0; i < int(run.choices().size()); ++i)
+                    if (!run.choices()[size_t(i)].disabled) {
+                        run.choose(i);
+                        break;
+                    }
+                break;
             case P::Store:
                 if (run.fuel < 6) run.buy(0);  // fuel
                 if (sim.hull() < sim.hullMax() - 5) for (int k = 0; k < 5; ++k) run.buy(3);
@@ -1117,7 +1123,8 @@ struct ShipViewer {
         }
         const char* msg = nullptr;
         uint32_t col = rgba(120, 255, 140);
-        switch (battle.result()) {
+        // Sandbox only: in a run the outcome is shown by the run's dialogs / game over screen.
+        switch (runMode || !enemyOk ? R::None : battle.result()) {
             case R::EnemyDestroyed: msg = "ENEMY DESTROYED"; break;
             case R::EnemyCrewDead: msg = "ENEMY CREW ELIMINATED"; break;
             case R::PlayerDestroyed: msg = "YOUR SHIP WAS DESTROYED"; col = rgba(255, 90, 70); break;
@@ -1413,7 +1420,18 @@ struct ShipViewer {
                 drawProjectiles();
             }
             drawHullAndShields(6, 26, sim, false);
-            if (enemyOk && !zoom) drawHullAndShields(kEnemyPanelX + 4, kEnemyPanelY + kEnemyPanelH - 18, enemy, true);
+            if (enemyOk && !zoom) {
+                drawHullAndShields(kEnemyPanelX + 4, kEnemyPanelY + kEnemyPanelH - 18, enemy, true);
+                if (enemy.ftlCharge() < 1.0f && small) {  // enemy charging its FTL drive to escape
+                    const int bx = kEnemyPanelX + kEnemyPanelW - 74, by = kEnemyPanelY + kEnemyPanelH - 12;
+                    batch.rect(bx - 1, by - 1, 68, 6, rgba(0, 0, 0, 220));
+                    batch.rect(bx, by, int(66 * enemy.ftlCharge()), 4, (int(t * 4) & 1) ? rgba(255, 90, 60) : rgba(255, 170, 60));
+                    batch.flush();
+                    char b[24];
+                    snprintf(b, sizeof b, "FTL %d%%", int(enemy.ftlCharge() * 100));
+                    small->draw(float(bx), float(by - 11), b, rgba(255, 170, 90));
+                }
+            }
             drawWeaponBar();
             drawDroneBar();
             int h = input.hovered();

@@ -41,7 +41,11 @@ public:
     enum class Result : uint8_t { None, EnemyDestroyed, EnemyCrewDead, PlayerDestroyed, PlayerCrewDead };
 
     void start(Ship* player, Ship* enemy, uint64_t seed, const data::Blueprints* bps = nullptr);
-    void stop() { active_ = false; }
+    void stop() {
+        active_ = false;
+        result_ = Result::None;
+        proj_.clear();
+    }
     bool active() const { return active_; }
     void tick(float dt);
     Result result() const { return result_; }

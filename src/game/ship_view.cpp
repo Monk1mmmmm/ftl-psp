@@ -423,8 +423,16 @@ void ShipView::draw(const View& v, gfx::QuadBatch& qb, const Ship& ship) const {
         // pixel-snapped, nearest filtering, instead of scaling with the world.
         int k = v.scale >= 0.7f ? 2 : 1;
         float w = float(ic->w * k), h = float(ic->h * k);
+        // Status tint: red destroyed, orange damaged, blue ionized, purple hacked, else as drawn.
+        uint32_t tint = 0xFFFFFFFF;
+        if (const SystemState* s = ship.systemInRoom(r.id)) {
+            if (s->damage > 0 && s->damage >= s->capacity) tint = rgba(255, 60, 50);
+            else if (s->damage > 0) tint = rgba(255, 150, 40);
+            else if (s->ion > 0) tint = rgba(90, 150, 255);
+            else if (s->hacked > 0) tint = rgba(200, 90, 255);
+        }
         plat::Sprite sp{floorf(v.sx(cx) - w / 2 + 0.5f), floorf(v.sy(cy) - h / 2 + 0.5f), w, h, 0, 0,
-                        float(ic->w), float(ic->h), 0xFFFFFFFF};
+                        float(ic->w), float(ic->h), tint};
         plat::drawSprites(ic->handle, &sp, 1, false);
     }
 

@@ -159,4 +159,38 @@ void testRun() {
             same = a.beacons()[i].x == b.beacons()[i].x && a.beacons()[i].event == b.beacons()[i].event;
         RCHECK(same);
     }
+    {  // choice previews + choices you can't afford are disabled
+        static data::EventDb db2;
+        const char* x =
+            "<FTL><event name=\"START_BEACON\"><text>Trade?</text>"
+            "<choice><text>Pay a lot</text><event><item_modify><item type=\"fuel\" min=\"-20\" max=\"-20\"/></item_modify></event></choice>"
+            "<choice><text>Pay a little</text><event><item_modify><item type=\"fuel\" min=\"-2\" max=\"-1\"/>"
+            "<item type=\"scrap\" min=\"10\" max=\"20\"/></item_modify></event></choice>"
+            "<choice><text>Leave</text><event/></choice></event>"
+            "<event name=\"NOTHING\"><text>x</text></event>"
+            "<sectorDescription name=\"CIVILIAN_SECTOR\"><startEvent>START_BEACON</startEvent></sectorDescription></FTL>";
+        core::XmlDoc doc;
+        size_t n = strlen(x);
+        char* buf = static_cast<char*>(malloc(n));
+        memcpy(buf, x, n);
+        doc.parse(buf, n);
+        db2.addDocument(doc.ftl());
+        db2.link();
+        static data::Blueprints bps;
+        data::ShipBlueprint bp;
+        data::ShipLayout L;
+        makeShip(bp, L);
+        game::Ship ship;
+        ship.init(bp, L);
+        game::Run run;
+        run.start(bps, db2, text, &ship, 1);
+        RCHECK(run.choices().size() == 3);
+        RCHECK(run.choices()[0].disabled && run.choices()[0].preview == "Fuel -20");
+        RCHECK(!run.choices()[1].disabled && run.choices()[1].preview == "Fuel -2~-1, Scrap +10~+20");
+        int fuel0 = run.fuel;
+        run.choose(0);  // refused
+        RCHECK(run.phase() == game::Run::Phase::Event && run.fuel == fuel0 && !run.toast.empty());
+        run.choose(1);
+        RCHECK(run.fuel < fuel0 && run.fuel >= fuel0 - 2);
+    }
 }

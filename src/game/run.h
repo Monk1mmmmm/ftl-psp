@@ -66,6 +66,9 @@ public:
         std::string text;
         int choice = -1;  // index in event choices, -1 = plain continue
         bool blue = false;
+        std::string preview;  // known costs / gains of the outcome, e.g. "Fuel -2, Scrap +10~20"
+        bool disabled = false;  // costs more than you have
+        std::string why;        // reason when disabled
     };
     const std::string& eventText() const { return evText_; }
     const std::vector<ChoiceView>& choices() const { return choices_; }
@@ -117,6 +120,7 @@ private:
     void reward(const std::string& level, const std::string& type, std::string& summary);
     void giveItem(const std::string& what, char kind, std::string& summary);  // kind 'w','d','a'
     bool reqMet(const data::ChoiceDef& c) const;
+    void previewChoice(const data::ChoiceDef& c, ChoiceView& v) const;
     void setupEncounter(const std::string& shipName, bool hostile);
     void genStore();
     int scrapScale(int base);
