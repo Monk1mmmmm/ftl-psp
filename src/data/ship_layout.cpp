@@ -138,6 +138,26 @@ bool loadShipLayout(const core::Pak& pak, const char* name, ShipLayout& L) {
             o.slide = slideChar(m->attr("slide"));
         }
     }
+    // Explosion pieces <explosion><gib1>...: offset (hull image px), velocity, direction (deg), spin.
+    if (const core::XmlNode* ex = r->first("explosion")) {
+        for (int i = 1; i <= kMaxGibs; ++i) {
+            char tag[8];
+            snprintf(tag, sizeof tag, "gib%d", i);
+            const core::XmlNode* g = ex->first(tag);
+            if (!g) break;
+            Gib& o = L.gibs[L.gibCount++];
+            o.x = g->childInt("x");
+            o.y = g->childInt("y");
+            if (const core::XmlNode* v = g->first("velocity")) {
+                o.vMin = v->attrFloat("min");
+                o.vMax = v->attrFloat("max");
+            }
+            if (const core::XmlNode* d = g->first("direction")) {
+                o.dirMin = d->attrFloat("min");
+                o.dirMax = d->attrFloat("max");
+            }
+        }
+    }
     return true;
 }
 

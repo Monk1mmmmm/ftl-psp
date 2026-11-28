@@ -33,6 +33,88 @@ void line(gfx::QuadBatch& qb, float x0, float y0, float x1, float y1, uint32_t c
 }
 }  // namespace
 
+namespace {
+const char* const kResTex[4][2] = {
+    {"img/statusUI/top_scrap.png", "img/statusUI/top_scrap_red.png"},
+    {"img/statusUI/top_fuel_on.png", "img/statusUI/top_fuel_on_red.png"},
+    {"img/statusUI/top_missiles_on.png", "img/statusUI/top_missiles_on_red.png"},
+    {"img/statusUI/top_drones_on.png", "img/statusUI/top_drones_on_red.png"},
+};
+int tokenKind(const char* s, int len) {
+    if (len == 7 && !strncmp(s, "{SCRAP}", 7)) return 0;
+    if (len == 6 && !strncmp(s, "{FUEL}", 6)) return 1;
+    if (len == 10 && !strncmp(s, "{MISSILES}", 10)) return 2;
+    if (len == 8 && !strncmp(s, "{DRONES}", 8)) return 3;
+    return -1;
+}
+}  // namespace
+
+int RunUi::resBox(int kind, float x, float y, int value, bool low) const {
+    const gfx::Texture* t = tc ? tc->get(kResTex[kind][low ? 1 : 0]) : nullptr;
+    char b[16];
+    snprintf(b, sizeof b, "%d", value);
+    if (!t) {
+        small->draw(x, y, b, rgba(230, 230, 235));
+        return small->measure(b) + 6;
+    }
+    plat::Sprite sp{floorf(x), floorf(y), float(t->w), float(t->h), 0, 0, float(t->w), float(t->h), 0xFFFFFFFF};
+    plat::drawSprites(t->handle, &sp, 1, false);
+    // Number centred in the box part right of the square icon.
+    float right = float(t->w - t->h);
+    float tx = x + float(t->h) + (right - float(small->measure(b))) / 2;
+    small->draw(floorf(tx), floorf(y + (float(t->h) - float(small->lineHeight())) / 2), b,
+                low ? rgba(255, 110, 90) : rgba(235, 240, 245));
+    return t->w;
+}
+
+int RunUi::drawRich(const gfx::Font& f, float x, float y, int maxW, const char* s, uint32_t color, bool measureOnly) const {
+    // Words separated by spaces; a word may be (or start with) an icon token.
+    const int lh = f.lineHeight(), icon = lh;
+    float cx = x;
+    int lines = 1;
+    const float space = float(f.measure(" "));
+    char word[128];
+    while (*s) {
+        while (*s == ' ') ++s;
+        if (!*s) break;
+        int n = 0;
+        while (s[n] && s[n] != ' ' && n < int(sizeof word) - 1) ++n;
+        memcpy(word, s, size_t(n));
+        word[n] = 0;
+        s += n;
+        // split leading token
+        int tk = -1, tl = 0;
+        if (word[0] == '{') {
+            const char* e = strchr(word, '}');
+            if (e) {
+                tl = int(e - word) + 1;
+                tk = tokenKind(word, tl);
+                if (tk < 0) tl = 0;
+            }
+        }
+        const char* rest = word + tl;
+        float w = float(f.measure(rest)) + (tk >= 0 ? float(icon) + 1 : 0);
+        if (maxW > 0 && cx > x && cx + w > x + float(maxW)) {
+            cx = x;
+            y += float(lh);
+            ++lines;
+        }
+        if (!measureOnly) {
+            if (tk >= 0) {
+                const gfx::Texture* t = tc ? tc->get(kResTex[tk][0]) : nullptr;
+                if (t) {  // the square icon at the left of the counter box, scaled to the line
+                    plat::Sprite sp{floorf(cx), floorf(y + 1), float(icon), float(icon), 0, 0, float(t->h), float(t->h),
+                                    0xFFFFFFFF};
+                    plat::drawSprites(t->handle, &sp, 1, true);
+                }
+            }
+            f.draw(cx + (tk >= 0 ? float(icon) + 1 : 0), y, rest, color);
+        }
+        cx += w + space;
+    }
+    return lines;
+}
+
 bool RunUi::active(const game::Run& run) const {
     if (!run.active()) return false;
     using P = game::Run::Phase;
@@ -84,16 +166,16 @@ void RunUi::drawShip(const game::Run& run, gfx::QuadBatch& qb, const game::Ship&
     const int x = 20, y = 14, w = 440, h = 236;
     frame(qb, x, y, w, h, rgba(10, 16, 30, 240), rgba(150, 170, 220));
     qb.flush();
-    title->draw(float(x + 10), float(y + 6), "SHIP", rgba(150, 200, 255));
-    drawResources(run, ship, float(x + 60), float(y + 9));
+    title->draw(float(x + 10), float(y + 10), "SHIP", rgba(150, 200, 255));
+    drawResources(run, ship, float(x + 60), float(y + 8));
     ShipRow rows[64];
     int n = shipRows(run, rows, 64);
     const int lh = small->lineHeight() + 1;
-    const int visible = (h - 48) / lh;
+    const int visible = (h - 58) / lh;
     int first = sel_ - visible / 2;
     if (first > n - visible) first = n - visible;
     if (first < 0) first = 0;
-    int ry = y + 28;
+    int ry = y + 38;
     for (int i = first; i < n && i < first + visible; ++i) {
         const ShipRow& r = rows[i];
         char label[96], right[32] = "";
@@ -258,10 +340,14 @@ void RunUi::updateMap(game::Run& run, const plat::InputState& in) {
 }
 
 void RunUi::drawResources(const game::Run& run, const game::Ship& ship, float x, float y) const {
-    char buf[128];
-    snprintf(buf, sizeof buf, "FUEL %d   SCRAP %d   MISSILES %d   DRONE PARTS %d   HULL %d/%d", run.fuel, run.scrap,
-             ship.missiles(), ship.droneParts(), ship.hull(), ship.hullMax());
-    small->draw(x, y, buf, rgba(220, 225, 235));
+    float cx = x;
+    cx += float(resBox(0, cx, y - 4, run.scrap)) + 4;
+    cx += float(resBox(1, cx, y, run.fuel, run.fuel <= 3)) + 4;
+    cx += float(resBox(2, cx, y, ship.missiles(), ship.missiles() == 0)) + 4;
+    cx += float(resBox(3, cx, y, ship.droneParts(), ship.droneParts() == 0)) + 6;
+    char buf[32];
+    snprintf(buf, sizeof buf, "HULL %d/%d", ship.hull(), ship.hullMax());
+    if (cx + float(small->measure(buf)) < float(plat::kScreenW - 4)) small->draw(cx, y + 4, buf, rgba(220, 225, 235));
 }
 
 void RunUi::draw(const game::Run& run, gfx::QuadBatch& qb, const game::Ship& ship) const {
@@ -328,8 +414,8 @@ void RunUi::drawMap(const game::Run& run, gfx::QuadBatch& qb, const game::Ship& 
     }
     char hdr[128];
     snprintf(hdr, sizeof hdr, "SECTOR %d: %s", run.sector, run.sectorTitle().c_str());
-    title->draw(10, 6, hdr, rgba(255, 200, 60));
-    drawResources(run, ship, 10, 24);
+    title->draw(10, 12, hdr, rgba(255, 200, 60));
+    drawResources(run, ship, float(20 + title->measure(hdr)), 8);
     const bool combat = run.phase() == game::Run::Phase::Combat;
     char hint[160];
     snprintf(hint, sizeof hint, "{DPAD} Choose beacon  {X} %s  {O} Close%s%s", combat ? "Jump away (escape)" : "Jump (1 fuel)",
@@ -354,22 +440,31 @@ void RunUi::drawEvent(const game::Run& run, gfx::QuadBatch& qb) const {
     for (int i = 0; i < int(cs.size()) && i < 8; ++i) {
         choiceLines[i] = body->drawWrapped(0, 0, cw, cs[size_t(i)].text.c_str(), 0, 0, 1 << 20, true);
         total += choiceLines[i];
-        if (!cs[size_t(i)].preview.empty()) {
-            std::string p = "[" + cs[size_t(i)].preview + "]";
-            previewLines[i] = small->drawWrapped(0, 0, cw, p.c_str(), 0, 0, 1 << 20, true);
-        }
+        if (!cs[size_t(i)].preview.empty())
+            previewLines[i] = drawRich(*small, 0, 0, cw, cs[size_t(i)].preview.c_str(), 0, true);
     }
     int previewPx = 0;
     for (int i = 0; i < 8; ++i) previewPx += previewLines[i] * slh;
+    // Outcome line (rewards / losses with icons) sits right above the choices.
+    const std::string& summ = run.eventSummary();
+    int summLines = summ.empty() ? 0 : drawRich(*body, 0, 0, w - 20, summ.c_str(), 0, true);
     const int lh = body->lineHeight();
     int choicesTop = y + h - 8 - total * lh - previewPx - int(cs.size()) * 2;
-    int textLines = (choicesTop - 6 - (y + 8)) / lh;
+    const int summH = summLines ? summLines * lh + 6 : 0;   // outcome box above the separator
+    const int textBottom = choicesTop - 6 - summH;
+    int textLines = (textBottom - (y + 8)) / lh;
     if (textLines < 2) textLines = 2;
     int nText = body->drawWrapped(0, 0, w - 20, run.eventText().c_str(), 0, 0, 1 << 20, true);
     int maxScroll = nText > textLines ? nText - textLines : 0;
     int sc = scroll_ < maxScroll ? scroll_ : maxScroll;
     body->drawWrapped(float(x + 10), float(y + 8), w - 20, run.eventText().c_str(), rgba(235, 235, 240), sc, textLines);
-    if (maxScroll > 0) icons->drawRich(*small, float(x + w - 56), float(choicesTop - 14), "{L}{R} more", rgba(150, 160, 180));
+    if (maxScroll > 0) icons->drawRich(*small, float(x + w - 56), float(textBottom - 12), "{L}{R} more", rgba(150, 160, 180));
+    if (summLines) {
+        int sy = textBottom + 2;
+        qb.rect(x + 8, sy - 2, w - 16, summLines * lh + 4, rgba(30, 50, 40, 200));
+        qb.flush();
+        drawRich(*body, float(x + 12), float(sy), w - 24, summ.c_str(), rgba(150, 240, 160));
+    }
     qb.rect(x + 8, choicesTop - 4, w - 16, 1, rgba(70, 90, 130));
     qb.flush();
     icons->drawRich(*small, float(x + 4), float(y + h + 4), "{UPDOWN} Choose  {X} Confirm", rgba(190, 195, 210));
@@ -385,11 +480,11 @@ void RunUi::drawEvent(const game::Run& run, gfx::QuadBatch& qb) const {
         body->drawWrapped(float(x + 26), float(cy), cw, c.text.c_str(), col);
         cy += choiceLines[i] * lh;
         if (previewLines[i]) {
-            std::string p = "[" + c.preview + "]";
+            const std::string& p = c.preview;
             bool cost = p.find('-') != std::string::npos || p.find("Lose") != std::string::npos ||
                         p.find("Fight") != std::string::npos;
             uint32_t pc = c.disabled ? rgba(200, 90, 80) : cost ? rgba(255, 170, 90) : rgba(120, 220, 140);
-            small->drawWrapped(float(x + 26), float(cy), cw, p.c_str(), pc);
+            drawRich(*small, float(x + 26), float(cy), cw, p.c_str(), pc);
             cy += previewLines[i] * slh;
         }
         cy += 2;
@@ -403,15 +498,15 @@ void RunUi::drawStore(const game::Run& run, gfx::QuadBatch& qb, const game::Ship
     const int x = 20, y = 14, w = 440, h = 236;
     frame(qb, x, y, w, h, rgba(10, 16, 30, 240), rgba(110, 190, 140));
     qb.flush();
-    title->draw(float(x + 10), float(y + 6), "STORE", rgba(120, 230, 140));
-    drawResources(run, ship, float(x + 70), float(y + 9));
+    title->draw(float(x + 10), float(y + 10), "STORE", rgba(120, 230, 140));
+    drawResources(run, ship, float(x + 70), float(y + 8));
     const int rows = storeRows(run, ship);
     const int lh = small->lineHeight() + 1;
-    const int visible = (h - 48) / lh;
+    const int visible = (h - 58) / lh;
     int first = sel_ - visible / 2;
     if (first > rows - visible) first = rows - visible;
     if (first < 0) first = 0;
-    int ry = y + 28;
+    int ry = y + 38;
     const int ns = int(run.store().size());
     for (int i = first; i < rows && i < first + visible; ++i) {
         char buf[128];
@@ -435,7 +530,7 @@ void RunUi::drawStore(const game::Run& run, gfx::QuadBatch& qb, const game::Ship
             qb.rect(x + 6, ry, w - 12, lh, rgba(60, 90, 140, 160));
             qb.flush();
         }
-        small->draw(float(x + 12), float(ry), buf, i == sel_ ? rgba(255, 210, 60) : col);
+        drawRich(*small, float(x + 12), float(ry), 0, buf, i == sel_ ? rgba(255, 210, 60) : col);
         ry += lh;
     }
     icons->drawRich(*small, float(x + 10), float(y + h - 16), "{UPDOWN} Choose  {X} Buy / sell  {O} Leave store",

@@ -230,6 +230,8 @@ struct ShipViewer {
         enemyOk = enemyView.load(pak, anims, bps, enemyBp, cache) && enemy.init(enemyBp, enemyView.layout(), &bps);
         sim.resetForCombat();
         lastCrewCount = -1;
+        fx.clear();
+        wasDestroyed[1] = false;
         if (enemyOk) {
             battle.start(&sim, &enemy, runSeed * 977 + uint64_t(run.jumps), &bps);
             battle.setAi(0, autoplay);
@@ -389,6 +391,112 @@ struct ShipViewer {
             if (fit < 1.0f) eview.scale *= fit;  // big enemies (bosses) shrink to fit the panel
             eview.ox = floorf(kEnemyPanelX + kEnemyPanelW / 2 - (x0 + x1) / 2 * eview.scale);
             eview.oy = floorf(kEnemyPanelY + kEnemyPanelH / 2 - (y0 + y1) / 2 * eview.scale);
+        }
+    }
+
+    // ---- Visual effects (render only, not part of the sim) ----
+    struct Fx {
+        const data::Anim* a = nullptr;
+        const gfx::Texture* tex = nullptr;
+        int cols = 1, rows = 1, side = 0;
+        float gx = 0, gy = 0, t = 0;
+        bool flash = false;  // shield hit ripple
+    };
+    std::vector<Fx> fx;
+    bool wasDestroyed[2] = {false, false};
+    uint32_t fxRng = 12345;
+    int fxRand(int n) {
+        fxRng = fxRng * 1103515245u + 12345u;
+        return n > 0 ? int((fxRng >> 16) % uint32_t(n)) : 0;
+    }
+
+    void spawnFx(int side, float gx, float gy, const char* anim, float delay = 0) {
+        if (fx.size() >= 48) return;
+        Fx f;
+        f.side = side;
+        f.gx = gx;
+        f.gy = gy;
+        f.t = -delay;
+        if (!anim) {
+            f.flash = true;
+        } else {
+            f.tex = animTex(anim, f.a, f.cols, f.rows);
+            if (!f.tex || !f.a) return;
+        }
+        fx.push_back(f);
+    }
+
+    static const char* explosionFor(const data::WeaponBlueprint* bp, int r) {
+        static const char* kRandom[] = {"explosion_big1", "explosion_big2", "explosion_big3"};
+        if (!bp) return "explosion1";
+        if (bp->explosion == "explosion_random") return kRandom[r % 3];
+        if (!bp->explosion.empty()) return bp->explosion.c_str();
+        if (bp->kind == data::WeaponType::Missile || bp->kind == data::WeaponType::Bomb) return "explosion_missile1";
+        if (bp->ion > 0) return "explosion_small_ion";
+        return "explosion1";
+    }
+
+    void collectFx() {
+        for (const game::Battle::Event& e : battle.events()) {
+            if (e.kind == game::Battle::Event::HullHit) spawnFx(e.side, e.gx, e.gy, explosionFor(e.bp, fxRand(3)));
+            else if (e.kind == game::Battle::Event::ShieldHit) spawnFx(e.side, e.gx, e.gy, nullptr);
+        }
+        // Ship destroyed: a chain of big explosions over its rooms (then ShipView shows the gibs).
+        for (int s = 0; s < 2; ++s) {
+            game::Ship& sh = s ? enemy : sim;
+            if (s == 1 && !enemyOk) continue;
+            bool d = sh.destroyed();
+            if (d && !wasDestroyed[s])
+                for (int k = 0; k < 8; ++k) {
+                    float x, y;
+                    if (!sh.roomCenterPx(sh.randomRoom(), x, y)) continue;
+                    static const char* kBig[] = {"explosion_big1", "explosion_big2", "explosion_big3"};
+                    spawnFx(s, x + float(fxRand(30) - 15), y + float(fxRand(30) - 15), kBig[fxRand(3)], float(k) * 0.15f);
+                }
+            wasDestroyed[s] = d;
+        }
+    }
+
+    void tickFx(float dt) {
+        size_t k = 0;
+        for (size_t i = 0; i < fx.size(); ++i) {
+            Fx& f = fx[i];
+            f.t += dt;
+            float dur = f.flash ? 0.3f : (f.a->time > 0 ? f.a->time : 0.5f);
+            if (f.t < dur) fx[k++] = f;
+        }
+        fx.resize(k);
+    }
+
+    void drawFx() {
+        for (const Fx& f : fx) {
+            if (f.t < 0) continue;
+            if (f.side == 1 && (!enemyOk || zoom)) continue;
+            game::ShipView& sv = f.side == 0 ? ship : enemyView;
+            const game::View& v = f.side == 0 ? view : eview;
+            float x = v.sx(sv.gridToWorldX(f.gx)), y = v.sy(sv.gridToWorldY(f.gy));
+            if (f.flash) {  // expanding blue ripple
+                float r = 3 + f.t * 30;
+                int a = int(220 * (1.0f - f.t / 0.3f));
+                uint32_t c = rgba(120, 190, 255, a > 0 ? a : 0);
+                batch.rect(int(x - r), int(y - r), int(2 * r), 1, c);
+                batch.rect(int(x - r), int(y + r), int(2 * r), 1, c);
+                batch.rect(int(x - r), int(y - r), 1, int(2 * r), c);
+                batch.rect(int(x + r), int(y - r), 1, int(2 * r) + 1, c);
+                batch.flush();
+                continue;
+            }
+            const float k = v.scale >= 0.7f ? 2.0f : 1.0f;
+            float fu = float(f.tex->w) / f.cols, fv = float(f.tex->h) / f.rows;
+            int len = f.a->length > 0 ? f.a->length : 1;
+            float dur = f.a->time > 0 ? f.a->time : 0.5f;
+            int frame = int(f.t / dur * len);
+            if (frame >= len) frame = len - 1;
+            int col = f.a->x + frame, row = f.rows - 1 - f.a->y;
+            float w = fu * k, h = fv * k;
+            plat::Sprite sp{floorf(x - w / 2), floorf(y - h / 2), w, h, col * fu, row * fv, (col + 1) * fu, (row + 1) * fv,
+                            0xFFFFFFFF};
+            plat::drawSprites(f.tex->handle, &sp, 1, false);
         }
     }
 
@@ -709,6 +817,8 @@ struct ShipViewer {
             }
             game::Battle::Result before = battle.result();
             if (enemyOk) battle.tick(1.0f / 60.0f);
+            collectFx();
+            tickFx(1.0f / 60.0f);
             battle.events().clear();
             if (before == game::Battle::Result::None && battle.result() != before) plat::log("battle result %d", int(battle.result()));
             if (runMode && enemyOk && run.tickCombat(1.0f / 60.0f, battle, enemy))
@@ -1070,9 +1180,12 @@ struct ShipViewer {
         batch.flush();
         if (!compact && small) {
             char buf[96];
-            snprintf(buf, sizeof buf, "EVADE %d%%  MISSILES %d  DRONES %d%s", s.evasion(), s.missiles(), s.droneParts(),
-                     s.cloaked() ? "  CLOAKED" : "");
+            snprintf(buf, sizeof buf, "EVADE %d%%%s", s.evasion(), s.cloaked() ? "  CLOAKED" : "");
             small->draw(float(x), float(sy + 6), buf, s.cloaked() ? rgba(150, 220, 255) : rgba(200, 210, 230));
+            // Missiles / drone parts counters (game art), like the original's top bar.
+            int bx = x + small->measure(buf) + 8;
+            bx += runUi.resBox(2, float(bx), float(sy + 2), s.missiles(), s.missiles() == 0) + 3;
+            runUi.resBox(3, float(bx), float(sy + 2), s.droneParts(), s.droneParts() == 0);
             // Activated systems readiness.
             static const data::SystemId kAct[] = {data::SYS_CLOAKING, data::SYS_TELEPORTER, data::SYS_HACKING,
                                                   data::SYS_BATTERY};
@@ -1086,7 +1199,7 @@ struct ShipViewer {
                 else if (st->charge >= 1.0f && (st->power > 0 || st->subsystem)) snprintf(b2, sizeof b2, "%s READY", kNm[k]);
                 else snprintf(b2, sizeof b2, "%s %d%%", kNm[k], int(st->charge * 100));
                 if (kAct[k] == data::SYS_HACKING && battle.hackAttached(0)) snprintf(b2 + strlen(b2), sizeof b2 - strlen(b2), "*");
-                small->draw(float(lx), float(sy + 15), b2, st->charge >= 1.0f ? rgba(120, 230, 120) : rgba(170, 175, 190));
+                small->draw(float(lx), float(sy + 24), b2, st->charge >= 1.0f ? rgba(120, 230, 120) : rgba(170, 175, 190));
                 lx += small->measure(b2) + 6;
             }
         }
@@ -1096,7 +1209,7 @@ struct ShipViewer {
         const auto& ds = sim.drones();
         if (ds.empty() || !small || !icons) return;
         static const char* kKeys[3] = {"{UP}", "{RIGHT}", "{DOWN}"};
-        int y = 62;
+        int y = 74;
         for (int i = 0; i < int(ds.size()) && i < 3; ++i) {
             const game::DroneState& d = ds[size_t(i)];
             batch.rect(4, y, 92, 12, rgba(15, 20, 28, 200));
@@ -1419,6 +1532,7 @@ struct ShipViewer {
                 drawSpaceDrones();
                 drawProjectiles();
             }
+            drawFx();
             drawHullAndShields(6, 26, sim, false);
             if (enemyOk && !zoom) {
                 drawHullAndShields(kEnemyPanelX + 4, kEnemyPanelY + kEnemyPanelH - 18, enemy, true);
@@ -1601,6 +1715,7 @@ int main(int, char**) {
     sv.runUi.body = bodyFont.valid() ? &bodyFont : &smallFont;
     sv.runUi.small = &smallFont;
     sv.runUi.icons = &icons;
+    sv.runUi.tc = &sv.cache;
     if (const char* e = getenv("FTLPSP_SANDBOX")) sv.runMode = atoi(e) == 0;
     if (const char* e = getenv("FTLPSP_SEED")) sv.runSeed = uint64_t(atoll(e));
     plat::log("after events: free %u KB", unsigned(plat::freeMemBytes() / 1024));

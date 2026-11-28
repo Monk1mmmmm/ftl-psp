@@ -116,6 +116,13 @@ private:
     gfx::TextureCache* tc_ = nullptr;
     std::vector<bool> selected_;
     float animClock_ = 0;
+    const gfx::Texture* gibs_[data::kMaxGibs] = {};
+    const gfx::Texture* smoke_ = nullptr;
+    float destroyedT_ = 0;  // seconds since the hull reached 0 (gibs drift apart)
+    void drawGibs(const View& v) const;
+
+public:
+    float destroyedTime() const { return destroyedT_; }
 };
 
 }  // namespace game

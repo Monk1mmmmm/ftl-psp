@@ -185,7 +185,7 @@ void Battle::resolve(Projectile& p) {
         c.droneSlot = p.droneSlot;
         if (target->addCrew(c, p.targetRoom) >= 0) d.crewUid = c.uid;
         p.hit = true;
-        events_.push_back({Event::Boarded, ts, p.targetRoom});
+        pushEvent(Event::Boarded, ts, p.targetRoom, p.tx, p.ty, nullptr);
         plat::log("battle: side %d boarding drone lands in room %d", p.fromSide, p.targetRoom);
         return;
     }
@@ -194,20 +194,20 @@ void Battle::resolve(Projectile& p) {
     if (p.targetRoom < 0) {  // flak piece outside any room
         p.hit = false;
         p.missOffset = 60.0f;
-        events_.push_back({Event::Miss, ts, -1});
+        pushEvent(Event::Miss, ts, -1, p.tx, p.ty, p.bp);
         return;
     }
     if (!bomb && int(rng_.below(100)) < target->evasion()) {
         p.hit = false;
         p.missOffset = 120.0f;
-        events_.push_back({Event::Miss, ts, p.targetRoom});
+        pushEvent(Event::Miss, ts, p.targetRoom, p.tx, p.ty, &w);
         return;
     }
     if (target->superShield() > 0) {
         int d = w.damage > 0 ? w.damage : 1;
         target->setSuperShield(target->superShield() - d, target->superShieldMax());
         p.hit = false;
-        events_.push_back({Event::ShieldHit, ts, p.targetRoom});
+        pushEvent(Event::ShieldHit, ts, p.targetRoom, p.tx, p.ty, &w);
         return;
     }
     bool bypass = w.kind == data::WeaponType::Missile || bomb || w.sp >= target->shieldLayers();
@@ -216,12 +216,23 @@ void Battle::resolve(Projectile& p) {
         if (w.ion > 0)
             if (const SystemState* sh = target->system(data::SYS_SHIELDS)) target->ionize(sh->room, w.ion);
         p.hit = false;
-        events_.push_back({Event::ShieldHit, ts, p.targetRoom});
+        pushEvent(Event::ShieldHit, ts, p.targetRoom, p.tx, p.ty, &w);
         return;
     }
     p.hit = true;
     target->takeHit(p.targetRoom, w);
-    events_.push_back({Event::HullHit, ts, p.targetRoom});
+    pushEvent(Event::HullHit, ts, p.targetRoom, p.tx, p.ty, &w);
+}
+
+void Battle::pushEvent(Event::Kind k, int side, int room, float gx, float gy, const data::WeaponBlueprint* bp) {
+    Event e;
+    e.kind = k;
+    e.side = side;
+    e.room = room;
+    e.gx = gx;
+    e.gy = gy;
+    e.bp = bp;
+    if (events_.size() < 64) events_.push_back(e);
 }
 
 void Battle::tickBeam(Projectile& p, float dt) {
@@ -245,7 +256,7 @@ void Battle::tickBeam(Projectile& p, float dt) {
         if (target->superShield() > 0) {  // Zoltan shield absorbs the whole beam
             target->setSuperShield(target->superShield() - (w.damage > 0 ? w.damage : 1), target->superShieldMax());
             p.blocked = true;
-            events_.push_back({Event::ShieldHit, 1 - p.fromSide, room});
+            pushEvent(Event::ShieldHit, 1 - p.fromSide, room, x, y, &w);
             return;
         }
         if (p.layersAtContact < 0) p.layersAtContact = target->shieldLayers();
@@ -253,12 +264,12 @@ void Battle::tickBeam(Projectile& p, float dt) {
         int eff = w.damage - layers;
         if (layers > 0 && eff <= 0) {  // fully blocked by shields
             p.blocked = true;
-            events_.push_back({Event::ShieldHit, 1 - p.fromSide, room});
+            pushEvent(Event::ShieldHit, 1 - p.fromSide, room, x, y, &w);
             return;
         }
         p.hit = true;
         target->takeHit(room, w, eff > 0 ? eff : 0);
-        events_.push_back({Event::HullHit, 1 - p.fromSide, room});
+        pushEvent(Event::HullHit, 1 - p.fromSide, room, x, y, &w);
     }
 }
 
@@ -321,7 +332,7 @@ void Battle::tickDrones(int s, float dt) {
                             shooter->setDronePowered(p.droneSlot, false);
                         }
                     }
-                    events_.push_back({Event::ShotDown, s, -1});
+                    pushEvent(Event::ShotDown, s, -1, p.tx, p.ty, p.bp);
                     plat::log("battle: side %d defense drone shoots down a projectile", s);
                     break;
                 }
@@ -432,7 +443,7 @@ int Battle::teleportSend(int s, int roomId) {
     if (sent) {
         plat::log("battle: side %d teleports %d crew to room %d", s, sent, roomId);
         own->consumeCharge(data::SYS_TELEPORTER);
-        events_.push_back({Event::Boarded, 1 - s, roomId});
+        pushEvent(Event::Boarded, 1 - s, roomId, 0, 0, nullptr);
     }
     return sent;
 }

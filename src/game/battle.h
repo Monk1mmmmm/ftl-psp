@@ -75,10 +75,13 @@ public:
         enum Kind { ShieldHit, HullHit, Miss, ShotDown, Boarded } kind;
         int side;  // ship that was targeted
         int room;
+        float gx = 0, gy = 0;  // impact point in the target ship's grid px
+        const data::WeaponBlueprint* bp = nullptr;
     };
     std::vector<Event>& events() { return events_; }
 
 private:
+    void pushEvent(Event::Kind k, int side, int room, float gx, float gy, const data::WeaponBlueprint* bp);
     void fireReady(int side);
     void spawnVolleyShots(int side, float dt);
     void spawnShot(int side, const data::WeaponBlueprint* bp, int room, int room2, int weaponSlot, int droneSlot);

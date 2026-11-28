@@ -2,6 +2,19 @@
 
 Newest first. Each item: commit, what to check. Copy `build/psp/EBOOT.PBP` (and `out/FTLPSP.PAK` when noted).
 
+## Effects + resource icons — copy EBOOT.PBP
+
+- Hits: each weapon's explosion anim at the impact point (lasers small, missiles/bombs bigger, ion blue, weapons with
+  `explosion_random` a random big one); shield hits show a blue ripple.
+- Burning tiles emit smoke puffs.
+- Destroyed ship: a chain of big explosions, then the hull splits into its gib pieces that drift apart and fade.
+  In runs the reward / game-over dialog waits ~3 s so you see it.
+- Resource counters use the game's art: missiles + drone parts next to EVADE (top-left), scrap/fuel/missiles/drone
+  parts on the star map, store and ship screens (red variant when empty / low fuel).
+- Choice previews and the green outcome line in dialogs use icons ({scrap cog} -25~-15, {fuel} +2 …);
+  store rows for fuel / missiles / drone parts have their icon.
+- Check: icons readable at PSP size; FPS during big explosions; the dialog text never overlaps the outcome line.
+
 ## Feedback fixes (after HW test of part 2) — copy EBOOT.PBP
 
 - The green/red "ENEMY DESTROYED" / "YOUR SHIP WAS DESTROYED" banner no longer appears in runs (it was the

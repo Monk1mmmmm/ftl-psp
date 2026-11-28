@@ -5,6 +5,7 @@
 #include "gfx/button_icons.h"
 #include "gfx/debug_text.h"
 #include "gfx/font.h"
+#include "gfx/texture_cache.h"
 #include "platform/platform.h"
 
 namespace data { class TextDb; }
@@ -17,6 +18,14 @@ public:
     gfx::Font* body = nullptr;   // 10
     gfx::Font* small = nullptr;  // 8
     gfx::ButtonIcons* icons = nullptr;
+    gfx::TextureCache* tc = nullptr;
+
+    // Resource art from the game (statusUI counter boxes). kind: 0 scrap, 1 fuel, 2 missiles, 3 drone parts.
+    // Box with the value printed in its right part (FTL top-bar style); returns width.
+    int resBox(int kind, float x, float y, int value, bool low = false) const;
+    // Text with {SCRAP} {FUEL} {MISSILES} {DRONES} icons, word-wrapped to maxW (0 = no wrap).
+    // Returns lines drawn (measureOnly: count only).
+    int drawRich(const gfx::Font& f, float x, float y, int maxW, const char* s, uint32_t color, bool measureOnly = false) const;
 
     bool mapOpen = false;
     bool shipOpen = false;       // upgrades & cargo screen

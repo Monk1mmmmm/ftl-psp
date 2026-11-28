@@ -71,6 +71,8 @@ public:
         std::string why;        // reason when disabled
     };
     const std::string& eventText() const { return evText_; }
+    // Outcome line (rewards / losses) with {SCRAP} {FUEL} {MISSILES} {DRONES} icon tokens.
+    const std::string& eventSummary() const { return evSummary_; }
     const std::vector<ChoiceView>& choices() const { return choices_; }
     void choose(int i);
 
@@ -139,7 +141,7 @@ private:
     std::vector<std::string> nextSectors_;
     // dialog
     int evIdx_ = -1;
-    std::string evText_;
+    std::string evText_, evSummary_;
     std::vector<ChoiceView> choices_;
     bool pendingStore_ = false;
     bool inCombatDialog_ = false;
@@ -151,6 +153,7 @@ private:
     int surrenderAt_ = -1, escapeAt_ = -1;
     bool surrenderOffered_ = false, escaping_ = false;
     float combatTime_ = 0;
+    float outcomeDelay_ = 0;
     std::vector<StoreItem> store_;
 };
 

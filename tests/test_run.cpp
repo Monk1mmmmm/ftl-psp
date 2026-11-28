@@ -185,8 +185,8 @@ void testRun() {
         game::Run run;
         run.start(bps, db2, text, &ship, 1);
         RCHECK(run.choices().size() == 3);
-        RCHECK(run.choices()[0].disabled && run.choices()[0].preview == "Fuel -20");
-        RCHECK(!run.choices()[1].disabled && run.choices()[1].preview == "Fuel -2~-1, Scrap +10~+20");
+        RCHECK(run.choices()[0].disabled && run.choices()[0].preview == "{FUEL}-20");
+        RCHECK(!run.choices()[1].disabled && run.choices()[1].preview == "{FUEL}-2~-1, {SCRAP}+10~+20");
         int fuel0 = run.fuel;
         run.choose(0);  // refused
         RCHECK(run.phase() == game::Run::Phase::Event && run.fuel == fuel0 && !run.toast.empty());

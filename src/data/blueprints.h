@@ -48,6 +48,7 @@ struct WeaponBlueprint {
     int radius = 0;            // flak spread (original px)
     int burstProjectiles = 0;  // flak: real (non-fake) projectiles per shot
     std::string burstImage;    // flak: first real projectile image
+    std::string explosion;     // impact anim (may be "explosion_random")
     int chargeLevels = 0;      // AE charge weapons: volleys stored
     float boostAmount = 0;     // chain weapons: cooldown reduction per volley
     int boostCount = 0;        // max boosts

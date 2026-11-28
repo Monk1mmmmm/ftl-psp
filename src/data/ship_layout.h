@@ -29,6 +29,13 @@ struct Mount {
     char slide;  // 'u','d','l','r','n'
 };
 
+constexpr int kMaxGibs = 8;
+
+struct Gib {
+    int x = 0, y = 0;  // offset of gib image inside the hull image (original px)
+    float vMin = 0, vMax = 0, dirMin = 0, dirMax = 0;  // drift speed (UNVERIFIED units) and direction in degrees
+};
+
 struct ShipLayout {
     // .txt
     int xOffset = 0, yOffset = 0;  // tiles
@@ -42,6 +49,8 @@ struct ShipLayout {
     int floorX = 0, floorY = 0, cloakX = 0, cloakY = 0;
     int mountCount = 0;
     Mount mounts[kMaxMounts];
+    int gibCount = 0;
+    Gib gibs[kMaxGibs];
 
     const Room* room(int id) const;
     // Bounding box of rooms in tiles.

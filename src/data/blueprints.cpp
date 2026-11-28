@@ -128,6 +128,7 @@ void Blueprints::parseWeapon(const core::XmlNode* n) {
         w.shortText = str(t->text);
     }
     w.image = str(n->childText("image"));
+    w.explosion = str(n->childText("explosion"));
     w.damage = n->childInt("damage");
     w.shots = n->childInt("shots", 1);
     w.sp = n->childInt("sp");

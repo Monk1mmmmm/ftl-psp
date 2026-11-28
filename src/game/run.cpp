@@ -16,6 +16,7 @@ constexpr int kCols = 6, kRows = 4, kSkip = 3;
 constexpr float kLinkDist = 1.65f;      // in cell units
 constexpr float kFleetStep = 1.0f / 7.5f;  // map width per jump
 constexpr int kStartFuel = 16, kStartScrap = 10;
+constexpr float kOutcomeDelay = 2.8f;  // s between a fight's end and its dialog (explosion)
 const char* const kRaces[] = {"human", "engi", "mantis", "rock", "energy", "slug", "anaerobic"};
 Run::ChoiceView plainChoice(const char* text) {
     Run::ChoiceView v;
@@ -209,6 +210,7 @@ void Run::arrive() {
     ++jumps;
     ++dialogId;
     toast.clear();
+    evSummary_.clear();
     choices_.clear();
     pendingStore_ = false;
     encounter_ = nullptr;
@@ -430,16 +432,17 @@ void Run::reward(const std::string& level0, const std::string& type, std::string
     player_->addMissiles(mi);
     player_->addDroneParts(dr);
     char buf[96];
-    if (sc) { snprintf(buf, sizeof buf, "  Scrap +%d", sc); summary += buf; }
-    if (fu) { snprintf(buf, sizeof buf, "  Fuel +%d", fu); summary += buf; }
-    if (mi) { snprintf(buf, sizeof buf, "  Missiles +%d", mi); summary += buf; }
-    if (dr) { snprintf(buf, sizeof buf, "  Drone parts +%d", dr); summary += buf; }
+    if (sc) { snprintf(buf, sizeof buf, "  {SCRAP}+%d", sc); summary += buf; }
+    if (fu) { snprintf(buf, sizeof buf, "  {FUEL}+%d", fu); summary += buf; }
+    if (mi) { snprintf(buf, sizeof buf, "  {MISSILES}+%d", mi); summary += buf; }
+    if (dr) { snprintf(buf, sizeof buf, "  {DRONES}+%d", dr); summary += buf; }
 }
 
 void Run::enterEvent(int idx) {
     phase_ = Phase::Event;
     ++dialogId;
     toast.clear();
+    evSummary_.clear();
     choices_.clear();
     evIdx_ = idx;
     if (idx < 0) {
@@ -458,8 +461,8 @@ void Run::enterEvent(int idx) {
         else if (m.type == "missiles") player_->addMissiles(v);
         else if (m.type == "drones") player_->addDroneParts(v);
         else continue;
-        snprintf(buf, sizeof buf, "  %s %+d", m.type == "drones" ? "Drone parts" : m.type == "fuel" ? "Fuel"
-                                               : m.type == "scrap" ? "Scrap" : "Missiles", v);
+        snprintf(buf, sizeof buf, "  %s%+d", m.type == "drones" ? "{DRONES}" : m.type == "fuel" ? "{FUEL}"
+                                              : m.type == "scrap" ? "{SCRAP}" : "{MISSILES}", v);
         summary += buf;
     }
     if (!e.rewardType.empty()) reward(e.rewardLevel, e.rewardType, summary);
@@ -567,7 +570,7 @@ void Run::enterEvent(int idx) {
         if (!e.shipLoad.empty()) setupEncounter(e.shipLoad, e.shipHostile);
         else hostile_ = e.shipHostile;
     }
-    if (!summary.empty()) evText_ += "\n\n" + summary.substr(2);
+    if (!summary.empty()) evSummary_ = summary.substr(2);
     for (int i = 0; i < int(e.choices.size()); ++i) {
         const data::ChoiceDef& c = e.choices[size_t(i)];
         if (!reqMet(c)) continue;
@@ -598,10 +601,12 @@ void Run::previewChoice(const data::ChoiceDef& c, ChoiceView& v) const {
     for (const data::ItemMod& m : e.items) {
         const char* nm = m.type == "fuel" ? "Fuel" : m.type == "scrap" ? "Scrap" : m.type == "missiles" ? "Missiles"
                        : m.type == "drones" ? "Drone parts" : nullptr;
+        const char* tok = m.type == "fuel" ? "{FUEL}" : m.type == "scrap" ? "{SCRAP}" : m.type == "missiles" ? "{MISSILES}"
+                        : "{DRONES}";
         if (!nm) continue;
         int lo = m.min < m.max ? m.min : m.max, hi = m.min < m.max ? m.max : m.min;
-        if (lo == hi) snprintf(buf, sizeof buf, "%s %+d", nm, lo);
-        else snprintf(buf, sizeof buf, "%s %+d~%+d", nm, lo, hi);
+        if (lo == hi) snprintf(buf, sizeof buf, "%s%+d", tok, lo);
+        else snprintf(buf, sizeof buf, "%s%+d~%+d", tok, lo, hi);
         add(buf);
         // Can't pay what you don't have: worst case of a cost must be covered.
         if (lo < 0) {
@@ -627,7 +632,7 @@ void Run::previewChoice(const data::ChoiceDef& c, ChoiceView& v) const {
     if (!e.weapon.empty()) add("Weapon");
     if (!e.drone.empty()) add("Drone");
     if (!e.augment.empty()) add("Augment");
-    if (!e.rewardType.empty()) add(e.rewardType == "scrap_only" ? "Scrap" : "Reward");
+    if (!e.rewardType.empty()) add(e.rewardType == "scrap_only" ? "{SCRAP}" : e.rewardType == "fuel_only" ? "{FUEL}" : "Reward");
     if (e.repair) add("Full repair");
     if (e.store) add("Store");
     if (e.hasShip && e.shipHostile) add("Fight");
@@ -703,6 +708,15 @@ bool Run::tickCombat(float dt, Battle& battle, Ship& enemy) {
     combatTime_ += dt;
     using R = Battle::Result;
     R r = battle.result();
+    if (r != R::None && outcomeDelay_ < kOutcomeDelay) {  // let the explosion play
+        outcomeDelay_ += dt;
+        return false;
+    }
+    outcomeDelay_ = 0;
+    if (r != R::None) {
+        evSummary_.clear();
+        ++dialogId;
+    }
     if (r == R::PlayerDestroyed || r == R::PlayerCrewDead) {
         phase_ = Phase::GameOver;
         evText_ = r == R::PlayerDestroyed ? "Your ship was destroyed." : "Your crew is dead.";
@@ -723,7 +737,7 @@ bool Run::tickCombat(float dt, Battle& battle, Ship& enemy) {
                                              : "The enemy crew is dead. You strip their ship for parts.";
             std::string summary;
             reward(r == R::EnemyDestroyed ? "MED" : "HIGH", "standard", summary);
-            if (!summary.empty()) evText_ += "\n\n" + summary.substr(2);
+            if (!summary.empty()) evSummary_ = summary.substr(2);
             choices_.clear();
             choices_.push_back(plainChoice("Continue."));
         }
@@ -782,9 +796,9 @@ void Run::genStore() {
         it.price = price;
         store_.push_back(it);
     };
-    add(StoreItem::Fuel, "fuel", "Fuel", 3);
-    add(StoreItem::Missiles, "missiles", "Missile", 6);
-    add(StoreItem::DroneParts, "drones", "Drone part", 8);
+    add(StoreItem::Fuel, "fuel", "{FUEL} Fuel", 3);
+    add(StoreItem::Missiles, "missiles", "{MISSILES} Missile", 6);
+    add(StoreItem::DroneParts, "drones", "{DRONES} Drone part", 8);
     add(StoreItem::Repair, "repair", "Repair 1 hull", 2 + (sector - 1) / 3);
     auto weighted = [&](int rarity) { return rarity > 0 && rng_.below(6) >= uint32_t(rarity - 1); };
     for (int k = 0, tries = 0; k < 3 && tries < 60; ++tries) {

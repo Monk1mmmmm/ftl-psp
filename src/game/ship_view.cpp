@@ -41,6 +41,18 @@ bool ShipView::load(const core::Pak& pak, const data::AnimDb& anims, const data:
     }
     snprintf(path, sizeof path, "img/ship/%s_floor.png", bp.img.c_str());
     floor_ = tc.get(path);
+    // Explosion pieces (same folder as the hull).
+    for (int i = 0; i < data::kMaxGibs; ++i) gibs_[i] = nullptr;
+    for (int i = 0; i < layout_.gibCount; ++i) {
+        snprintf(path, sizeof path, "img/ship/%s_gib%d.png", bp.img.c_str(), i + 1);
+        gibs_[i] = tc.get(path);
+        if (!gibs_[i]) {
+            snprintf(path, sizeof path, "img/ships_glow/%s_gib%d.png", bp.img.c_str(), i + 1);
+            gibs_[i] = tc.get(path);
+        }
+    }
+    destroyedT_ = 0;
+    smoke_ = tc.get("img/effects/fire_smoke.png");
     doorSheet_ = tc.get("img/effects/door_sheet.png");
     snprintf(path, sizeof path, "img/ship/%s_shields1.png", bp.img.c_str());
     shields_ = tc.get(path);
@@ -178,10 +190,50 @@ void ShipView::drawTileAnims(const View& v, const Ship& ship) const {
             }
         if (n) plat::drawSprites(t->handle, sp, n, false);
     }
+    // Smoke puffs rising from burning tiles (fire_smoke.png: 7-frame strip, no anim entry; UNVERIFIED layout).
+    if (smoke_) {
+        const int frames = 7;
+        float fu = float(smoke_->w) / frames, fv = float(smoke_->h);
+        plat::Sprite sp[96];
+        int n = 0;
+        for (int ty = y0; ty < y1 && n < 96; ++ty)
+            for (int tx = x0; tx < x1 && n < 96; ++tx) {
+                const TileState* ts = ship.tile(tx, ty);
+                if (!ts || ts->fire <= 0) continue;
+                float ph = fmodf(animClock_ * 0.8f + float((tx * 7 + ty * 3) % 10) / 10.0f, 1.0f);  // 0..1 life
+                int frame = int(ph * frames) % frames;
+                float cx = v.sx(gx + (tx + 0.5f) * data::kTile), cy = v.sy(gy + (ty + 0.5f) * data::kTile) - ph * 10.0f * k;
+                float w = fu * k, h = fv * k;
+                int al = int(170 * (1.0f - ph));
+                sp[n++] = plat::Sprite{floorf(cx - w / 2), floorf(cy - h), w, h, frame * fu, 0, (frame + 1) * fu, fv,
+                                       uint32_t(al) * 0x01010101u};
+            }
+        if (n) plat::drawSprites(smoke_->handle, sp, n, false);
+    }
+}
+
+void ShipView::drawGibs(const View& v) const {
+    // Each piece drifts along its XML direction (degrees clockwise from up, UNVERIFIED) at
+    // velocity × 70 + 6 px/s (UNVERIFIED), fading out after ~2 s. No free rotation on our sprites.
+    const float t = destroyedT_;
+    int a = t < 2.0f ? 255 : t > 4.0f ? 0 : int(255 * (4.0f - t) / 2.0f);
+    if (a <= 0) return;
+    for (int i = 0; i < layout_.gibCount; ++i) {
+        const gfx::Texture* g = gibs_[i];
+        if (!g) continue;
+        const data::Gib& gb = layout_.gibs[i];
+        float f = float((i * 37) % 100) / 100.0f;  // deterministic pick inside the ranges
+        float vel = (gb.vMin + (gb.vMax - gb.vMin) * f) * 70.0f + 6.0f;
+        float dir = (gb.dirMin + (gb.dirMax - gb.dirMin) * f) * 3.14159265f / 180.0f;
+        float wx = gridX() + layout_.imgX + gb.x + sinf(dir) * vel * t;
+        float wy = gridY() + layout_.imgY + gb.y - cosf(dir) * vel * t;
+        drawTex(g, v, wx, wy, uint32_t(a) * 0x01010101u);
+    }
 }
 
 void ShipView::tick(float dt, const Ship& ship) {
     animClock_ += dt;
+    destroyedT_ = ship.destroyed() ? destroyedT_ + dt : 0.0f;
     for (size_t i = 0; i < doorT_.size(); ++i) {
         float d = (ship.doorOpen(int(i)) ? 1.0f : -1.0f) * dt * 4.0f;  // ~0.25 s (UNVERIFIED)
         doorT_[i] = fminf(1.0f, fmaxf(0.0f, doorT_[i] + d));
@@ -314,6 +366,10 @@ void ShipView::drawWeapons(const View& v) const {
 
 void ShipView::draw(const View& v, gfx::QuadBatch& qb, const Ship& ship) const {
     const float gx = gridX(), gy = gridY();
+    if (ship.destroyed() && layout_.gibCount > 0 && destroyedT_ > 0.35f) {  // blown apart
+        drawGibs(v);
+        return;
+    }
     drawTex(hull_, v, gx + layout_.imgX, gy + layout_.imgY);
     // Deployed (powered) state, drawn over the hull. Unpowered weapons retract along `slide`
     // under the hull (UNVERIFIED distance) - handled when power exists.
