@@ -177,7 +177,9 @@ struct Cmd {
 
 struct Voice {
     const Pcm* pcm = nullptr;
-    uint32_t pos = 0, step = 65536;  // 16.16 source frames
+    // Source position: whole frames + 16-bit fraction. (A single 16.16 uint32 wraps at 65536
+    // frames, ~3 s at 22 kHz: longer sounds such as the jump looped their start forever.)
+    uint32_t frame = 0, frac = 0, step = 65536;
     int volL = 0, volR = 0;
 };
 }  // namespace
@@ -206,7 +208,7 @@ struct Mixer {
                 if (slot < 0) slot = 0;  // all busy: steal the first
                 Voice& v = voices[slot];
                 v.pcm = c.pcm;
-                v.pos = 0;
+                v.frame = v.frac = 0;
                 v.step = uint32_t((uint64_t(c.pcm->rate) << 16) / plat::kAudioRate);
                 v.volL = c.volL;
                 v.volR = c.volR;
@@ -256,18 +258,20 @@ struct Mixer {
             const int l = v.volL * sg >> 8, r = v.volR * sg >> 8;
             const int ch = p.channels;
             for (int i = 0; i < frames; ++i) {
-                const int f = int(v.pos >> 16);
+                const int f = int(v.frame);
                 if (f >= p.frames) {
                     v.pcm = nullptr;
                     break;
                 }
-                const int g = f + 1 < p.frames ? f + 1 : f, fr = int((v.pos & 0xFFFF) >> 1);  // 15 bits
+                const int g = f + 1 < p.frames ? f + 1 : f, fr = int(v.frac >> 1);  // 15 bits
                 const int a0 = p.data[f * ch], a1 = p.data[g * ch];
                 const int b0 = p.data[f * ch + ch - 1], b1 = p.data[g * ch + ch - 1];
                 const int sl = a0 + ((a1 - a0) * fr >> 15), sr = b0 + ((b1 - b0) * fr >> 15);
                 acc[i * 2] += sl * l >> 8;
                 acc[i * 2 + 1] += sr * r >> 8;
-                v.pos += v.step;
+                v.frac += v.step;
+                v.frame += v.frac >> 16;
+                v.frac &= 0xFFFF;
             }
         }
         active.store(uint32_t(playing));
@@ -546,6 +550,8 @@ void Audio::start(const Pcm* p, float volume, float pan) {
 }
 
 void Audio::play(const std::string& name, float pan) {
+    static const bool trace = getenv("FTLPSP_SFXLOG") != nullptr;  // debugging: every sound played
+    if (trace) plat::log("sfx %s", name.c_str());
     if (!mixer_ || sfxVol_ <= 0) return;
     auto it = sounds_.find(name);
     if (it == sounds_.end()) return;

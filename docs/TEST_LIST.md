@@ -2,6 +2,14 @@
 
 Newest first. Each item: commit, what to check. Copy `build/psp/EBOOT.PBP` (and `out/FTLPSP.PAK` when noted).
 
+## Fix: long sounds looping forever — copy EBOOT.PBP (PAK unchanged)
+
+- Jump to a beacon: the jump sound plays once (~5 s) and stops. Before, its first ~3 s looped
+  forever on the star map.
+- Other long sounds also end: buying something in a store, an achievement / ship unlock toast,
+  cloaking, the flagship surge warning.
+- Over a long session, sounds don't cut out or turn into noise (stuck voices used to pile up).
+
 ## Mind control (new system) — copy EBOOT.PBP (PAK unchanged)
 
 - Sandbox vs the stage-3 flagship (BOSS_3_NORMAL_DLC): after its boarders arrive (~20 s), one of
