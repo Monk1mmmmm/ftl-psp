@@ -219,6 +219,11 @@ void testRun() {
             enemy.init(run.enemyBlueprint(), L, &bps);
             run.applyEnemyStatus(enemy);
             RCHECK(enemy.aiTakeover() && enemy.artillery().size() == 1);
+            if (ph == 1) {  // one crewman stands in the gun's room
+                int inGun = 0;
+                for (int i = 0; i < enemy.crewCount(); ++i) inGun += enemy.crew(i).room == 1;
+                RCHECK(inGun >= 1);
+            }
             if (ph == 3) RCHECK(enemy.superShield() == 12);
             game::Battle battle;
             battle.start(&ship, &enemy, 5, &bps);

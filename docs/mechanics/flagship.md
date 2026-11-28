@@ -86,8 +86,12 @@ Sandbox (Menu ▸ Developer ▸ Combat sandbox) loads a `BOSS_*` blueprint unsca
 AI takeover, gun levels, Zoltan shield and power surge, but no crew. `FTLPSP_GODMODE=1` (desktop
 tests) keeps the player's hull full.
 
-## Not done yet
+- Crew placement: stations first, then one crewman in each artillery room (enemy ships only; wiki:
+  the gun rooms "contain crew" though they can't be manned), then one per room.
+- Crew loss between stages (wiki): the gunner in the ion gun room (`ARTILLERY_BOSS_4`) leaves with
+  stage 1's lost section, the one in the beam room (`ARTILLERY_BOSS_3`) with stage 2's, if alive.
+  So a fight with no kills goes 11 → 10 → 9.
 
-- Stage-specific crew loss (the gunner in the ion / beam room leaving with the lost section).
+## Not done yet
 - Easy / hard variants; the hard layout's extra rooms.
 - Mind control (stage 3 has the system, it does nothing yet).

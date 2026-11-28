@@ -222,6 +222,10 @@ bool Ship::init(const data::ShipBlueprint& bp, const data::ShipLayout& layout, c
     for (data::SystemId id : kOrder)
         if (const SystemState* s = system(id))
             if (s->stationSlot >= 0) place(s->room, s->stationSlot);
+    // Enemy artillery rooms (Rebel flagship) each hold one crewman, though the gun can't be manned.
+    if (side_ != 0)
+        for (const SystemState& s : systems_)
+            if (s.id == data::SYS_ARTILLERY) place(s.room, 0);
     for (int i = 0; i < layout_.roomCount && next < bp.crewClasses.size(); ++i) {
         const data::Room& r = layout_.rooms[i];
         for (int slot = 0; slot < r.w * r.h && next < bp.crewClasses.size(); ++slot) {

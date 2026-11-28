@@ -1077,6 +1077,11 @@ struct ShipViewer {
                 core::Rng grng(1234 + uint64_t(enemyCur) * 7919 + uint64_t(sector), 11);
                 // Flagship: as in the Last Stand, unscaled
                 enemyBp = eb->name.compare(0, 5, "BOSS_") == 0 ? *eb : game::generateEnemy(*eb, bps, sector, grng);
+                if (eb->name.compare(0, 5, "BOSS_") == 0 && eb->name.size() > 5 && enemyBp.crewClasses.empty()) {
+                    const int n = 12 - (eb->name[5] - '0');  // 11 / 10 / 9: no losses but the lost gunners
+                    enemyBp.crewClasses.assign(size_t(n > 0 ? n : 0), "human");
+                    enemyBp.crewCount = n;
+                }
                 enemy.setSide(1);
                 enemyOk = enemyView.load(pak, anims, bps, enemyBp, cache) && enemy.init(enemyBp, enemyView.layout(), &bps);
                 if (enemyOk && enemyBp.name.compare(0, 5, "BOSS_") == 0) {  // flagship stage as in the Last Stand

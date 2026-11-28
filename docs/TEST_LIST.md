@@ -13,6 +13,8 @@ Newest first. Each item: commit, what to check. Copy `build/psp/EBOOT.PBP` (and 
   The 4th surge says "SHIELD SURGE" and refills its Zoltan shield.
 - Stages 1–2 guns fire a bit slower than before (level 3: laser every 15 s, missiles 17 s).
 - Check the frame rate during the drone swarm (8 drones + shots on screen).
+- With sensors that show the enemy crew: each of the flagship's isolated gun rooms has one crewman
+  (stage 1: 4, stage 2: 3, stage 3: 2). The sandbox flagship now has crew (11 / 10 / 9).
 
 ## M9 first pass: the Last Stand and the Rebel flagship — copy EBOOT.PBP (PAK unchanged)
 

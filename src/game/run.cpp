@@ -609,6 +609,18 @@ void Run::bossBeaten(const Ship& enemy) {
     bossFight_ = false;
     hostile_ = false;
     bossCrew_ = enemy.nativeCount();
+    // The section lost with the stage takes its gunner along (wiki): the ion gun after stage 1,
+    // the beam gun after stage 2.
+    const char* lost = bossPhase_ == 1 ? "ARTILLERY_BOSS_4" : bossPhase_ == 2 ? "ARTILLERY_BOSS_3" : nullptr;
+    for (const WeaponState& a : enemy.artillery()) {
+        if (!lost || !a.bp || a.bp->name != lost || a.sys < 0) continue;
+        const int room = enemy.systems()[size_t(a.sys)].room;
+        for (int i = 0; i < enemy.crewCount(); ++i) {
+            const Crew& c = enemy.crew(i);
+            if (c.alive && c.owner == 1 && !c.traits.drone && c.room == room) --bossCrew_;
+        }
+    }
+    if (bossCrew_ < 0) bossCrew_ = 0;
     player_->setFtlCharge(1.0f);
     if (bossPhase_ >= 3) {
         bossPhase_ = 4;
