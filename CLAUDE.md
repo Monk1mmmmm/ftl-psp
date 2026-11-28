@@ -62,6 +62,10 @@ docs/              outline, mechanics notes, format notes (formats/ftl-dat.md, f
 - Assets: `./bin/python -I tools/convert.py --ftl-dat "<ftl.dat>" --out out/FTLPSP.PAK [--preview out/preview]
   [--audio-rate 22050|44100] [--no-music]` (~10 s, ~159 MB at 22 kHz, writes `out/FTLPSP_report.json`)
 - Deploy to PSP: copy `EBOOT.PBP` + `out/FTLPSP.PAK` to `ms0:/PSP/GAME/FTLPSP/`
+- XMB icon / background (optional, user's own images, never committed):
+  `./bin/python -I tools/pbp_art.py --icon <logo> --background <art>` writes `local/ICON0.PNG`
+  (144x80) + `local/PIC1.PNG` (480x272); re-run the PSP cmake configure to pick them up.
+  The XMB title ("FTL: Faster Than Light") is set in CMakeLists.txt.
 
 ## Code conventions
 

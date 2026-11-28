@@ -2,6 +2,12 @@
 
 Newest first. Each item: commit, what to check. Copy `build/psp/EBOOT.PBP` (and `out/FTLPSP.PAK` when noted).
 
+## XMB name and art — copy EBOOT.PBP (PAK unchanged)
+
+- In the XMB (Game ▸ Memory Stick) the game is listed as "FTL: Faster Than Light" with the FTL
+  logo tile; highlighting it shows the planet-and-fleet art as the background.
+- The game still launches from it.
+
 ## Space backgrounds — copy EBOOT.PBP (PAK unchanged)
 
 - Behind the ships there is now a space background (star field / nebula / red star) and usually a

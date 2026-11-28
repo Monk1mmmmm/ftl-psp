@@ -12,6 +12,7 @@ __pycache__/
 
 # Anything derived from original game files — never commit
 /extracted/
+/local/
 *.PAK
 *.pak
 *.dat
