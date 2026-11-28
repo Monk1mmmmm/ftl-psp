@@ -2,6 +2,11 @@
 
 Newest first. Each item: commit, what to check. Copy `build/psp/EBOOT.PBP` (and `out/FTLPSP.PAK` when noted).
 
+## XMB hover music — copy EBOOT.PBP (PAK unchanged)
+
+- In the XMB, highlight the game: after a moment the title music plays (28 s, fades out at the
+  end; the XMB loops it), over the background art. Moving off the game stops it.
+
 ## Main menu, item names, HULL label, D-pad beside rule — copy EBOOT.PBP (PAK unchanged)
 
 - Boot shows the main menu (title art, title music). Up/Down moves the yellow highlight (with a

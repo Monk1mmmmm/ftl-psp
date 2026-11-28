@@ -62,9 +62,11 @@ docs/              outline, mechanics notes, format notes (formats/ftl-dat.md, f
 - Assets: `./bin/python -I tools/convert.py --ftl-dat "<ftl.dat>" --out out/FTLPSP.PAK [--preview out/preview]
   [--audio-rate 22050|44100] [--no-music]` (~10 s, ~159 MB at 22 kHz, writes `out/FTLPSP_report.json`)
 - Deploy to PSP: copy `EBOOT.PBP` + `out/FTLPSP.PAK` to `ms0:/PSP/GAME/FTLPSP/`
-- XMB icon / background (optional, user's own images, never committed):
-  `./bin/python -I tools/pbp_art.py --icon <logo> --background <art>` writes `local/ICON0.PNG`
-  (144x80) + `local/PIC1.PNG` (480x272); re-run the PSP cmake configure to pick them up.
+- XMB icon / background / hover music (optional, user's own files, never committed):
+  `./bin/python -I tools/pbp_art.py --icon <logo> --background <art> --ftl-dat "<ftl.dat>"` writes
+  `local/ICON0.PNG` (144x80), `local/PIC1.PNG` (480x272) and `local/SND0.AT3` (28 s of the title
+  music, ATRAC3 LP2, ~450 KB); re-run the PSP cmake configure to pick them up. SND0 needs ffmpeg
+  and atracdenc (built from source in `~/src/atracdenc`, with libsndfile in `~/src/local`).
   The XMB title ("FTL: Faster Than Light") is set in CMakeLists.txt.
 
 ## Code conventions

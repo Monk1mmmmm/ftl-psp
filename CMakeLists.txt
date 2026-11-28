@@ -55,6 +55,9 @@ if(PSP)
   if(EXISTS "${CMAKE_SOURCE_DIR}/local/PIC1.PNG")
     list(APPEND PBP_ART BACKGROUND_PATH "${CMAKE_SOURCE_DIR}/local/PIC1.PNG")
   endif()
+  if(EXISTS "${CMAKE_SOURCE_DIR}/local/SND0.AT3")
+    list(APPEND PBP_ART MUSIC_PATH "${CMAKE_SOURCE_DIR}/local/SND0.AT3")
+  endif()
   create_pbp_file(
     TARGET ftlpsp
     TITLE "FTL: Faster Than Light"
