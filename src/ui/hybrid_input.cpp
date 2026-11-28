@@ -24,14 +24,16 @@ int TargetSet::hit(float px, float py) const {
     return best;
 }
 
+TargetKind HybridInput::dpadKind() const {
+    return targeting_ ? TargetKind::EnemyRoom
+         : dpadMode_ == DpadMode::Rooms ? TargetKind::Room
+         : dpadMode_ == DpadMode::Doors ? TargetKind::Door
+                                        : TargetKind::System;
+}
+
 int HybridInput::snap(const TargetSet& t, int dx, int dy) const {
     // D-pad moves between targets of ONE kind (current DpadMode) so it's predictable.
-    // Nearest center in a cone around the pressed direction; score = along + 2x perpendicular.
-    const TargetKind want = targeting_ ? TargetKind::EnemyRoom
-                          : dpadMode_ == DpadMode::Rooms   ? TargetKind::Room
-                          : dpadMode_ == DpadMode::Doors   ? TargetKind::Door
-                          : dpadMode_ == DpadMode::Crew    ? TargetKind::Crew
-                                                           : TargetKind::System;
+    const TargetKind want = dpadKind();
     // 1) Targets directly beside the current one: entirely on the pressed side and overlapping it
     //    across the direction (e.g. left/right between two rooms that share a wide room above:
     //    the wide room is not beside either, so it isn't picked). Nearest edge gap wins.
@@ -100,9 +102,29 @@ void HybridInput::update(const plat::InputState& in, const TargetSet& targets, C
     if (L && (in.pressed & ~BTN_L)) lChord_ = true;
     if (in.released & BTN_L) {
         if (lDown_ && !lChord_) {
-            dpadMode_ = DpadMode((int(dpadMode_) + 1) % (systemsMode_ ? 4 : 3));
+            dpadMode_ = DpadMode((int(dpadMode_) + 1) % (systemsMode_ ? 3 : 2));
             lockKind_ = TargetKind::None;
             lockId_ = -1;
+            // Back onto the own ship: focus the nearest target of the new kind (not while aiming
+            // at the enemy, where the D-pad stays on enemy rooms).
+            const TargetKind want = targeting_ ? TargetKind::None : dpadKind();
+            int best = -1;
+            float bd = 1e18f;
+            for (int i = 0; i < targets.count; ++i) {
+                const Target& g = targets.items[i];
+                if (g.kind != want) continue;
+                const float vx = g.cx() - cx_, vy = g.cy() - cy_, d = vx * vx + vy * vy;
+                if (d < bd) {
+                    bd = d;
+                    best = i;
+                }
+            }
+            if (best >= 0) {
+                cx_ = targets.items[best].cx();
+                cy_ = targets.items[best].cy();
+                lockKind_ = want;
+                lockId_ = targets.items[best].id;
+            }
         }
         lDown_ = false;
     }

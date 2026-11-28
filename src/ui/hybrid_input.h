@@ -45,8 +45,9 @@ public:
     int hovered() const { return hover_; }  // index into targets, -1 none
     void setCursor(float x, float y) { cx_ = x; cy_ = y; }
     void setCursorSpeed(float pxPerFrame) { speed_ = pxPerFrame; }
-    // What the D-pad jumps between. L tap (press+release alone) cycles Rooms -> Doors -> Crew (-> Systems if enabled).
-    enum class DpadMode : uint8_t { Rooms, Doors, Crew, Systems };
+    // What the D-pad jumps between. L tap (press+release alone) cycles Rooms -> Doors (-> Systems if
+    // enabled) and puts the cursor on the nearest target of the new kind (always on the own ship).
+    enum class DpadMode : uint8_t { Rooms, Doors, Systems };
     // Systems mode (power-bar columns) is only in the cycle when enabled in settings.
     // Weapon targeting: D-pad jumps between enemy rooms, X on an enemy room = TargetRoom.
     void setTargeting(bool on) {
@@ -63,11 +64,12 @@ public:
     }
     DpadMode dpadMode() const { return dpadMode_; }
     static const char* dpadModeName(DpadMode m) {
-        return m == DpadMode::Rooms ? "Rooms" : m == DpadMode::Doors ? "Doors" : m == DpadMode::Crew ? "Crew" : "Systems";
+        return m == DpadMode::Rooms ? "Rooms" : m == DpadMode::Doors ? "Doors" : "Systems";
     }
 
 private:
     int snap(const TargetSet& t, int dx, int dy) const;
+    TargetKind dpadKind() const;
 
     float cx_ = plat::kScreenW / 2, cy_ = plat::kScreenH / 2;
     int hover_ = -1;

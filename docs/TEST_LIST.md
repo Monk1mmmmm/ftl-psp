@@ -17,6 +17,9 @@ Newest first. Each item: commit, what to check. Copy `build/psp/EBOOT.PBP` (and 
 - HULL label (top-left): the whole word is readable; the tab's slanted edge comes after the L.
 - D-pad in Rooms mode: with two rooms side by side under one wide room, Left/Right moves between
   the two bottom rooms (not up to the wide one); Up still reaches the wide room.
+- L tap cycles Rooms -> Doors only (Crew mode removed; Systems too if "Select power bars" is On).
+  Each tap puts the cursor on the nearest room / door of your ship, also when the cursor was over
+  the enemy panel.
 
 ## XMB name and art — copy EBOOT.PBP (PAK unchanged)
 

@@ -2343,8 +2343,7 @@ struct ShipViewer {
     // Always-visible badge showing what the D-pad jumps between, plus a flash of every
     // target of that kind and a short toast right after the mode changes (L tap).
     void drawDpadCue() {
-        const ui::TargetKind kinds[] = {ui::TargetKind::Room, ui::TargetKind::Door, ui::TargetKind::Crew,
-                                        ui::TargetKind::System};
+        const ui::TargetKind kinds[] = {ui::TargetKind::Room, ui::TargetKind::Door, ui::TargetKind::System};
         const ui::TargetKind want = kinds[int(input.dpadMode())];
         const char* name = ui::HybridInput::dpadModeName(input.dpadMode());
         if (modeFlash > 0) {

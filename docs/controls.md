@@ -8,7 +8,7 @@ Implementation: `src/ui/hybrid_input.cpp` → `ui::Cmd` commands (game logic nev
 |---|---|
 | Nub | Free cursor |
 | D-pad | Jump cursor to the next target of the current D-pad mode (Rooms / Doors / Crew) in that direction |
-| L (tap alone) | Cycle D-pad mode: Rooms → Doors → Crew (→ Systems when Menu → Select power bars is On; Off by default). Current mode is always shown in a badge top-right; on change a toast appears and every target of the new kind flashes for ~1 s |
+| L (tap alone) | Cycle D-pad mode: Rooms → Doors (→ Systems when Menu → Select power bars is On; Off by default). The cursor jumps to the nearest target of the new kind on your own ship (also from the enemy panel); not while aiming a weapon. Current mode is always shown in a badge top-right; on change a toast appears and every target of the new kind flashes for ~1 s |
 | ✕ | On a room: move selected crew there, or (nothing selected) select crew in that room, repeated ✕ cycles. On crew: select. On door: open/close. Nothing hovered: deselect |
 | ○ | Cancel / deselect |
 | △ / □ | Power + / − on the hovered room's system (its power-bar column is highlighted) |

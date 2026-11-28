@@ -91,10 +91,14 @@ static void testDpadSnap() {
     ui::HybridInput hi;
     ui::CommandQueue q;
     hi.setCursor(17.5f, 52.5f);  // centre of the bottom-left room
+    uint32_t prev = 0;
     auto press = [&](uint32_t b) {
         plat::InputState in{};
+        in.released = prev;
         hi.update(in, t, q);  // release
+        in.released = 0;
         in.held = in.pressed = b;
+        prev = b;
         hi.update(in, t, q);
         q.clear();
         return hi.hovered() >= 0 ? t.items[hi.hovered()].id : -1;
@@ -104,6 +108,23 @@ static void testDpadSnap() {
     CHECK(press(plat::BTN_UP) == 0);
     CHECK(press(plat::BTN_DOWN) == 1);
     CHECK(press(plat::BTN_DOWN) == 3);
+    // L tap from the enemy panel: Doors mode, cursor on the nearest own door.
+    ui::Target d;
+    d.kind = ui::TargetKind::Door;
+    d.id = 7;
+    d.x = 100;
+    d.y = 30;
+    d.w = 10;
+    d.h = 10;
+    t.add(d);
+    hi.setCursor(400, 100);
+    press(plat::BTN_L);
+    press(0);  // release completes the tap
+    CHECK(hi.dpadMode() == ui::HybridInput::DpadMode::Doors);
+    CHECK(hi.hovered() >= 0 && t.items[hi.hovered()].id == 7 && hi.cursorX() < 200);
+    press(plat::BTN_L);
+    press(0);
+    CHECK(hi.dpadMode() == ui::HybridInput::DpadMode::Rooms);  // no Crew mode; Systems off
 }
 
 int main() {
