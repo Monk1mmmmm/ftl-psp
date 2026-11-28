@@ -287,6 +287,16 @@ const SystemState* Ship::systemInRoom(int roomId) const {
     return nullptr;
 }
 
+void Ship::capArtillery(int max) {
+    for (SystemState& s : systems_) {
+        if (s.id != data::SYS_ARTILLERY || s.capacity <= max) continue;
+        s.capacity = max;
+        if (s.power > max) s.power = max;
+        if (s.want > max) s.want = max;
+        if (s.damage > max) s.damage = max;
+    }
+}
+
 int Ship::reactorFree() const {
     int used = 0;
     for (const SystemState& s : systems_)

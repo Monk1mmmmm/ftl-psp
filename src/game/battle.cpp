@@ -45,6 +45,9 @@ void Battle::start(Ship* player, Ship* enemy, uint64_t seed, const data::Bluepri
     hack_[0] = hack_[1] = Hack{};
     env_.clear();
     envTarget_.clear();
+    surge_ = Surge::None;
+    surgeDrones_.clear();
+    surgeCount_ = 0;
     if (player) player->setIonStorm(false);
     if (enemy) enemy->setIonStorm(false);
     // Ship sides must be set before Ship::init (crew ownership); see Ship::setSide.
@@ -845,6 +848,103 @@ void Battle::tickEnvironment(float dt) {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Rebel flagship power surge (FTL wiki "The Rebel Flagship"; Normal difficulty numbers)
+
+namespace {
+constexpr int kSurgeDrones = 6;      // Easy 4, Normal 6, Hard 7
+constexpr int kSurgeLasers = 7;
+constexpr int kSurgeDroneShots = 2;  // then the drone leaves
+float surgeDelay(core::Rng& r) { return 20.0f + float(r.below(101)) / 10.0f; }  // 20-30 s
+}  // namespace
+
+Battle::Surge Battle::surgeForShip(const std::string& n) {
+    if (n.compare(0, 6, "BOSS_2") == 0) return Surge::Drones;
+    if (n.compare(0, 6, "BOSS_3") == 0) return Surge::Lasers;
+    return Surge::None;
+}
+
+void Battle::setPowerSurge(Surge s) {
+    surge_ = s;
+    surgeCount_ = 0;
+    surgeDrones_.clear();
+    surgeTimer_ = surgeDelay(rng_);
+    surgeBeams_ = int(rng_.below(kSurgeDrones + 1));  // random split, fixed for the fight (UNVERIFIED how)
+    if (s == Surge::Lasers) {
+        const data::WeaponBlueprint* h = bps_ ? bps_->weapon("LASER_HEAVY_1") : nullptr;
+        if (h) {
+            surgeLaser_ = *h;
+        } else {
+            surgeLaser_ = data::WeaponBlueprint{};
+            surgeLaser_.name = "LASER_HEAVY_1";
+            surgeLaser_.kind = data::WeaponType::Laser;
+            surgeLaser_.image = "laser_heavy1";
+        }
+        surgeLaser_.damage = 1;  // wiki: heavy laser blueprint, hard-coded to 1 damage
+        surgeLaser_.sysDamage = surgeLaser_.persDamage = 0;
+    }
+}
+
+void Battle::tickSurge(float dt) {
+    if (surge_ == Surge::None) return;
+    const int s = 1;  // only the flagship surges
+    Ship* own = side(s);
+    Ship* other = side(1 - s);
+    // Surge drones: approach, fire their two shots, leave. They don't need the drone system.
+    for (size_t i = 0; i < surgeDrones_.size(); ++i) {
+        DroneState& d = surgeDrones_[i];
+        if (d.flash > 0) d.flash -= dt;
+        if (!d.deployed) continue;
+        d.angle += dt * 0.6f;
+        d.timer += dt;
+        const float interval = d.bp->speed > 0 ? kCombatDroneInterval / d.bp->speed : 2.0f;
+        if (d.timer < interval) continue;
+        d.timer = 0;
+        if (++d.uses >= kSurgeDroneShots) d.deployed = false;
+        if (other->cloaked()) continue;  // it lines up a shot anyway: counts as one of the two
+        const data::WeaponBlueprint* wb = bps_ ? bps_->weapon(d.bp->weapon.c_str()) : nullptr;
+        if (!wb) continue;
+        spawnShot(s, wb, pickTarget(s, wb), other->randomRoom(), -1, kSurgeSlot + int(i));
+        d.flash = 0.15f;
+    }
+    if (own->destroyed() || other->destroyed()) return;
+    surgeTimer_ -= dt;
+    if (surgeTimer_ > 0) return;
+    surgeTimer_ = surgeDelay(rng_);
+    const bool shield = surgeRestoresShield();
+    ++surgeCount_;
+    if (surge_ == Surge::Drones) {
+        surgeDrones_.clear();
+        const data::DroneBlueprint* cb = bps_ ? bps_->drone("COMBAT_1") : nullptr;
+        const data::DroneBlueprint* bb = bps_ ? bps_->drone("COMBAT_BEAM") : nullptr;
+        for (int k = 0; k < kSurgeDrones; ++k) {
+            const data::DroneBlueprint* b = k < surgeBeams_ ? bb : cb;
+            if (!b) b = cb ? cb : bb;
+            if (!b) break;
+            DroneState d;
+            d.bp = b;
+            d.powered = d.deployed = true;
+            d.angle = float(k) * (6.2832f / float(kSurgeDrones)) + float(rng_.below(60)) / 100.0f;
+            d.timer = -(0.6f + float(rng_.below(16)) / 10.0f);  // flying in
+            surgeDrones_.push_back(d);
+        }
+        plat::log("battle: power surge, %d drones (%d beam)", int(surgeDrones_.size()), surgeBeams_);
+    } else if (shield) {
+        const int m = own->superShieldMax() > 0 ? own->superShieldMax() : 12;
+        own->setSuperShield(m, m);
+        plat::log("battle: power surge, Zoltan shield restored");
+    } else {
+        for (int k = 0; k < kSurgeLasers; ++k) {
+            const size_t n0 = proj_.size();
+            spawnShot(s, &surgeLaser_, pickTarget(s, &surgeLaser_), -1, -1, -1);
+            const int from = own->randomRoom();  // render origin: spread over the hull (one volley)
+            for (size_t j = n0; j < proj_.size(); ++j) proj_[j].artRoom = from;
+        }
+        plat::log("battle: power surge, %d lasers", kSurgeLasers);
+    }
+    pushEvent(Event::PowerSurge, s, -1, 0, 0, nullptr);
+}
+
 void Battle::checkResult() {
     if (result_ != Result::None) return;
     if (player_->destroyed()) result_ = Result::PlayerDestroyed;
@@ -874,6 +974,7 @@ void Battle::tick(float dt) {
     for (int s = 0; s < 2; ++s)
         if (ai_[s]) ai(s, dt);
     tickEnvironment(dt);
+    tickSurge(dt);
     for (int s = 0; s < 2; ++s) {
         fireReady(s);
         spawnVolleyShots(s, dt);

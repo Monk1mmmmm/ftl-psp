@@ -245,6 +245,32 @@ void testRun() {
                 run.choose(0);
                 RCHECK(run.phase() == game::Run::Phase::Combat);
             }
+            if (ph == 3) {  // power surge: 3 volleys of 7 lasers, then the Zoltan shield comes back
+                battle.setPowerSurge(game::Battle::surgeForShip(run.enemyBlueprint().name));
+                RCHECK(battle.powerSurge() == game::Battle::Surge::Lasers);
+                RCHECK(game::Battle::surgeForShip("BOSS_2_NORMAL_DLC") == game::Battle::Surge::Drones);
+                RCHECK(game::Battle::surgeForShip("REBEL_FAT") == game::Battle::Surge::None);
+                RCHECK(battle.surgeTimer() >= 20 && battle.surgeTimer() <= 30);
+                enemy.setSuperShield(0, 12);
+                int surges = 0, warnTicks = 0;
+                size_t maxProj = 0;
+                for (int i = 0; i < 4 * 31 * 10 && surges < 4; ++i) {
+                    step();
+                    warnTicks += battle.surgeWarning();
+                    for (const auto& e : battle.events()) surges += e.kind == game::Battle::Event::PowerSurge;
+                    battle.events().clear();
+                    maxProj = battle.projectiles().size() > maxProj ? battle.projectiles().size() : maxProj;
+                    ship.repairHull(100);
+                    for (int c = 0; c < ship.crewCount(); ++c)
+                        if (ship.crew(c).alive) ship.crewMut(c).hp = 100;
+                    if (surges < 3) RCHECK(enemy.superShield() == 0);
+                }
+                if (surges != 4 || enemy.superShield() != 12 || maxProj < 7)
+                    fprintf(stderr, "surge: %d zs %d proj %d warn %d result %d timer %.1f\n", surges, enemy.superShield(),
+                            int(maxProj), warnTicks, int(battle.result()), battle.surgeTimer());
+                RCHECK(surges == 4 && enemy.superShield() == 12 && maxProj >= 7);
+                RCHECK(warnTicks >= 4 * 49 && warnTicks <= 4 * 51);  // 5 s warning before each
+            }
             enemy.damageHull(100);
             battle.tick(0.1f);
             bool ended = false;

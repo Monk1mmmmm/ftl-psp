@@ -52,6 +52,8 @@ public:
         active_ = false;
         result_ = Result::None;
         proj_.clear();
+        surge_ = Surge::None;
+        surgeDrones_.clear();
     }
     bool active() const { return active_; }
     void tick(float dt);
@@ -66,6 +68,22 @@ public:
     void setEnvironment(const std::string& env, const std::string& target);
     const std::string& environment() const { return env_; }
     float hazardTimer() const { return envTimer_; }
+
+    // Rebel flagship power surge (docs/mechanics/flagship.md), fired by the enemy side every 20-30 s
+    // regardless of its systems: Drones = 6 extra combat / beam drones that fire 2 shots each
+    // (stage 2), Lasers = 7 one-damage heavy laser shots, every 4th surge restores the Zoltan shield
+    // instead (stage 3). Call after start().
+    enum class Surge : uint8_t { None, Drones, Lasers };
+    void setPowerSurge(Surge s);
+    static Surge surgeForShip(const std::string& blueprint);  // BOSS_2* -> Drones, BOSS_3* -> Lasers
+    Surge powerSurge() const { return surge_; }
+    float surgeTimer() const { return surgeTimer_; }          // s until the next surge
+    bool surgeWarning() const { return surge_ != Surge::None && surgeTimer_ <= kSurgeWarn; }
+    bool surgeRestoresShield() const { return surge_ == Surge::Lasers && surgeCount_ % 4 == 3; }
+    static constexpr float kSurgeWarn = 5.0f;
+    // Surge drones in space (render): projectiles from them have droneSlot = kSurgeSlot + index.
+    static constexpr int kSurgeSlot = 100;
+    const std::vector<DroneState>& surgeDrones() const { return surgeDrones_; }
 
     // Player (or AI) actions. Return false if not possible right now.
     bool launchHack(int side, int roomId);
@@ -85,7 +103,7 @@ public:
 
     // Events since the last clear (HUD flashes / sounds later).
     struct Event {
-        enum Kind { ShieldHit, HullHit, Miss, ShotDown, Boarded, Fired } kind;
+        enum Kind { ShieldHit, HullHit, Miss, ShotDown, Boarded, Fired, PowerSurge } kind;
         int side;  // ship that was targeted (Fired: the shooter)
         int room;
         float gx = 0, gy = 0;  // impact point in the target ship's grid px
@@ -129,7 +147,14 @@ private:
     std::string env_, envTarget_;
     float envTimer_ = 0;
     void tickEnvironment(float dt);
+    void tickSurge(float dt);
     Hack hack_[2];
+    Surge surge_ = Surge::None;
+    float surgeTimer_ = 0;
+    int surgeCount_ = 0;      // surges so far
+    int surgeBeams_ = 0;      // of the 6 drones, how many are beam drones (fixed per fight)
+    std::vector<DroneState> surgeDrones_;  // uses = shots fired, timer counts up to the next shot
+    data::WeaponBlueprint surgeLaser_;    // heavy laser with 1 damage
 };
 
 }  // namespace game

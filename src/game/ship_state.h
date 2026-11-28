@@ -180,6 +180,7 @@ public:
     // at a random room (docs/mechanics/combat.md "Artillery").
     std::vector<WeaponState>& artilleryMut() { return artillery_; }
     const std::vector<WeaponState>& artillery() const { return artillery_; }
+    void capArtillery(int max);  // lower every artillery system's level to `max` (flagship stages 1-2)
     // Drones (power from the drones system). Deploying needs a drone part unless already deployed.
     bool setDronePowered(int i, bool on);
     std::vector<DroneState>& dronesMut() { return drones_; }

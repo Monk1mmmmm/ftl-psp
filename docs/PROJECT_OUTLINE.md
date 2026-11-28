@@ -114,7 +114,7 @@ Each milestone verified on **real hardware** before closing (emulator alone is n
 | M6 | code complete except: secret sector, quest polish, sensors level 3/4 displays | docs/mechanics/events.md, sensors.md |
 | M7 | in progress: ship screen (upgrades/cargo/crew rename), hangar with unlock rules (docs/mechanics/unlocks.md), achievements (most detected), profile.sav, save/continue (checkpoints, docs/formats/save.md), crew names | missing: Flagship-win unlocks need M9; some achievements undetected (unlocks.md); audio settings (M8) |
 | M8 | first pass: music (explore/battle crossfade), weapon / UI / ship sounds, volume settings (docs/mechanics/audio.md) | missing: loops (fire, breach), crew / alien sounds, ambience; HW CPU check |
-| M9 | first pass: the Last Stand (Federation base, flagship moving on the map, single-beacon Rebel advance, wait), 3 flagship stages with artillery systems, AI takeover, victory screen + profile win (docs/mechanics/flagship.md) | missing: power surges, mind control, perf/memory pass, a full run won on HW |
+| M9 | first pass: the Last Stand (Federation base, flagship moving on the map, single-beacon Rebel advance, wait), 3 flagship stages with artillery systems, AI takeover, victory screen + profile win, power surges (docs/mechanics/flagship.md) | missing: mind control, perf/memory pass, a full run won on HW |
 | M10 | not started | |
 
 ## 7. Testing

@@ -2,6 +2,18 @@
 
 Newest first. Each item: commit, what to check. Copy `build/psp/EBOOT.PBP` (and `out/FTLPSP.PAK` when noted).
 
+## M9: flagship power surges — copy EBOOT.PBP (PAK unchanged)
+
+- Quickest: Menu ▸ Developer ▸ Combat sandbox, then "Next enemy" until the Rebel Flagship stage 2
+  or 3 (blueprints BOSS_2_NORMAL_DLC / BOSS_3_NORMAL_DLC; the panel title says "Rebel Flagship") (it loads at full strength now, like in the Last Stand). Or meet the flagship in a run.
+- Stage 2: about 20–30 s in, "POWER SURGE 1" flashes top right of the enemy panel for 5 s with a
+  warning sound, then 6 extra drones appear around your ship, fire twice each, and vanish. Every
+  20–30 s again.
+- Stage 3: same warning, then 7 green heavy-laser shots leave the flagship at once (1 damage each).
+  The 4th surge says "SHIELD SURGE" and refills its Zoltan shield.
+- Stages 1–2 guns fire a bit slower than before (level 3: laser every 15 s, missiles 17 s).
+- Check the frame rate during the drone swarm (8 drones + shots on screen).
+
 ## M9 first pass: the Last Stand and the Rebel flagship — copy EBOOT.PBP (PAK unchanged)
 
 - Star map (sectors 1–7): a fainter red band shows where the Rebel fleet will be after your next jump,
@@ -23,7 +35,7 @@ Newest first. Each item: commit, what to check. Copy `build/psp/EBOOT.PBP` (and 
   then **VICTORY**; the ship's win counts for unlocks (Type A of the next ship in the chain).
 - Federation cruiser (if unlocked): its Artillery Beam now works (fires by itself every 50 s at power
   1, faster with more power); a small orange charge bar next to its power column.
-- Not done yet: the flagship's power surges (drone swarms / laser volleys), mind control.
+- Not done yet: mind control.
 - Autoplay ("AI plays my ship"): fights intruders that board outside combat, buys upgrades
   (shields first), keeps oxygen powered in ion storms, unpowers missile weapons with no missiles left.
 

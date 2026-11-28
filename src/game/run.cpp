@@ -1043,6 +1043,9 @@ void Run::applyEnemyStatus(Ship& enemy) const {
     if (bossFight_) {
         enemy.setAiTakeover(true);                         // crew dead: AI flies it (BOSS_AUTOMATED)
         if (bossPhase_ == 3) enemy.setSuperShield(12, 12);  // Zoltan shield, 12 points (FTL wiki)
+        // Wiki: every gun is level 3 in stages 1-2 and 4 in stage 3 (the blueprints say 4 for the
+        // laser / missile guns in all stages; its charge-time table matches level 3).
+        else enemy.capArtillery(3);
         if (bossCrew_ <= 0) enemy.setAutomated(true);
     }
 }

@@ -329,6 +329,7 @@ struct ShipViewer {
             battle.start(&sim, &enemy, run.seed() * 977 + uint64_t(run.jumps), &bps);
             battle.setAi(0, autoplay);
             battle.setEnvironment(run.environment(), run.environmentTarget());
+            battle.setPowerSurge(game::Battle::surgeForShip(enemyBp.name));
             if (!run.environment().empty()) plat::log("run: hazard %s", run.environment().c_str());
         }
         run.combatLoaded();
@@ -1074,9 +1075,15 @@ struct ShipViewer {
             enemyOk = false;
             if (eb) {
                 core::Rng grng(1234 + uint64_t(enemyCur) * 7919 + uint64_t(sector), 11);
-                enemyBp = game::generateEnemy(*eb, bps, sector, grng);
+                // Flagship: as in the Last Stand, unscaled
+                enemyBp = eb->name.compare(0, 5, "BOSS_") == 0 ? *eb : game::generateEnemy(*eb, bps, sector, grng);
                 enemy.setSide(1);
                 enemyOk = enemyView.load(pak, anims, bps, enemyBp, cache) && enemy.init(enemyBp, enemyView.layout(), &bps);
+                if (enemyOk && enemyBp.name.compare(0, 5, "BOSS_") == 0) {  // flagship stage as in the Last Stand
+                    enemy.setAiTakeover(true);
+                    if (enemyBp.name.compare(0, 6, "BOSS_3") == 0) enemy.setSuperShield(12, 12);
+                    else enemy.capArtillery(3);
+                }
             }
             enemyLoaded = enemyCur;
             targeting = -1;
@@ -1084,6 +1091,8 @@ struct ShipViewer {
             if (ok && enemyOk) {
                 battle.start(&sim, &enemy, 1234 + uint64_t(enemyCur), &bps);
                 battle.setAi(0, autoplay);
+                battle.setPowerSurge(game::Battle::surgeForShip(enemyBp.name));
+                preloadFightSounds();
             } else {
                 battle.stop();
             }
@@ -1122,6 +1131,8 @@ struct ShipViewer {
                 enemy.tick(1.0f / 60.0f);
                 enemyView.tick(1.0f / 60.0f, enemy);
             }
+            static const bool godMode = getenv("FTLPSP_GODMODE") != nullptr;  // tests / screenshots only
+            if (godMode) sim.repairHull(100);
             game::Battle::Result before = battle.result();
             if (enemyOk) battle.tick(1.0f / 60.0f);
             metaTick(1.0f / 60.0f);  // reads this frame's battle events
@@ -1163,7 +1174,7 @@ struct ShipViewer {
     }
     std::string musicKey;  // sector the current track was picked for
     int lastJumps = -1, lastSector = -1;
-    bool lastFtlReady = false;
+    bool lastFtlReady = false, lastSurgeWarn = false;
     void tickAudio(float dt) {
         if (!audio) return;
         audio->tick(dt);
@@ -1189,16 +1200,21 @@ struct ShipViewer {
         const bool ready = enemyOk && sim.ftlReady();
         if (ready && !lastFtlReady) sfx("jumpReady");
         lastFtlReady = ready;
+        const bool warn = enemyOk && battle.active() && battle.surgeWarning();
+        if (warn && !lastSurgeWarn) sfx("surgeWarning", 0.5f);
+        lastSurgeWarn = warn;
     }
     // Weapon sounds of a fight decoded up front (first play would decode mid-fight).
     void preloadFightSounds() {
         if (!audio) return;
         for (const game::Ship* s : {static_cast<const game::Ship*>(&sim), static_cast<const game::Ship*>(&enemy)})
-            for (const game::WeaponState& w : s->weapons()) {
-                if (!w.bp) continue;
-                for (const auto* l : {&w.bp->launchSounds, &w.bp->hitShipSounds, &w.bp->hitShieldSounds, &w.bp->missSounds})
-                    for (const std::string& n : *l) audio->preload(n);
-            }
+            for (const auto* list : {&s->weapons(), &s->artillery()})
+                for (const game::WeaponState& w : *list) {
+                    if (!w.bp) continue;
+                    for (const auto* l : {&w.bp->launchSounds, &w.bp->hitShipSounds, &w.bp->hitShieldSounds, &w.bp->missSounds})
+                        for (const std::string& n : *l) audio->preload(n);
+                }
+        if (battle.powerSurge() != game::Battle::Surge::None) audio->preload("surgeWarning");
     }
 
     // ---- Profile: unlocks + achievements (game/profile.h) ----
@@ -1984,8 +2000,15 @@ struct ShipViewer {
     // Screen position of a space drone of `side` (combat drones orbit the enemy, defense drones their owner).
     bool droneScreenPos(int side, int slot, float& x, float& y) {
         game::Ship& own = side == 0 ? sim : enemy;
-        if (slot < 0 || slot >= int(own.drones().size())) return false;
-        const game::DroneState& d = own.drones()[size_t(slot)];
+        const game::DroneState* dp = nullptr;
+        if (slot >= game::Battle::kSurgeSlot) {  // flagship power surge drone
+            const size_t i = size_t(slot - game::Battle::kSurgeSlot);
+            if (i < battle.surgeDrones().size()) dp = &battle.surgeDrones()[i];
+        } else if (slot >= 0 && slot < int(own.drones().size())) {
+            dp = &own.drones()[size_t(slot)];
+        }
+        if (!dp) return false;
+        const game::DroneState& d = *dp;
         bool attack = d.bp->kind == data::DroneType::Combat;
         int around = attack ? 1 - side : side;
         game::ShipView& sv = around == 0 ? ship : enemyView;
@@ -2004,9 +2027,14 @@ struct ShipViewer {
         for (int s = 0; s < 2; ++s) {
             if (s == 1 && !enemyOk) continue;
             game::Ship& own = s == 0 ? sim : enemy;
-            for (int i = 0; i < int(own.drones().size()); ++i) {
-                const game::DroneState& d = own.drones()[size_t(i)];
-                if (!d.deployed || !d.powered) continue;
+            const int nOwn = int(own.drones().size());
+            const int nSurge = s == 1 ? int(battle.surgeDrones().size()) : 0;
+            for (int k = 0; k < nOwn + nSurge; ++k) {
+                const int i = k < nOwn ? k : game::Battle::kSurgeSlot + (k - nOwn);
+                const game::DroneState& d = k < nOwn ? own.drones()[size_t(k)] : battle.surgeDrones()[size_t(k - nOwn)];
+                // surge drones stay visible until their last shot lands
+                const bool shown = k < nOwn ? d.deployed && d.powered : d.deployed || d.flash > 0;
+                if (!shown) continue;
                 if (d.bp->kind != data::DroneType::Combat && d.bp->kind != data::DroneType::Defense) continue;
                 float x, y;
                 if (!droneScreenPos(s, i, x, y)) continue;
@@ -2319,6 +2347,16 @@ struct ShipViewer {
                     char b[24];
                     snprintf(b, sizeof b, "FTL %d%%", int(enemy.ftlCharge() * 100));
                     small->draw(float(bx), float(by - 11), b, rgba(255, 170, 90));
+                }
+                if (battle.surgeWarning() && small && !enemy.destroyed()) {  // flagship power surge in < 5 s
+                    char b[40];
+                    snprintf(b, sizeof b, "%s %d", battle.surgeRestoresShield() ? "SHIELD SURGE" : "POWER SURGE",
+                             int(ceilf(battle.surgeTimer())));
+                    const float w = float(small->measure(b));
+                    const float bx = float(kEnemyPanelX + kEnemyPanelW - 4) - w, by = float(kEnemyPanelY + 12);
+                    batch.rect(int(bx) - 2, int(by) - 1, int(w) + 4, 11, rgba(0, 0, 0, 200));
+                    batch.flush();
+                    small->draw(bx, by, b, (int(t * 6) & 1) ? rgba(255, 70, 50) : rgba(255, 200, 80));
                 }
             }
             drawWeaponBar();

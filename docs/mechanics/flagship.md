@@ -63,10 +63,31 @@ Federation cruisers (`ARTILLERY_FED`, `_FED_C`).
   also on the player's side (it can't be aimed); beams sweep toward a random room. Shots leave from the gun's room on the shooter's view. Flagship missiles use no ammo
   (`missiles 0` in the blueprint).
 
+- Gun levels: the blueprints give the laser and missile guns power 4 in every stage, but the wiki lists
+  every gun at level 3 in stages 1–2 (its charge table: laser 15 s, missiles 17.25 s) and 4 in stage 3.
+  `Ship::capArtillery(3)` lowers them in stages 1–2.
+
+## Power surge (`Battle::setPowerSurge`, `tickSurge`)
+
+Fired by the flagship every 20–30 s (random each time), whatever state its systems are in (like a
+hazard). `surgeForShip`: `BOSS_2*` → drones, `BOSS_3*` → lasers. 5 s before it the enemy panel
+flashes "POWER SURGE n" (or "SHIELD SURGE n") and the `surgeWarning` sound plays.
+
+- Stage 2: 6 extra drones (Normal; Easy 4, Hard 7), split between `COMBAT_1` and `COMBAT_BEAM` at
+  random once per fight (UNVERIFIED how the split is rolled). Each flies in, fires 2 shots at the
+  combat-drone rate, then leaves. If the player is cloaked a drone still uses up the shot. They cost
+  no drone parts, and hacking or destroying the drone system doesn't stop them; anti-drone defense
+  drones don't hit them either (UNVERIFIED).
+- Stage 3: 7 `LASER_HEAVY_1` shots at once, with damage set to 1 (hard-coded in the original, per the
+  wiki); for visibility they leave from random rooms of the flagship. Every 4th surge restores the
+  Zoltan shield to 12 instead.
+
+Sandbox (Menu ▸ Developer ▸ Combat sandbox) loads a `BOSS_*` blueprint unscaled, with the stage's
+AI takeover, gun levels, Zoltan shield and power surge, but no crew. `FTLPSP_GODMODE=1` (desktop
+tests) keeps the player's hull full.
+
 ## Not done yet
 
-- Power surges (stage 2: 6 extra combat / beam drones every 20–30 s; stage 3: 7 laser shots, every
-  4th restores the Zoltan shield), with the 5 s warning.
 - Stage-specific crew loss (the gunner in the ion / beam room leaving with the lost section).
 - Easy / hard variants; the hard layout's extra rooms.
 - Mind control (stage 3 has the system, it does nothing yet).
