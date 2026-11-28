@@ -137,8 +137,10 @@ int Font::draw(float x, float y, const char* s, uint32_t abgr) const {
     return int(x);
 }
 
-int Font::drawWrapped(float x, float y, int maxW, const char* s, uint32_t abgr) const {
+int Font::drawWrapped(float x, float y, int maxW, const char* s, uint32_t abgr, int skipLines, int maxLines,
+                      bool measureOnly) const {
     // Greedy wrap on spaces; words longer than maxW are placed on their own line.
+    // Lines before skipLines and after skipLines+maxLines are counted but not drawn.
     char line[512];
     int lines = 0;
     while (*s) {
@@ -162,8 +164,10 @@ int Font::drawWrapped(float x, float y, int maxW, const char* s, uint32_t abgr) 
             p = s + lastSpace + 1;
         }
         line[len] = 0;
-        draw(x, y, line, abgr);
-        y += lineH_;
+        if (!measureOnly && lines >= skipLines && lines < skipLines + maxLines) {
+            draw(x, y, line, abgr);
+            y += lineH_;
+        }
         ++lines;
         s = (*p == '\n') ? p + 1 : p;
     }

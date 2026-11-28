@@ -22,15 +22,18 @@ set(GAME_SRC
   src/gfx/font.cpp
   src/data/anims.cpp
   src/data/blueprints.cpp
+  src/data/events.cpp
   src/data/ship_layout.cpp
   src/data/text_db.cpp
   src/game/battle.cpp
   src/game/enemy_gen.cpp
+  src/game/run.cpp
   src/game/ship_state.cpp
   src/game/ship_view.cpp
   src/ui/hybrid_input.cpp
   src/ui/settings.cpp
   src/ui/power_hud.cpp
+  src/ui/run_ui.cpp
   src/gfx/button_icons.cpp
 )
 
@@ -58,7 +61,8 @@ else()
 
   enable_testing()
   add_executable(unit_tests tests/test_main.cpp tests/test_sim.cpp src/core/xml.cpp src/core/pak.cpp
-    tests/test_combat.cpp src/game/ship_state.cpp src/game/battle.cpp src/game/enemy_gen.cpp
+    tests/test_combat.cpp tests/test_run.cpp src/game/ship_state.cpp src/game/battle.cpp src/game/enemy_gen.cpp
+    src/game/run.cpp src/data/events.cpp src/data/text_db.cpp
     src/data/ship_layout.cpp src/data/blueprints.cpp tests/test_platform_stub.cpp)
   target_include_directories(unit_tests PRIVATE src)
   target_link_libraries(unit_tests PRIVATE ZLIB::ZLIB)

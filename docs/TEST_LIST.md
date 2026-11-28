@@ -2,6 +2,86 @@
 
 Newest first. Each item: commit, what to check. Copy `build/psp/EBOOT.PBP` (and `out/FTLPSP.PAK` when noted).
 
+## Session 2026-11-28, part 2 (M6 + start of M7) — copy EBOOT.PBP (PAK unchanged)
+
+The game now boots into a **run** (Kestrel by default) instead of the combat sandbox. Sandbox: Menu ▸ Developer ▸
+"Combat sandbox". Note the main menu order changed (Resume / Ship / New run: choose ship / New run / Settings / …).
+
+### D. Boot + memory
+- Boot time to the first dialog; header line 2 now shows SECTOR / FUEL / SCRAP / FTL / FREE KB / FPS.
+- Write down FREE KB at boot (PPSSPP: ~4.4 MB used by all game data incl. ~2200 events). Expect ≥ 40 MB free on E1000.
+
+### E. Event dialogs
+- Start dialog ("Welcome to a new sector…") in a framed box; ↑↓ moves the yellow highlight, ✕ confirms.
+- Long texts: L/R scrolls (hint "{L}{R} more" appears); multi-line choices wrap with a hanging indent.
+- Blue choices only appear when you have the required system/crew/item (e.g. a Mantis crew option).
+- Rewards line at the end of the text ("Scrap +23  Fuel +2 …") matches the header totals afterwards.
+- Ship and hint bar are paused/hidden while a dialog is open.
+
+### F. Star map + jumping
+- L+R+✕ opens the map: beacons with dotted links, yellow ring = you, cyan ring = selected neighbour,
+  STORE / EXIT / QUEST / DISTRESS labels, purple squares = nebula.
+- D-pad moves the selection only between beacons linked to yours; ✕ jumps (fuel −1), ○ closes.
+- After each jump the red fleet area on the left grows; jumping into a red beacon starts a fight with an elite rebel.
+- At the EXIT beacon: map △ → "CHOOSE SECTOR 2" with two named sectors → ✕ → new map "SECTOR 2: …".
+- Out of fuel: map □ (distress) gives 1–3 fuel and advances the fleet.
+
+### G. Fights from events
+- Hostile ship events: after the dialog the enemy appears in the right panel and the fight starts.
+- Header FTL % climbs during fights (needs a pilot). At 100 % L+R+✕ opens the map: ✕ escapes to a neighbour.
+- Winning → reward dialog; some enemies surrender (dialog over the paused fight; accepting ends it) or try to
+  escape (toast "…charging its FTL drive"). Losing → GAME OVER screen, ✕ starts a new run.
+- Hazard beacons show a label in the enemy panel (ASTEROID FIELD, SOLAR FLARES, PULSAR, ION STORM, ANTI-SHIP BATTERY)
+  and their effects (rocks hitting shields, random fires, ion bursts, halved reactor, heavy shots).
+
+### H. Store
+- Store beacons open the store after their dialog (and again when you return to that beacon).
+- ↑↓ choose, ✕ buy: fuel / missile / drone part / hull repair, weapons, drones, augment, crew; SOLD marks,
+  red price = can't afford; the bottom rows sell your weapons for half price. ○ leaves.
+- Bought weapons appear on the hull mounts and in the weapon bar (R+face) right away.
+
+### I. Ship screen + hangar (M7 start)
+- Menu ▸ "Ship: upgrades & cargo" (only between fights): upgrade reactor/systems with scrap (green pips grow,
+  power bars gain a bar), move weapons/drones to cargo and back.
+- Menu ▸ "New run: choose ship" lists all 29 player ships (A/B/C layouts); picking one starts a new run with it.
+
+## Session 2026-11-28 (M5 complete, commit a760396) — copy EBOOT.PBP (PAK unchanged)
+
+Verified so far only on desktop (ASan) + PPSSPP headless (60 fps emulated). Nothing below is HW-verified.
+
+### A. Combat basics (any ship; default fight = first player ship vs first enemy)
+- Fight starts automatically; the enemy (right panel) powers weapons and shoots within ~10 s.
+- R+✕ powers weapon 1 and enters aim mode (crosshair cursor, hint "Fire at room"); D-pad jumps between
+  enemy rooms; ✕ sets the target (red bracket on that enemy room). Weapon fires when its bar is full.
+- Without autofire the target clears after each volley; R+← toggles autofire (toast "Autofire ON").
+- Weapon you can't power: toast "Not enough power for weapon".
+- Projectiles fly from your mounts across to the enemy panel; misses fly past; shield hits don't damage hull.
+- Hull bar (top-left / enemy panel bottom) drops on hits; shield boxes empty then refill (~2 s each).
+- Shield bubble is visible on both ships while they have ≥1 layer.
+- Enemy destroyed → "ENEMY DESTROYED" banner; your ship destroyed → red banner. Menu ▸ Developer ▸
+  Next enemy / Restart fight starts a new fight.
+
+### B. Special weapons / systems (use Menu ▸ Developer ▸ Next enemy and the ship switcher Select+L/R)
+- Beam ship (e.g. Stealth A "PLAYER_SHIP_STEALTH"): R+key → ✕ start room → toast "Beam: pick the room…" → ✕ second
+  room. A red line sweeps across the enemy rooms; blue thin line = blocked by shields.
+- Ion (Engi / Lanius): enemy shield column shows blue (ionized) bars, shields stay down for a few seconds.
+- Flak (Lanius B): several small pieces land around the target room.
+- Drones (Engi A): R+↑ deploys drone 1 (drone parts count drops by 1, drone orbits enemy and fires).
+  Enemies with defense drones shoot down your missiles (missile vanishes mid-flight).
+- Hacking (Lanius A, Fed B…): L+R+← → aim → ✕ on an enemy system room. Purple drone flies over; HUD line shows
+  "HACK nn%*"; when it reads READY, L+R+← again = pulse (enemy column turns purple, e.g. shields drop).
+- Teleporter (Mantis A): move 1–2 crew into the teleporter room, L+R+↓ → ✕ on an enemy room; crew appear
+  green-tinted on the enemy ship and fight / sabotage. L+R+↓ with nobody in the teleporter room recalls them.
+- Enemy boarders on your ship are red-tinted, can't be selected, and your crew in that room fight them.
+- Cloak (Stealth A): L+R+↑ when "CLOAK READY" → "CLOAKED" in the status line, evasion +60, enemy weapons pause.
+- Zoltan ship: green pips after the shield boxes absorb the first hits.
+
+### C. Dev tools
+- Menu ▸ Developer now scrolls (11 entries); "Enemy sector" 1–8 regenerates the enemy loadout;
+  "AI plays my ship" makes both ships fight automatically (watch a full fight hands-free).
+- Note FPS (header) during big fights: bosses, flak spam, 2 drones out. Report the lowest value seen.
+- Note FREE KB in the header after several fights / ship switches (leak check).
+
 ## Overnight session (2026-11-27/28)
 
 ### 1. Nested settings menu

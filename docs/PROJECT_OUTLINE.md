@@ -105,6 +105,16 @@ tools/ (Python, runs on PC)            src/ (C++17, no exceptions/RTTI)
 
 Each milestone verified on **real hardware** before closing (emulator alone is not proof).
 
+### Status (2026-11-28)
+
+| # | State | Notes |
+|---|---|---|
+| M0–M4 | done (HW verified) | |
+| M5 | code complete, desktop + PPSSPP verified, **awaiting HW** | mind control, crystal lockdown not implemented (docs/mechanics/combat.md) |
+| M6 | code complete except: `<status>` system limits, sensors/nebula effects, secret sector, quest polish | docs/mechanics/events.md |
+| M7 | started: ship screen (upgrades/cargo), hangar list | missing: save/continue, unlocks, achievements, crew rename, layout unlock rules, settings for audio |
+| M8–M10 | not started | |
+
 ## 7. Testing
 
 - Unit tests (desktop): parsers, sim rules, RNG determinism, pathfinding.

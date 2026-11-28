@@ -67,6 +67,7 @@ struct SystemState {
     int damage = 0;    // damaged bars
     int ion = 0;       // ionized bars (locked, unpowerable)
     float ionTimer = 0;
+    int limit = -1;    // event status cap on power (-1 none)
     bool subsystem = false;  // pilot/sensors/doors/battery: powered by own capacity, not reactor
     float damageAcc = 0;     // fractional damage from fire/sabotage, converts to whole bars
     float repairProgress = 0;  // 0..1 toward fixing one damaged bar
@@ -80,6 +81,7 @@ struct SystemState {
     float active = 0;
     int usable() const {
         int u = capacity - damage - ion;
+        if (limit >= 0 && u > limit) u = limit;
         return u > 0 ? u : 0;
     }
 };
@@ -183,6 +185,7 @@ public:
     int hull() const { return hull_; }
     int hullMax() const { return hullMax_; }
     void repairHull(int n) { hull_ = hull_ + n > hullMax_ ? hullMax_ : hull_ + n; }
+    void damageHull(int n) { hull_ = hull_ - n < 0 ? 0 : hull_ - n > hullMax_ ? hullMax_ : hull_ - n; }
     int missiles() const { return missiles_; }
     bool useMissiles(int n) {
         if (missiles_ < n) return false;
@@ -221,6 +224,32 @@ public:
     void breachRoom(int roomId);   // breaches a random tile of the room
     void damageSystemInRoom(int roomId, int bars = 1);  // negative = repair
 
+    // Run inventory (events / store / rewards).
+    bool addWeapon(const data::WeaponBlueprint* w);  // false if all weapon slots are used
+    bool addDrone(const data::DroneBlueprint* d);
+    bool removeWeapon(int i);
+    bool removeDrone(int i);
+    int addCrewMember(const std::string& race);       // native crew on a free tile, -1 if none
+    void killRandomCrew();
+    void addMissiles(int n) { missiles_ = missiles_ + n < 0 ? 0 : missiles_ + n; }
+    void addDroneParts(int n) { droneParts_ = droneParts_ + n < 0 ? 0 : droneParts_ + n; }
+    int weaponSlots() const { return weaponSlots_; }
+    int droneSlots() const { return droneSlots_; }
+    std::vector<std::string>& augments() { return augments_; }
+    bool hasAugment(const char* n) const;
+    // Upgrades: +1 capacity (false at max); install a not-yet-installed blueprint system.
+    bool upgradeSystem(data::SystemId id);
+    bool installSystem(const data::ShipSystemDef& def, int level);
+    void upgradeReactor(int n = 1) { reactorMax_ += n; }
+    int reactorBase() const { return reactorMax_; }
+    // FTL drive: charges during combat with engines powered and a pilot (or autopilot).
+    float ftlCharge() const { return ftlCharge_; }
+    void setFtlCharge(float f) { ftlCharge_ = f; }
+    bool ftlReady() const { return ftlCharge_ >= 1.0f; }
+    void repairAll();  // hull to max, systems, fires, breaches, O2 (between sectors / repair events)
+    void resetForCombat();  // clear shields charge, weapon charge, intruders gone etc.
+    int systemMax(data::SystemId id) const;  // upgrade cap from blueprint "max" (default 8)
+
     // Boarding. side_ = which side this ship belongs to (0 player, 1 enemy).
     void setSide(int s) { side_ = s; }
     int side() const { return side_; }
@@ -251,7 +280,12 @@ public:
     SystemState* systemMut(data::SystemId id);
     const SystemState* systemInRoom(int roomId) const;
     bool doorOpen(int door) const { return door >= 0 && door < int(doors_.size()) && doors_[door].open(); }
-    int reactorMax() const { return reactorMax_ + batteryBonus(); }
+    int reactorMax() const { return (ionStorm_ ? reactorMax_ / 2 : reactorMax_) + batteryBonus(); }
+    void setIonStorm(bool on) { ionStorm_ = on; }  // hazard: reactor output halved
+    // Event <status>: cap a system's power at this beacon (-1 = no cap). clearPowerLimits() on jump.
+    void setPowerLimit(data::SystemId id, int cap);
+    void clearPowerLimits();
+    int powerLimit(data::SystemId id) const;
     float roomOxygen(int roomId) const;
     const TileState* tile(int tx, int ty) const;  // nullptr outside rooms
     int livingCrew() const;
@@ -301,6 +335,11 @@ private:
     int nextUid_ = 1;
     bool chargePaused_ = false;
     bool automated_ = false;
+    int weaponSlots_ = 4, droneSlots_ = 2;
+    float ftlCharge_ = 1.0f;
+    bool ionStorm_ = false;
+    std::vector<std::string> augments_;
+    const data::ShipBlueprint* bp_ = nullptr;
     float shieldDrain_ = 0;
     void tickCombatSystems(float dt);
     bool setSlotPowered(data::SystemId sys, int need, bool& flag, bool on);

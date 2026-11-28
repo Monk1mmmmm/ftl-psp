@@ -1,0 +1,153 @@
+// A playthrough (M6): sector maps, beacons, rebel fleet pursuit, FTL jumps, event dialogs with
+// choices and effects, rewards, ship encounters (surrender / escape), stores, sector progression.
+// No rendering here; ui/run_ui draws it and main.cpp drives combat when phase() == Combat.
+// Rules / assumptions: docs/mechanics/events.md (UNVERIFIED values marked there).
+#pragma once
+#include <stdint.h>
+
+#include <string>
+#include <vector>
+
+#include "core/rng.h"
+#include "data/blueprints.h"
+#include "data/events.h"
+#include "game/battle.h"
+#include "game/ship_state.h"
+
+namespace data { class TextDb; }
+
+namespace game {
+
+struct Beacon {
+    float x = 0, y = 0;  // normalized map coordinates 0..1
+    std::vector<int> links;
+    int event = -1;      // resolved event pool index
+    bool visited = false, exit = false, store = false, nebula = false, distress = false, quest = false;
+    std::string env, envTarget;  // hazard from <environment> (asteroid / sun / pulsar / storm / PDS / nebula)
+};
+
+struct StoreItem {
+    enum Kind : uint8_t { Fuel, Missiles, DroneParts, Repair, Weapon, Drone, Augment, Crew, System } kind;
+    std::string name;  // blueprint / race / system name
+    std::string label;
+    int price = 0;
+    bool soldOut = false;
+};
+
+class Run {
+public:
+    enum class Phase : uint8_t { Map, Event, Combat, Store, SectorSelect, GameOver };
+
+    void start(const data::Blueprints& bps, const data::EventDb& ev, const data::TextDb& text, Ship* player,
+               uint64_t seed);
+    bool active() const { return player_ != nullptr; }
+    const Ship* player() const { return player_; }
+    const std::string& environment() const { static const std::string none; return cur_ >= 0 ? beacons_[size_t(cur_)].env : none; }
+    const std::string& environmentTarget() const { static const std::string none; return cur_ >= 0 ? beacons_[size_t(cur_)].envTarget : none; }
+    Phase phase() const { return phase_; }
+
+    // Resources (missiles / drone parts live on the ship).
+    int scrap = 0, fuel = 0, sector = 1;
+    std::vector<std::string> cargo;  // weapons / drones that didn't fit
+
+    // ---- Map ----
+    const std::vector<Beacon>& beacons() const { return beacons_; }
+    int current() const { return cur_; }
+    float fleetX() const { return fleetX_; }
+    bool overtaken(int b) const { return b >= 0 && beacons_[size_t(b)].x < fleetX_; }
+    bool canJump(int b) const;
+    bool jump(int b);
+    bool atExit() const { return cur_ >= 0 && beacons_[size_t(cur_)].exit; }
+    const std::string& sectorTitle() const { return sectorTitle_; }
+    void waitForRescue();  // out of fuel: fleet advances, small fuel gain / random event
+
+    // ---- Event dialog ----
+    struct ChoiceView {
+        std::string text;
+        int choice = -1;  // index in event choices, -1 = plain continue
+        bool blue = false;
+    };
+    const std::string& eventText() const { return evText_; }
+    const std::vector<ChoiceView>& choices() const { return choices_; }
+    void choose(int i);
+
+    // ---- Combat (main.cpp loads the enemy when wantsCombat() turns true) ----
+    bool wantsCombat() const { return phase_ == Phase::Combat && !combatLoaded_; }
+    bool inCombatDialog() const { return inCombatDialog_; }
+    // Enemy present on screen: fighting, or a dialog (surrender) over a paused fight.
+    bool fighting() const { return phase_ == Phase::Combat || (phase_ == Phase::Event && inCombatDialog_); }
+    const data::ShipBlueprint& enemyBlueprint() const { return enemyBp_; }
+    void combatLoaded() { combatLoaded_ = true; }
+    // Called every frame during combat. Returns true if the combat ended (phase changed).
+    bool tickCombat(float dt, Battle& battle, Ship& enemy);
+    bool fleeTo(int b);  // jump away mid-combat (FTL charged)
+
+    // ---- Store ----
+    const std::vector<StoreItem>& store() const { return store_; }
+    bool buy(int i);
+    void leaveStore();
+    bool sellWeapon(int i);  // player weapon slot i, half price
+
+    // ---- Ship screen (M7): upgrades with scrap, cargo ----
+    int upgradeCost(data::SystemId id) const;  // -1 = not installed / at max
+    bool upgrade(data::SystemId id);
+    int reactorCost() const;                   // -1 = at max
+    bool upgradeReactor();
+    bool equipCargo(int i);                    // move cargo item i into a free slot
+    bool unequipWeapon(int i);                 // weapon slot i -> cargo
+    bool unequipDrone(int i);
+
+    // ---- Sector select ----
+    const std::vector<std::string>& nextSectors() const { return nextSectors_; }
+    std::string sectorLabel(const std::string& name) const;
+    void pickSector(int i);
+    void openSectorSelect();
+
+    // Set when the player ship's weapons/drones/crew changed (view must reload).
+    bool shipChanged = false;
+    std::string toast;  // last notable message for the HUD
+    int jumps = 0;
+    int dialogId = 0;   // increments whenever a new dialog text is shown
+
+private:
+    void genSector(const std::string& sectorName);
+    void enterEvent(int idx);
+    void endDialog();
+    void arrive();
+    void reward(const std::string& level, const std::string& type, std::string& summary);
+    void giveItem(const std::string& what, char kind, std::string& summary);  // kind 'w','d','a'
+    bool reqMet(const data::ChoiceDef& c) const;
+    void setupEncounter(const std::string& shipName, bool hostile);
+    void genStore();
+    int scrapScale(int base);
+
+    const data::Blueprints* bps_ = nullptr;
+    const data::EventDb* ev_ = nullptr;
+    const data::TextDb* text_ = nullptr;
+    Ship* player_ = nullptr;
+    core::Rng rng_;
+    Phase phase_ = Phase::Map;
+    std::vector<Beacon> beacons_;
+    int cur_ = -1;
+    float fleetX_ = -0.1f;
+    std::string sectorName_, sectorTitle_;
+    std::vector<std::string> usedSectors_, usedUnique_;
+    std::vector<std::string> nextSectors_;
+    // dialog
+    int evIdx_ = -1;
+    std::string evText_;
+    std::vector<ChoiceView> choices_;
+    bool pendingStore_ = false;
+    bool inCombatDialog_ = false;
+    // encounter
+    const data::ShipEventDef* encounter_ = nullptr;
+    bool hostile_ = false;
+    data::ShipBlueprint enemyBp_;
+    bool combatLoaded_ = false;
+    int surrenderAt_ = -1, escapeAt_ = -1;
+    bool surrenderOffered_ = false, escaping_ = false;
+    float combatTime_ = 0;
+    std::vector<StoreItem> store_;
+};
+
+}  // namespace game

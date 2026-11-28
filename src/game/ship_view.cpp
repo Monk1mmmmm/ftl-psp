@@ -47,19 +47,12 @@ bool ShipView::load(const core::Pak& pak, const data::AnimDb& anims, const data:
     if (!shields_ && bp.name.compare(0, 12, "PLAYER_SHIP_") != 0) shields_ = tc.get("img/ship/enemy_shields.png");
 
     // Weapons: blueprint weaponList order -> mount index.
-    for (size_t i = 0; i < bp.weapons.size() && int(i) < layout_.mountCount; ++i) {
-        const data::WeaponBlueprint* wb = bps.weapon(bp.weapons[i].c_str());
-        const data::WeaponAnim* wa = wb ? anims.weaponAnim(wb->weaponArt.c_str()) : nullptr;
-        const data::AnimSheet* sh = wa ? anims.sheet(wa->sheet.c_str()) : nullptr;
-        const gfx::Texture* t = sh ? tc.get(sh->path.c_str()) : nullptr;
-        if (!t) continue;
-        WeaponGfx g;
-        g.tex = t;
-        g.cols = gridCount(t->origW, sh->fw);
-        g.rows = gridCount(t->origH, sh->fh);
-        g.anim = *wa;
-        g.mount = layout_.mounts[i];
-        weapons_.push_back(g);
+    anims_ = &anims;
+    tc_ = &tc;
+    {
+        std::vector<const data::WeaponBlueprint*> ws;
+        for (const std::string& n : bp.weapons) ws.push_back(bps.weapon(n.c_str()));
+        setWeapons(ws);
     }
 
     roomGfx_.resize(layout_.roomCount);
@@ -89,6 +82,30 @@ bool ShipView::load(const core::Pak& pak, const data::AnimDb& anims, const data:
     plat::log("ship %s: %d rooms, %d doors, tex %u KB", bp.name.c_str(), layout_.roomCount, layout_.doorCount,
               unsigned(tc.bytes() / 1024));
     return true;
+}
+
+void ShipView::setWeapons(const std::vector<const data::WeaponBlueprint*>& ws) {
+    weapons_.clear();
+    for (size_t i = 0; i < ws.size() && int(i) < layout_.mountCount; ++i) {
+        const data::WeaponBlueprint* wb = ws[i];
+        const data::WeaponAnim* wa = wb ? anims_->weaponAnim(wb->weaponArt.c_str()) : nullptr;
+        const data::AnimSheet* sh = wa ? anims_->sheet(wa->sheet.c_str()) : nullptr;
+        const gfx::Texture* t = sh ? tc_->get(sh->path.c_str()) : nullptr;
+        if (!t) continue;
+        WeaponGfx g;
+        g.tex = t;
+        g.cols = gridCount(t->origW, sh->fw);
+        g.rows = gridCount(t->origH, sh->fh);
+        g.anim = *wa;
+        g.mount = layout_.mounts[i];
+        weapons_.push_back(g);
+    }
+}
+
+void ShipView::syncWeapons(const Ship& s) {
+    std::vector<const data::WeaponBlueprint*> ws;
+    for (const WeaponState& w : s.weapons()) ws.push_back(w.bp);
+    setWeapons(ws);
 }
 
 const ShipView::RaceGfx* ShipView::race(const std::string& name) const {

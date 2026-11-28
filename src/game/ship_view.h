@@ -28,6 +28,10 @@ public:
     bool load(const core::Pak& pak, const data::AnimDb& anims, const data::Blueprints& bps, const data::ShipBlueprint& bp,
               gfx::TextureCache& tc);
 
+    // Weapon art follows the sim's weapon list (weapons bought / found during a run).
+    void syncWeapons(const Ship& s);
+    void setWeapons(const std::vector<const data::WeaponBlueprint*>& ws);
+
     // Debug/visual state until the sim drives these.
     void setShieldAlpha(float a) { shieldAlpha_ = a; }  // 0 hidden
     void tick(float dt, const Ship& ship);  // door animation follows ship state

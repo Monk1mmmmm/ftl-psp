@@ -159,6 +159,8 @@ void Blueprints::parseWeapon(const core::XmlNode* n) {
             w.boostCount = b->childInt("count");
         }
     }
+    w.cost = n->childInt("cost");
+    w.rarity = n->childInt("rarity");
     w.hullBust = n->childInt("hullBust") != 0;
     w.lockdown = n->childInt("lockdown") != 0;
     w.droneTargetable = n->childInt("drone_targetable") != 0;
@@ -191,12 +193,27 @@ void Blueprints::parseDrone(const core::XmlNode* n) {
     d.level = n->childInt("level");
     if (const char* c = n->childText("cooldown")) d.cooldown = float(atof(c)) / 1000.0f;
     if (const char* s = n->childText("speed")) d.speed = float(atof(s));
+    d.cost = n->childInt("cost");
+    d.rarity = n->childInt("rarity");
     drones_[d.name] = d;
 }
 
 const std::vector<std::string>* Blueprints::list(const char* name) const {
     auto it = lists_.find(name);
     return it == lists_.end() ? nullptr : &it->second;
+}
+
+const ItemInfo* Blueprints::augment(const char* name) const {
+    auto it = augInfo_.find(name);
+    return it == augInfo_.end() ? nullptr : &it->second;
+}
+const ItemInfo* Blueprints::crew(const char* race) const {
+    auto it = crewInfo_.find(race);
+    return it == crewInfo_.end() ? nullptr : &it->second;
+}
+const ItemInfo* Blueprints::systemInfo(const char* name) const {
+    auto it = sysInfo_.find(name);
+    return it == sysInfo_.end() ? nullptr : &it->second;
 }
 
 const DroneBlueprint* Blueprints::drone(const char* name) const {
@@ -225,16 +242,45 @@ bool Blueprints::load(const core::Pak& pak) {
             for (const core::XmlNode* e = n->first("name"); e; e = e->nextNamed("name"))
                 if (e->text && *e->text) l.push_back(e->text);
         }
+        auto info = [&](const core::XmlNode* n, std::unordered_map<std::string, ItemInfo>& m) {
+            const char* nm = n->attr("name");
+            if (!nm) return;
+            ItemInfo it;
+            it.name = nm;
+            if (const core::XmlNode* t = n->first("title")) {
+                it.titleId = str(t->attr("id"));
+                it.title = str(t->text);
+            }
+            it.cost = n->childInt("cost");
+            it.rarity = n->childInt("rarity");
+            it.maxPower = n->childInt("maxPower");
+            if (const core::XmlNode* uc = n->first("upgradeCost"))
+                for (const core::XmlNode* l = uc->first("level"); l; l = l->nextNamed("level")) it.upgradeCost.push_back(atoi(l->text));
+            m[nm] = it;
+        };
         for (const core::XmlNode* n = r->first("augBlueprint"); n; n = n->nextNamed("augBlueprint")) {
             const char* nm = n->attr("name");
             const char* v = n->childText("value");
             if (nm) augs_[nm] = v ? float(atof(v)) : 0.0f;
+            info(n, augInfo_);
         }
+        for (const core::XmlNode* n = r->first("crewBlueprint"); n; n = n->nextNamed("crewBlueprint")) info(n, crewInfo_);
+        for (const core::XmlNode* n = r->first("systemBlueprint"); n; n = n->nextNamed("systemBlueprint")) info(n, sysInfo_);
     }
     std::sort(playerShips_.begin(), playerShips_.end());
     for (const auto& kv : ships_)
         if (kv.first.compare(0, 12, "PLAYER_SHIP_") != 0 && !kv.second.layout.empty()) enemyShips_.push_back(kv.first);
     std::sort(enemyShips_.begin(), enemyShips_.end());
+    // Loot tables (rarity 0 = never random), sorted for determinism.
+    for (const auto& kv : weapons_)
+        if (kv.second.rarity > 0 && kv.second.cost > 0) lootWeapons_.push_back(&kv.second);
+    for (const auto& kv : drones_)
+        if (kv.second.rarity > 0 && kv.second.cost > 0) lootDrones_.push_back(&kv.second);
+    for (const auto& kv : augInfo_)
+        if (kv.second.rarity > 0 && kv.second.cost > 0) lootAugs_.push_back(&kv.second);
+    std::sort(lootWeapons_.begin(), lootWeapons_.end(), [](auto a, auto b) { return a->name < b->name; });
+    std::sort(lootDrones_.begin(), lootDrones_.end(), [](auto a, auto b) { return a->name < b->name; });
+    std::sort(lootAugs_.begin(), lootAugs_.end(), [](auto a, auto b) { return a->name < b->name; });
     plat::log("blueprints: %u ships (%u player), %u weapons, %u drones", unsigned(ships_.size()),
               unsigned(playerShips_.size()), unsigned(weapons_.size()), unsigned(drones_.size()));
     return !ships_.empty();

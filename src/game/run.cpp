@@ -1,0 +1,907 @@
+#include "game/run.h"
+
+#include <math.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "data/text_db.h"
+#include "game/enemy_gen.h"
+#include "platform/platform.h"
+
+namespace game {
+
+namespace {
+// ALL UNVERIFIED approximations (docs/mechanics/events.md).
+constexpr int kCols = 6, kRows = 4, kSkip = 3;
+constexpr float kLinkDist = 1.65f;      // in cell units
+constexpr float kFleetStep = 1.0f / 7.5f;  // map width per jump
+constexpr int kStartFuel = 16, kStartScrap = 10;
+const char* const kRaces[] = {"human", "engi", "mantis", "rock", "energy", "slug", "anaerobic"};
+}  // namespace
+
+int Run::scrapScale(int base) {
+    float s = float(base) * (1.0f + 0.2f * float(sector - 1));
+    float jitter = 0.8f + 0.4f * float(rng_.below(101)) / 100.0f;
+    return int(s * jitter + 0.5f);
+}
+
+void Run::start(const data::Blueprints& bps, const data::EventDb& ev, const data::TextDb& text, Ship* player,
+                uint64_t seed) {
+    bps_ = &bps;
+    ev_ = &ev;
+    text_ = &text;
+    player_ = player;
+    rng_ = core::Rng(seed, 31);
+    scrap = kStartScrap;
+    fuel = kStartFuel;
+    sector = 1;
+    jumps = 0;
+    cargo.clear();
+    usedSectors_.clear();
+    usedUnique_.clear();
+    encounter_ = nullptr;
+    hostile_ = false;
+    genSector("CIVILIAN_SECTOR");
+    const data::SectorDesc* d = ev_->sector(sectorName_.c_str());
+    int idx = ev_->resolve(ev_->find(d && !d->startEvent.empty() ? d->startEvent.c_str() : "START_BEACON"), rng_);
+    enterEvent(idx);
+}
+
+// ---------------------------------------------------------------------------
+// Sector map
+
+void Run::genSector(const std::string& name) {
+    sectorName_ = name;
+    usedSectors_.push_back(name);
+    const data::SectorDesc* desc = ev_->sector(name.c_str());
+    if (!desc) desc = ev_->sector("STANDARD_SPACE");
+    sectorTitle_ = desc && !desc->nameId.empty() ? text_->get(desc->nameId.c_str()) : name;
+    beacons_.clear();
+    bool skip[kCols * kRows] = {};
+    for (int k = 0; k < kSkip; ++k) skip[(1 + rng_.below(kCols - 2)) + kCols * rng_.below(kRows)] = true;
+    for (int c = 0; c < kCols; ++c)
+        for (int r = 0; r < kRows; ++r) {
+            if (skip[c + kCols * r]) continue;
+            Beacon b;
+            b.x = (float(c) + 0.2f + 0.6f * float(rng_.below(101)) / 100.0f) / kCols;
+            b.y = (float(r) + 0.2f + 0.6f * float(rng_.below(101)) / 100.0f) / kRows;
+            beacons_.push_back(b);
+        }
+    const int n = int(beacons_.size());
+    auto dist = [&](int a, int b) {
+        float dx = (beacons_[size_t(a)].x - beacons_[size_t(b)].x) * kCols, dy = (beacons_[size_t(a)].y - beacons_[size_t(b)].y) * kRows;
+        return sqrtf(dx * dx + dy * dy);
+    };
+    auto link = [&](int a, int b) {
+        beacons_[size_t(a)].links.push_back(b);
+        beacons_[size_t(b)].links.push_back(a);
+    };
+    for (int a = 0; a < n; ++a)
+        for (int b = a + 1; b < n; ++b)
+            if (dist(a, b) < kLinkDist && beacons_[size_t(a)].links.size() < 5 && beacons_[size_t(b)].links.size() < 5) link(a, b);
+    // Connectivity: join the closest reachable/unreachable pair until everything is reachable.
+    for (;;) {
+        std::vector<char> seen(size_t(n), 0);
+        std::vector<int> q{0};
+        seen[0] = 1;
+        for (size_t i = 0; i < q.size(); ++i)
+            for (int l : beacons_[size_t(q[i])].links)
+                if (!seen[size_t(l)]) {
+                    seen[size_t(l)] = 1;
+                    q.push_back(l);
+                }
+        if (int(q.size()) == n) break;
+        int ba = -1, bb = -1;
+        float best = 1e9f;
+        for (int a = 0; a < n; ++a)
+            for (int b = 0; b < n; ++b)
+                if (seen[size_t(a)] && !seen[size_t(b)] && dist(a, b) < best) {
+                    best = dist(a, b);
+                    ba = a;
+                    bb = b;
+                }
+        link(ba, bb);
+    }
+    int start = 0, exit = 0;
+    for (int i = 0; i < n; ++i) {
+        if (beacons_[size_t(i)].x < beacons_[size_t(start)].x) start = i;
+        if (beacons_[size_t(i)].x > beacons_[size_t(exit)].x) exit = i;
+    }
+    beacons_[size_t(exit)].exit = true;
+    // Events from the sector description, shuffled over the other beacons.
+    std::vector<std::string> names;
+    if (desc)
+        for (const data::SectorEventCount& c : desc->events) {
+            int k = rng_.range(c.min, c.max >= c.min ? c.max : c.min);
+            for (int i = 0; i < k; ++i) names.push_back(c.name);
+        }
+    for (int i = int(names.size()) - 1; i > 0; --i) {
+        int j = int(rng_.below(uint32_t(i + 1)));
+        std::swap(names[size_t(i)], names[size_t(j)]);
+    }
+    std::vector<int> order;
+    for (int i = 0; i < n; ++i)
+        if (i != start && i != exit) order.push_back(i);
+    for (int i = int(order.size()) - 1; i > 0; --i) {
+        int j = int(rng_.below(uint32_t(i + 1)));
+        std::swap(order[size_t(i)], order[size_t(j)]);
+    }
+    const bool nebulaSector = name.find("NEBULA") != std::string::npos || name.find("SLUG") != std::string::npos;
+    auto pick = [&](const std::string& evName) {
+        for (int tries = 0; tries < 6; ++tries) {
+            int idx = ev_->resolve(ev_->find(evName.c_str()), rng_);
+            if (idx < 0) return -1;
+            const data::EventDef& e = ev_->event(idx);
+            bool used = false;
+            if (e.unique && !e.name.empty())
+                for (const std::string& u : usedUnique_) used |= u == e.name;
+            if (used) continue;
+            if (e.unique && !e.name.empty()) usedUnique_.push_back(e.name);
+            return idx;
+        }
+        return -1;
+    };
+    for (size_t k = 0; k < order.size(); ++k) {
+        Beacon& b = beacons_[size_t(order[k])];
+        b.event = pick(k < names.size() ? names[k] : std::string("NOTHING"));
+        if (b.event < 0) b.event = pick("NOTHING");
+    }
+    beacons_[size_t(exit)].event = pick(nebulaSector ? "FINISH_BEACON_NEBULA" : "FINISH_BEACON");
+    for (Beacon& b : beacons_) {
+        if (b.event < 0) continue;
+        const data::EventDef& e = ev_->event(b.event);
+        b.store = e.store;
+        b.nebula = e.environment == "nebula";
+    }
+    cur_ = start;
+    beacons_[size_t(start)].visited = true;
+    fleetX_ = -0.12f;
+    plat::log("run: sector %d %s (%s), %d beacons", sector, name.c_str(), sectorTitle_.c_str(), n);
+}
+
+bool Run::canJump(int b) const {
+    if (b < 0 || b >= int(beacons_.size()) || cur_ < 0 || fuel <= 0) return false;
+    if (phase_ != Phase::Map) return false;
+    for (int l : beacons_[size_t(cur_)].links)
+        if (l == b) return true;
+    return false;
+}
+
+bool Run::jump(int b) {
+    if (!canJump(b)) return false;
+    --fuel;
+    player_->clearPowerLimits();  // event status effects only last at their beacon
+    float step = kFleetStep * (beacons_[size_t(cur_)].nebula ? 0.5f : 1.0f);
+    fleetX_ += step;
+    cur_ = b;
+    arrive();
+    return true;
+}
+
+bool Run::fleeTo(int b) {
+    if (phase_ != Phase::Combat || !player_->ftlReady() || fuel <= 0) return false;
+    bool linked = false;
+    for (int l : beacons_[size_t(cur_)].links) linked |= l == b;
+    if (!linked) return false;
+    encounter_ = nullptr;
+    hostile_ = false;
+    phase_ = Phase::Map;
+    return jump(b);
+}
+
+void Run::waitForRescue() {
+    if (fuel > 0 || phase_ != Phase::Map) return;
+    fleetX_ += kFleetStep;
+    int f = rng_.range(1, 3);
+    fuel += f;
+    char m[96];
+    snprintf(m, sizeof m, "A passing trader answers your distress call: +%d fuel. The fleet draws closer.", f);
+    toast = m;
+    if (overtaken(cur_)) arrive();
+}
+
+void Run::arrive() {
+    ++jumps;
+    ++dialogId;
+    toast.clear();
+    choices_.clear();
+    pendingStore_ = false;
+    encounter_ = nullptr;
+    hostile_ = false;
+    Beacon& b = beacons_[size_t(cur_)];
+    if (overtaken(cur_)) {
+        // Our own text (the original hardcodes this encounter).
+        evIdx_ = -1;
+        evText_ = "The Rebel fleet has caught up with you. An elite warship moves to intercept!";
+        setupEncounter("LONG_FLEET", true);
+        choices_.push_back(ChoiceView{"Battle stations!", -1, false});
+        phase_ = Phase::Event;
+        b.visited = true;
+        return;
+    }
+    if (!b.visited && b.event >= 0) {
+        b.visited = true;
+        enterEvent(b.event);
+        return;
+    }
+    b.visited = true;
+    evIdx_ = -1;
+    evText_ = b.store ? "The store is still here." : "There is nothing more of interest at this beacon.";
+    pendingStore_ = b.store;
+    choices_.push_back(ChoiceView{"Continue.", -1, false});
+    phase_ = Phase::Event;
+}
+
+// ---------------------------------------------------------------------------
+// Sector progression
+
+std::string Run::sectorLabel(const std::string& name) const {
+    const data::SectorDesc* d = ev_->sector(name.c_str());
+    return d && !d->nameId.empty() ? std::string(text_->get(d->nameId.c_str())) : name;
+}
+
+void Run::openSectorSelect() {
+    if (!atExit() || phase_ != Phase::Map) return;
+    nextSectors_.clear();
+    if (sector >= 7) {
+        nextSectors_.push_back("FINAL");
+    } else {
+        static const char* kTypes[] = {"CIVILIAN", "OVERRIDE_HOSTILE", "NEBULA"};
+        for (int tries = 0; tries < 30 && nextSectors_.size() < 2; ++tries) {
+            const std::vector<std::string>* l = ev_->sectorType(kTypes[rng_.below(3)]);
+            if (!l || l->empty()) continue;
+            const std::string& s = (*l)[rng_.below(uint32_t(l->size()))];
+            const data::SectorDesc* d = ev_->sector(s.c_str());
+            if (!d || d->minSector > sector) continue;
+            bool dup = false;
+            for (const std::string& x : nextSectors_) dup |= x == s;
+            if (d->unique)
+                for (const std::string& x : usedSectors_) dup |= x == s;
+            if (!dup) nextSectors_.push_back(s);
+        }
+        if (nextSectors_.empty()) nextSectors_.push_back("STANDARD_SPACE");
+    }
+    phase_ = Phase::SectorSelect;
+}
+
+void Run::pickSector(int i) {
+    if (phase_ != Phase::SectorSelect || i < 0 || i >= int(nextSectors_.size())) return;
+    ++sector;
+    std::string name = nextSectors_[size_t(i)];
+    genSector(name);
+    const data::SectorDesc* d = ev_->sector(name.c_str());
+    int idx = ev_->resolve(ev_->find(d && !d->startEvent.empty() ? d->startEvent.c_str() : "START_BEACON"), rng_);
+    enterEvent(idx);
+}
+
+// ---------------------------------------------------------------------------
+// Events
+
+bool Run::reqMet(const data::ChoiceDef& c) const {
+    if (c.req.empty()) return true;
+    const char* r = c.req.c_str();
+    int lvl = c.lvl > 0 ? c.lvl : 1;
+    auto inRange = [&](int have) { return have >= lvl && (c.maxLvl <= 0 || have <= c.maxLvl); };
+    if (c.req == "reactor") return inRange(player_->reactorBase());
+    data::SystemId sid = data::systemFromName(r);
+    if (sid != data::SYS_NONE) {
+        const SystemState* s = player_->system(sid);
+        return s && inRange(s->capacity);
+    }
+    static const char* const kAllRaces[] = {"human", "engi", "mantis", "rock", "energy", "slug", "anaerobic", "crystal"};
+    for (const char* race : kAllRaces)
+        if (c.req == race) {
+            int n = 0;
+            for (int i = 0; i < player_->crewCount(); ++i)
+                n += player_->crew(i).alive && !player_->hostile(player_->crew(i)) && player_->crew(i).race == c.req;
+            return inRange(n);
+        }
+    auto owned = [&](const std::string& name) {
+        for (const WeaponState& w : player_->weapons()) if (w.bp->name == name) return true;
+        for (const DroneState& d : player_->drones()) if (d.bp->name == name) return true;
+        for (const std::string& a : player_->augments()) if (a == name) return true;
+        for (const std::string& x : cargo) if (x == name) return true;
+        return false;
+    };
+    if (const std::vector<std::string>* l = bps_->list(r)) {
+        for (const std::string& x : *l)
+            if (owned(x)) return true;
+        return false;
+    }
+    return owned(c.req);
+}
+
+void Run::setupEncounter(const std::string& shipName, bool hostile) {
+    encounter_ = ev_->ship(shipName.c_str());
+    hostile_ = hostile;
+    combatLoaded_ = false;
+    surrenderAt_ = escapeAt_ = -1;
+    surrenderOffered_ = escaping_ = false;
+    if (!encounter_) return;
+    std::string bpName = encounter_->autoBlueprint;
+    for (int depth = 0; depth < 4; ++depth) {
+        const std::vector<std::string>* l = bps_->list(bpName.c_str());
+        if (!l || l->empty()) break;
+        bpName = (*l)[rng_.below(uint32_t(l->size()))];
+    }
+    const data::ShipBlueprint* bp = bps_->ship(bpName.c_str());
+    if (!bp || bp->layout.empty()) {
+        plat::log("run: encounter %s: no blueprint '%s'", shipName.c_str(), bpName.c_str());
+        encounter_ = nullptr;
+        hostile_ = false;
+        return;
+    }
+    enemyBp_ = generateEnemy(*bp, *bps_, sector, rng_);
+    if (encounter_->hasSurrender && rng_.below(100) < uint32_t(encounter_->surrenderChance * 100))
+        surrenderAt_ = rng_.range(encounter_->surrenderMin, encounter_->surrenderMax);
+    if (encounter_->hasEscape && encounter_->escapeTimer <= 0 && rng_.below(100) < uint32_t(encounter_->escapeChance * 100))
+        escapeAt_ = rng_.range(encounter_->escapeMin, encounter_->escapeMax);
+}
+
+void Run::giveItem(const std::string& what, char kind, std::string& summary) {
+    std::string name = what;
+    if (name.empty()) return;
+    if (name == "RANDOM") {
+        if (kind == 'w' && !bps_->lootWeapons().empty()) name = bps_->lootWeapons()[rng_.below(uint32_t(bps_->lootWeapons().size()))]->name;
+        else if (kind == 'd' && !bps_->lootDrones().empty()) name = bps_->lootDrones()[rng_.below(uint32_t(bps_->lootDrones().size()))]->name;
+        else if (kind == 'a' && !bps_->lootAugments().empty()) name = bps_->lootAugments()[rng_.below(uint32_t(bps_->lootAugments().size()))]->name;
+    } else if (const std::vector<std::string>* l = bps_->list(name.c_str())) {
+        if (l->empty()) return;
+        name = (*l)[rng_.below(uint32_t(l->size()))];
+    }
+    char buf[96];
+    if (kind == 'w') {
+        const data::WeaponBlueprint* w = bps_->weapon(name.c_str());
+        if (!w) return;
+        bool fit = player_->addWeapon(w);
+        if (!fit) cargo.push_back(name);
+        shipChanged |= fit;
+        snprintf(buf, sizeof buf, "  Weapon: %s%s", !w->titleId.empty() ? text_->get(w->titleId.c_str()) : w->name.c_str(),
+                 fit ? "" : " (cargo)");
+    } else if (kind == 'd') {
+        const data::DroneBlueprint* d = bps_->drone(name.c_str());
+        if (!d) return;
+        bool fit = player_->addDrone(d);
+        if (!fit) cargo.push_back(name);
+        shipChanged |= fit;
+        snprintf(buf, sizeof buf, "  Drone: %s%s", !d->titleId.empty() ? text_->get(d->titleId.c_str()) : d->name.c_str(),
+                 fit ? "" : " (cargo)");
+    } else {
+        const data::ItemInfo* a = bps_->augment(name.c_str());
+        if (!a) return;
+        if (player_->augments().size() < 3) player_->augments().push_back(name);
+        else scrap += a->cost / 2;
+        snprintf(buf, sizeof buf, "  Augment: %s", !a->titleId.empty() ? text_->get(a->titleId.c_str()) : a->name.c_str());
+    }
+    summary += buf;
+}
+
+void Run::reward(const std::string& level0, const std::string& type, std::string& summary) {
+    std::string level = level0;
+    if (level == "RANDOM") {
+        static const char* kL[] = {"LOW", "MED", "HIGH"};
+        level = kL[rng_.below(3)];
+    }
+    int base = level == "HIGH" ? 30 : level == "MED" ? 20 : 10;
+    int sc = 0, fu = 0, mi = 0, dr = 0;
+    if (type == "standard") {
+        sc = scrapScale(base);
+        switch (rng_.below(6)) {
+            case 0: fu = rng_.range(1, 3); break;
+            case 1: mi = rng_.range(1, 2); break;
+            case 2: dr = rng_.range(1, 2); break;
+            default: break;
+        }
+    } else if (type == "scrap_only") {
+        sc = scrapScale(base);
+    } else if (type == "fuel" || type == "fuel_only") {
+        if (type == "fuel") sc = scrapScale(base / 2);
+        fu = rng_.range(2, level == "HIGH" ? 6 : 4);
+    } else if (type == "missiles") {
+        sc = scrapScale(base / 2);
+        mi = rng_.range(2, level == "HIGH" ? 5 : 3);
+    } else if (type == "droneparts") {
+        sc = scrapScale(base / 2);
+        dr = rng_.range(1, 3);
+    } else if (type == "stuff") {
+        fu = rng_.range(0, 3);
+        mi = rng_.range(0, 2);
+        dr = rng_.range(0, 2);
+        if (!fu && !mi && !dr) fu = 1;
+    } else if (type == "weapon") {
+        sc = scrapScale(base / 2);
+        giveItem("RANDOM", 'w', summary);
+    } else if (type == "drone") {
+        sc = scrapScale(base / 2);
+        giveItem("RANDOM", 'd', summary);
+    } else if (type == "augment") {
+        sc = scrapScale(base / 2);
+        giveItem("RANDOM", 'a', summary);
+    } else {
+        sc = scrapScale(base);
+    }
+    scrap += sc;
+    fuel += fu;
+    player_->addMissiles(mi);
+    player_->addDroneParts(dr);
+    char buf[96];
+    if (sc) { snprintf(buf, sizeof buf, "  Scrap +%d", sc); summary += buf; }
+    if (fu) { snprintf(buf, sizeof buf, "  Fuel +%d", fu); summary += buf; }
+    if (mi) { snprintf(buf, sizeof buf, "  Missiles +%d", mi); summary += buf; }
+    if (dr) { snprintf(buf, sizeof buf, "  Drone parts +%d", dr); summary += buf; }
+}
+
+void Run::enterEvent(int idx) {
+    phase_ = Phase::Event;
+    ++dialogId;
+    choices_.clear();
+    evIdx_ = idx;
+    if (idx < 0) {
+        evText_ = "Nothing happens.";
+        choices_.push_back(ChoiceView{"Continue.", -1, false});
+        return;
+    }
+    const data::EventDef& e = ev_->event(idx);
+    evText_ = ev_->text(e.text, *text_, rng_);
+    std::string summary;
+    char buf[96];
+    for (const data::ItemMod& m : e.items) {
+        int v = rng_.range(m.min, m.max >= m.min ? m.max : m.min);
+        if (m.type == "fuel") fuel = fuel + v < 0 ? 0 : fuel + v;
+        else if (m.type == "scrap") scrap = scrap + v < 0 ? 0 : scrap + v;
+        else if (m.type == "missiles") player_->addMissiles(v);
+        else if (m.type == "drones") player_->addDroneParts(v);
+        else continue;
+        snprintf(buf, sizeof buf, "  %s %+d", m.type == "drones" ? "Drone parts" : m.type == "fuel" ? "Fuel"
+                                               : m.type == "scrap" ? "Scrap" : "Missiles", v);
+        summary += buf;
+    }
+    if (!e.rewardType.empty()) reward(e.rewardLevel, e.rewardType, summary);
+    for (const data::EventDamage& d : e.damage) {
+        if (d.amount > 0) player_->damageHull(d.amount);
+        else if (d.amount < 0) player_->repairHull(-d.amount);
+        if (d.amount != 0) {
+            snprintf(buf, sizeof buf, "  Hull %+d", -d.amount);
+            summary += buf;
+        }
+        if (d.system == "random" && d.amount > 0) player_->damageSystemInRoom(player_->randomSystemRoom(), d.amount);
+        else if (!d.system.empty() && d.system != "room" && d.amount > 0) {
+            data::SystemId sid = data::systemFromName(d.system.c_str());
+            if (const SystemState* s = player_->system(sid)) player_->damageSystemInRoom(s->room, d.amount);
+        }
+        if (d.effect == "fire" || (d.effect == "random" && rng_.below(2))) player_->startFire(player_->randomRoom());
+        else if (d.effect == "breach" || d.effect == "random") player_->breachRoom(player_->randomRoom());
+    }
+    if (e.crewAmount > 0) {
+        for (int i = 0; i < e.crewAmount; ++i) {
+            std::string race = e.crewClass.empty() || e.crewClass == "random" || e.crewClass == "traitor"
+                                   ? std::string(kRaces[rng_.below(7)]) : e.crewClass;
+            if (player_->addCrewMember(race) >= 0) {
+                snprintf(buf, sizeof buf, "  New crew: %s", race.c_str());
+                summary += buf;
+                shipChanged = true;
+            }
+        }
+    }
+    if (e.removeCrew || e.crewAmount < 0) {
+        player_->killRandomCrew();
+        summary += "  A crew member was lost";
+    }
+    if (!e.weapon.empty()) giveItem(e.weapon, 'w', summary);
+    if (!e.drone.empty()) giveItem(e.drone, 'd', summary);
+    if (!e.augment.empty()) giveItem(e.augment, 'a', summary);
+    if (e.repair) {
+        player_->repairAll();
+        summary += "  Hull fully repaired";
+    }
+    if (e.upgradeAmount > 0 && !e.upgradeSystem.empty()) {
+        data::SystemId sid = data::systemFromName(e.upgradeSystem.c_str());
+        for (int i = 0; i < e.upgradeAmount; ++i) player_->upgradeSystem(sid);
+        snprintf(buf, sizeof buf, "  %s upgraded", e.upgradeSystem.c_str());
+        summary += buf;
+    }
+    if (e.boardersMax > 0) {
+        int nb = rng_.range(e.boardersMin, e.boardersMax);
+        for (int i = 0; i < nb; ++i) {
+            Crew c;
+            c.race = e.boardersClass.empty() || e.boardersClass == "random" ? std::string(kRaces[rng_.below(7)]) : e.boardersClass;
+            c.traits = raceTraits(c.race);
+            c.hp = c.traits.maxHp;
+            c.owner = 1;
+            c.uid = 500000 + int(rng_.below(100000));
+            player_->addCrew(c, player_->randomSystemRoom());
+        }
+        if (nb) {
+            snprintf(buf, sizeof buf, "  %d intruders boarded!", nb);
+            summary += buf;
+        }
+    }
+    for (const data::EventStatus& st : e.status) {  // player-side system limits at this beacon
+        if (st.target != "player") continue;  // enemy-side limits: TODO (applied when the enemy loads)
+        data::SystemId sid = data::systemFromName(st.system.c_str());
+        const SystemState* s = player_->system(sid);
+        if (!s) continue;
+        int cap = -1;
+        if (st.type == "limit") cap = st.amount;
+        else if (st.type == "divide") cap = st.amount > 0 ? s->capacity / st.amount : s->capacity;
+        else if (st.type == "loss") cap = s->capacity - st.amount;
+        if (st.type == "clear") player_->setPowerLimit(sid, -1);
+        else if (cap >= 0) {
+            player_->setPowerLimit(sid, cap < 0 ? 0 : cap);
+            snprintf(buf, sizeof buf, "  %s limited to %d", st.system.c_str(), cap < 0 ? 0 : cap);
+            summary += buf;
+        }
+    }
+    if (e.modifyPursuit) fleetX_ += kFleetStep * float(e.modifyPursuit);
+    if (!e.environment.empty() && cur_ >= 0) {
+        beacons_[size_t(cur_)].env = e.environment;
+        beacons_[size_t(cur_)].envTarget = e.envTarget;
+        if (e.environment == "nebula") beacons_[size_t(cur_)].nebula = true;
+    }
+    if (e.distress && cur_ >= 0) beacons_[size_t(cur_)].distress = true;
+    if (e.store) {
+        pendingStore_ = true;
+        if (cur_ >= 0) beacons_[size_t(cur_)].store = true;
+    }
+    if (!e.quest.empty()) {  // place the quest event at a random unvisited beacon
+        std::vector<int> free;
+        for (int i = 0; i < int(beacons_.size()); ++i)
+            if (!beacons_[size_t(i)].visited && !beacons_[size_t(i)].exit) free.push_back(i);
+        if (!free.empty()) {
+            int b = free[rng_.below(uint32_t(free.size()))];
+            int q = ev_->resolve(ev_->find(e.quest.c_str()), rng_);
+            if (q >= 0) {
+                beacons_[size_t(b)].event = q;
+                beacons_[size_t(b)].quest = true;
+                summary += "  Quest marked on the map";
+            }
+        }
+    }
+    if (e.hasShip) {
+        if (!e.shipLoad.empty()) setupEncounter(e.shipLoad, e.shipHostile);
+        else hostile_ = e.shipHostile;
+    }
+    if (!summary.empty()) evText_ += "\n\n" + summary.substr(2);
+    for (int i = 0; i < int(e.choices.size()); ++i) {
+        const data::ChoiceDef& c = e.choices[size_t(i)];
+        if (!reqMet(c)) continue;
+        ChoiceView v;
+        v.text = ev_->text(c.text, *text_, rng_);
+        if (v.text.empty()) v.text = "Continue.";
+        v.choice = i;
+        v.blue = !c.req.empty() && c.blue;
+        choices_.push_back(v);
+    }
+    if (choices_.empty()) choices_.push_back(ChoiceView{"Continue.", -1, false});
+}
+
+void Run::choose(int i) {
+    if (phase_ != Phase::Event || i < 0 || i >= int(choices_.size())) return;
+    int ci = choices_[size_t(i)].choice;
+    if (ci < 0 || evIdx_ < 0) {
+        endDialog();
+        return;
+    }
+    const data::ChoiceDef& c = ev_->event(evIdx_).choices[size_t(ci)];
+    if (c.event.kind == data::EventRef::None) {
+        endDialog();
+        return;
+    }
+    int next = ev_->resolve(c.event, rng_);
+    if (next < 0) {
+        endDialog();
+        return;
+    }
+    const data::EventDef& ne = ev_->event(next);
+    // Empty follow-up event (e.g. "<event/>" = decline): just close the dialog.
+    if (ne.text.empty() && ne.choices.empty() && !ne.hasShip && ne.items.empty() && ne.rewardType.empty() &&
+        ne.damage.empty() && !ne.store && ne.crewAmount == 0 && ne.weapon.empty() && ne.drone.empty() &&
+        ne.augment.empty() && !ne.repair && ne.boardersMax == 0) {
+        endDialog();
+        return;
+    }
+    enterEvent(next);
+}
+
+void Run::endDialog() {
+    choices_.clear();
+    if (inCombatDialog_) {
+        inCombatDialog_ = false;
+        if (!hostile_ || !encounter_) {  // surrender accepted / peace
+            encounter_ = nullptr;
+            phase_ = Phase::Map;
+            player_->setFtlCharge(1.0f);
+            toast = "The enemy ship stands down.";
+        } else {
+            phase_ = Phase::Combat;
+        }
+        return;
+    }
+    if (encounter_ && hostile_) {
+        phase_ = Phase::Combat;
+        combatLoaded_ = false;
+        combatTime_ = 0;
+        player_->setFtlCharge(0.0f);
+        return;
+    }
+    encounter_ = nullptr;
+    player_->setFtlCharge(1.0f);
+    if (pendingStore_) {
+        pendingStore_ = false;
+        genStore();
+        phase_ = Phase::Store;
+        return;
+    }
+    phase_ = Phase::Map;
+}
+
+bool Run::tickCombat(float dt, Battle& battle, Ship& enemy) {
+    if (phase_ != Phase::Combat) return false;
+    combatTime_ += dt;
+    using R = Battle::Result;
+    R r = battle.result();
+    if (r == R::PlayerDestroyed || r == R::PlayerCrewDead) {
+        phase_ = Phase::GameOver;
+        evText_ = r == R::PlayerDestroyed ? "Your ship was destroyed." : "Your crew is dead.";
+        return true;
+    }
+    if (r == R::EnemyDestroyed || r == R::EnemyCrewDead) {
+        const data::ShipEventDef* enc = encounter_;
+        encounter_ = nullptr;
+        hostile_ = false;
+        int idx = -1;
+        if (enc) idx = ev_->resolve(r == R::EnemyDestroyed ? enc->destroyed : enc->deadCrew, rng_);
+        if (idx >= 0) {
+            enterEvent(idx);
+        } else {
+            phase_ = Phase::Event;
+            evIdx_ = -1;
+            evText_ = r == R::EnemyDestroyed ? "The enemy ship explodes. You salvage what you can."
+                                             : "The enemy crew is dead. You strip their ship for parts.";
+            std::string summary;
+            reward(r == R::EnemyDestroyed ? "MED" : "HIGH", "standard", summary);
+            if (!summary.empty()) evText_ += "\n\n" + summary.substr(2);
+            choices_.clear();
+            choices_.push_back(ChoiceView{"Continue.", -1, false});
+        }
+        player_->setFtlCharge(1.0f);
+        return true;
+    }
+    if (!encounter_) return false;
+    // Escape: timer-based, or after taking enough damage (enemy charges its FTL drive).
+    if (encounter_->escapeTimer > 0 && combatTime_ >= encounter_->escapeTimer && !escaping_) {
+        escaping_ = true;
+        enemy.setFtlCharge(0.85f);
+        toast = "The enemy ship is charging its FTL drive!";
+    }
+    if (escapeAt_ >= 0 && !escaping_ && enemy.hull() <= escapeAt_) {
+        escaping_ = true;
+        enemy.setFtlCharge(0.0f);
+        toast = "The enemy ship is trying to escape!";
+    }
+    if (escaping_ && enemy.ftlReady()) {
+        int idx = ev_->resolve(encounter_->gotaway, rng_);
+        encounter_ = nullptr;
+        hostile_ = false;
+        if (idx >= 0) enterEvent(idx);
+        else {
+            phase_ = Phase::Event;
+            evIdx_ = -1;
+            evText_ = "The enemy ship jumped away.";
+            choices_.clear();
+            choices_.push_back(ChoiceView{"Continue.", -1, false});
+        }
+        player_->setFtlCharge(1.0f);
+        return true;
+    }
+    if (surrenderAt_ >= 0 && !surrenderOffered_ && enemy.hull() <= surrenderAt_) {
+        surrenderOffered_ = true;
+        int idx = ev_->resolve(encounter_->surrender, rng_);
+        if (idx >= 0) {
+            inCombatDialog_ = true;
+            enterEvent(idx);
+            return false;  // dialog over a paused fight
+        }
+    }
+    return false;
+}
+
+// ---------------------------------------------------------------------------
+// Store
+
+void Run::genStore() {
+    store_.clear();
+    auto add = [&](StoreItem::Kind k, const std::string& name, const std::string& label, int price) {
+        StoreItem it;
+        it.kind = k;
+        it.name = name;
+        it.label = label;
+        it.price = price;
+        store_.push_back(it);
+    };
+    add(StoreItem::Fuel, "fuel", "Fuel", 3);
+    add(StoreItem::Missiles, "missiles", "Missile", 6);
+    add(StoreItem::DroneParts, "drones", "Drone part", 8);
+    add(StoreItem::Repair, "repair", "Repair 1 hull", 2 + (sector - 1) / 3);
+    auto weighted = [&](int rarity) { return rarity > 0 && rng_.below(6) >= uint32_t(rarity - 1); };
+    for (int k = 0, tries = 0; k < 3 && tries < 60; ++tries) {
+        const auto& l = bps_->lootWeapons();
+        if (l.empty()) break;
+        const data::WeaponBlueprint* w = l[rng_.below(uint32_t(l.size()))];
+        if (!weighted(w->rarity)) continue;
+        bool dup = false;
+        for (const StoreItem& s : store_) dup |= s.name == w->name;
+        if (dup) continue;
+        add(StoreItem::Weapon, w->name, !w->titleId.empty() ? text_->get(w->titleId.c_str()) : w->name, w->cost);
+        ++k;
+    }
+    for (int k = 0, tries = 0; k < 2 && tries < 60; ++tries) {
+        const auto& l = bps_->lootDrones();
+        if (l.empty()) break;
+        const data::DroneBlueprint* d = l[rng_.below(uint32_t(l.size()))];
+        if (!weighted(d->rarity)) continue;
+        bool dup = false;
+        for (const StoreItem& s : store_) dup |= s.name == d->name;
+        if (dup) continue;
+        add(StoreItem::Drone, d->name, !d->titleId.empty() ? text_->get(d->titleId.c_str()) : d->name, d->cost);
+        ++k;
+    }
+    for (int k = 0, tries = 0; k < 1 && tries < 60; ++tries) {
+        const auto& l = bps_->lootAugments();
+        if (l.empty()) break;
+        const data::ItemInfo* a = l[rng_.below(uint32_t(l.size()))];
+        if (!weighted(a->rarity)) continue;
+        add(StoreItem::Augment, a->name, !a->titleId.empty() ? text_->get(a->titleId.c_str()) : a->name, a->cost);
+        ++k;
+    }
+    for (int k = 0; k < 2; ++k) {
+        const char* race = kRaces[rng_.below(7)];
+        const data::ItemInfo* ci = bps_->crew(race);
+        std::string label = std::string("Crew: ") + (ci && !ci->titleId.empty() ? text_->get(ci->titleId.c_str()) : race);
+        add(StoreItem::Crew, race, label, ci && ci->cost > 0 ? ci->cost : 45);
+    }
+}
+
+bool Run::buy(int i) {
+    if (phase_ != Phase::Store || i < 0 || i >= int(store_.size())) return false;
+    StoreItem& it = store_[size_t(i)];
+    if (it.soldOut) return false;
+    if (scrap < it.price) {
+        toast = "Not enough scrap.";
+        return false;
+    }
+    bool ok = true;
+    switch (it.kind) {
+        case StoreItem::Fuel: ++fuel; break;
+        case StoreItem::Missiles: player_->addMissiles(1); break;
+        case StoreItem::DroneParts: player_->addDroneParts(1); break;
+        case StoreItem::Repair:
+            if (player_->hull() >= player_->hullMax()) {
+                toast = "Hull is already at full strength.";
+                ok = false;
+            } else {
+                player_->repairHull(1);
+            }
+            break;
+        case StoreItem::Weapon: {
+            const data::WeaponBlueprint* w = bps_->weapon(it.name.c_str());
+            if (!w) ok = false;
+            else if (player_->addWeapon(w)) shipChanged = true;
+            else cargo.push_back(it.name);
+            it.soldOut = ok;
+            break;
+        }
+        case StoreItem::Drone: {
+            const data::DroneBlueprint* d = bps_->drone(it.name.c_str());
+            if (!d) ok = false;
+            else if (player_->addDrone(d)) shipChanged = true;
+            else cargo.push_back(it.name);
+            it.soldOut = ok;
+            break;
+        }
+        case StoreItem::Augment:
+            if (player_->augments().size() >= 3) {
+                toast = "No free augment slot.";
+                ok = false;
+            } else {
+                player_->augments().push_back(it.name);
+                it.soldOut = true;
+            }
+            break;
+        case StoreItem::Crew:
+            if (player_->addCrewMember(it.name) < 0) {
+                toast = "No room for more crew.";
+                ok = false;
+            } else {
+                shipChanged = true;
+                it.soldOut = true;
+            }
+            break;
+        case StoreItem::System: ok = false; break;
+    }
+    if (ok) scrap -= it.price;
+    return ok;
+}
+
+bool Run::sellWeapon(int i) {
+    if (phase_ != Phase::Store || i < 0 || i >= int(player_->weapons().size())) return false;
+    const data::WeaponBlueprint* w = player_->weapons()[size_t(i)].bp;
+    scrap += w->cost / 2;
+    player_->removeWeapon(i);
+    shipChanged = true;
+    return true;
+}
+
+// ---------------------------------------------------------------------------
+// Ship screen
+
+int Run::upgradeCost(data::SystemId id) const {
+    const SystemState* s = player_->system(id);
+    if (!s) return -1;
+    const data::ItemInfo* info = bps_->systemInfo(data::systemName(id));
+    int cap = player_->systemMax(id);
+    if (info && info->maxPower > 0 && info->maxPower < cap) cap = info->maxPower;
+    if (s->capacity >= cap) return -1;
+    int idx = s->capacity - 1;  // upgradeCost[0] = to level 2
+    if (info && idx >= 0 && idx < int(info->upgradeCost.size())) return info->upgradeCost[size_t(idx)];
+    return 15 + 10 * s->capacity;  // UNVERIFIED fallback
+}
+
+bool Run::upgrade(data::SystemId id) {
+    int c = upgradeCost(id);
+    if (c < 0 || scrap < c) return false;
+    if (!player_->upgradeSystem(id)) return false;
+    scrap -= c;
+    return true;
+}
+
+int Run::reactorCost() const {
+    int r = player_->reactorBase();
+    if (r >= 25) return -1;
+    return 30 + 5 * (r > 10 ? (r - 10) / 2 : 0);  // UNVERIFIED
+}
+
+bool Run::upgradeReactor() {
+    int c = reactorCost();
+    if (c < 0 || scrap < c) return false;
+    player_->upgradeReactor(1);
+    scrap -= c;
+    return true;
+}
+
+bool Run::equipCargo(int i) {
+    if (i < 0 || i >= int(cargo.size())) return false;
+    const std::string& n = cargo[size_t(i)];
+    bool ok = false;
+    if (const data::WeaponBlueprint* w = bps_->weapon(n.c_str())) ok = player_->addWeapon(w);
+    else if (const data::DroneBlueprint* d = bps_->drone(n.c_str())) ok = player_->addDrone(d);
+    if (!ok) {
+        toast = "No free slot.";
+        return false;
+    }
+    cargo.erase(cargo.begin() + i);
+    shipChanged = true;
+    return true;
+}
+
+bool Run::unequipWeapon(int i) {
+    if (i < 0 || i >= int(player_->weapons().size()) || cargo.size() >= 4) return false;
+    cargo.push_back(player_->weapons()[size_t(i)].bp->name);
+    player_->removeWeapon(i);
+    shipChanged = true;
+    return true;
+}
+
+bool Run::unequipDrone(int i) {
+    if (i < 0 || i >= int(player_->drones().size()) || cargo.size() >= 4) return false;
+    cargo.push_back(player_->drones()[size_t(i)].bp->name);
+    player_->removeDrone(i);
+    shipChanged = true;
+    return true;
+}
+
+void Run::leaveStore() {
+    if (phase_ == Phase::Store) phase_ = Phase::Map;
+}
+
+}  // namespace game

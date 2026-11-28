@@ -104,6 +104,10 @@ const char* facingName(Facing f) {
 
 bool Ship::init(const data::ShipBlueprint& bp, const data::ShipLayout& layout, const data::Blueprints* bps) {
     layout_ = layout;
+    bp_ = &bp;
+    weaponSlots_ = bp.weaponSlots > 0 ? bp.weaponSlots : 4;
+    droneSlots_ = bp.droneSlots > 0 ? bp.droneSlots : 2;
+    augments_ = bp.augments;
     hull_ = hullMax_ = bp.health > 0 ? bp.health : 30;
     missiles_ = bp.missiles;
     droneParts_ = bp.droneParts;
@@ -684,6 +688,15 @@ void Ship::tickCombatSystems(float dt) {
             }
         ds->power = demand;
     }
+    // FTL drive (UNVERIFIED): ~40 s at engines 1, faster with more engine power; needs a pilot
+    // (or autopilot level 2+) and unhacked engines/pilot.
+    if (ftlCharge_ < 1.0f) {
+        const SystemState* eng = system(data::SYS_ENGINES);
+        const SystemState* pil = system(data::SYS_PILOT);
+        bool piloted = pil && pil->power > 0 && pil->hacked <= 0 && (pil->manned || automated_ || pil->usable() >= 2);
+        if (eng && eng->power > 0 && eng->hacked <= 0 && piloted)
+            ftlCharge_ = fminf(1.0f, ftlCharge_ + dt * (1.0f + 0.25f * float(eng->power - 1)) / 40.0f);
+    }
     bool hacked = ws && ws->hacked > 0;
     float rate = 1.0f + (ws && (ws->manned || automated_) ? kMannedChargeBonus : 0.0f);
     for (WeaponState& w : weapons_) {
@@ -1197,6 +1210,170 @@ void Ship::tickCrewHazards(float dt) {
         for (const Crew& c : crew_)
             if (c.alive && c.manning && c.room == s.room) s.manned = true;
     }
+}
+
+// ---------------------------------------------------------------------------
+// Run inventory / upgrades
+
+bool Ship::addWeapon(const data::WeaponBlueprint* w) {
+    if (!w || int(weapons_.size()) >= weaponSlots_) return false;
+    WeaponState ws;
+    ws.bp = w;
+    weapons_.push_back(ws);
+    return true;
+}
+
+bool Ship::addDrone(const data::DroneBlueprint* d) {
+    if (!d || int(drones_.size()) >= droneSlots_) return false;
+    DroneState ds;
+    ds.bp = d;
+    drones_.push_back(ds);
+    return true;
+}
+
+bool Ship::removeWeapon(int i) {
+    if (i < 0 || i >= int(weapons_.size())) return false;
+    setWeaponPowered(i, false);
+    weapons_.erase(weapons_.begin() + i);
+    return true;
+}
+
+bool Ship::removeDrone(int i) {
+    if (i < 0 || i >= int(drones_.size())) return false;
+    setDronePowered(i, false);
+    drones_.erase(drones_.begin() + i);
+    return true;
+}
+
+int Ship::addCrewMember(const std::string& race) {
+    if (nativeCount() >= 8) return -1;
+    Crew c;
+    c.race = race;
+    c.traits = raceTraits(race);
+    c.hp = c.traits.maxHp;
+    c.uid = nextUid_++;
+    c.owner = side_;
+    // Prefer an empty room without a station (crew quarters), else any free tile.
+    for (int i = 0; i < layout_.roomCount; ++i) {
+        const data::Room& r = layout_.rooms[i];
+        if (systemInRoom(r.id)) continue;
+        int idx = addCrew(c, r.id);
+        if (idx >= 0) return idx;
+    }
+    return addCrew(c, layout_.roomCount ? layout_.rooms[0].id : -1);
+}
+
+void Ship::killRandomCrew() {
+    int alive[64], n = 0;
+    for (int i = 0; i < int(crew_.size()) && n < 64; ++i)
+        if (crew_[size_t(i)].alive && !hostile(crew_[size_t(i)]) && !crew_[size_t(i)].traits.drone) alive[n++] = i;
+    if (!n) return;
+    Crew& c = crew_[size_t(alive[rng_.below(uint32_t(n))])];
+    c.hp = 0;
+    c.alive = false;
+    c.moving = c.working = c.manning = c.fighting = false;
+    c.destX = c.destY = -9999;
+}
+
+bool Ship::hasAugment(const char* n) const {
+    for (const std::string& a : augments_)
+        if (a == n) return true;
+    return false;
+}
+
+int Ship::systemMax(data::SystemId id) const {
+    if (bp_)
+        if (const data::ShipSystemDef* d = bp_->system(id))
+            if (d->maxPower > 0) return d->maxPower;
+    switch (id) {  // UNVERIFIED defaults
+        case data::SYS_PILOT: case data::SYS_SENSORS: case data::SYS_DOORS: case data::SYS_TELEPORTER:
+        case data::SYS_CLOAKING: case data::SYS_MEDBAY: case data::SYS_CLONEBAY: case data::SYS_OXYGEN:
+        case data::SYS_HACKING: case data::SYS_MIND: return 3;
+        case data::SYS_BATTERY: return 2;
+        default: return 8;
+    }
+}
+
+bool Ship::upgradeSystem(data::SystemId id) {
+    SystemState* s = systemMut(id);
+    if (!s || s->capacity >= systemMax(id)) return false;
+    ++s->capacity;
+    if (s->subsystem) s->power = s->want = s->usable();
+    return true;
+}
+
+bool Ship::installSystem(const data::ShipSystemDef& d, int level) {
+    if (system(d.id) || !layout_.room(d.room)) return false;
+    SystemState s;
+    s.id = d.id;
+    s.room = d.room;
+    s.capacity = level > 0 ? level : 1;
+    s.subsystem = isSubsystem(d.id);
+    if (hasStation(d.id)) {
+        const data::Room* r = layout_.room(d.room);
+        int n = r->w * r->h;
+        s.stationSlot = d.slot >= 0 && d.slot < n ? d.slot : 0;
+        s.stationDir = facingFromChar(d.slotDir ? d.slotDir : 'd');
+    }
+    if (s.subsystem) s.power = s.want = s.capacity;
+    systems_.push_back(s);
+    return true;
+}
+
+void Ship::setPowerLimit(data::SystemId id, int cap) {
+    if (SystemState* s = systemMut(id)) {
+        s->limit = cap;
+        if (s->power > s->usable()) s->power = s->usable();
+    }
+}
+
+void Ship::clearPowerLimits() {
+    for (SystemState& s : systems_) s.limit = -1;
+}
+
+int Ship::powerLimit(data::SystemId id) const {
+    const SystemState* s = system(id);
+    return s ? s->limit : -1;
+}
+
+void Ship::repairAll() {
+    hull_ = hullMax_;
+    for (SystemState& s : systems_) {
+        s.damage = 0;
+        s.ion = 0;
+        s.damageAcc = s.repairProgress = 0;
+        s.hacked = 0;
+    }
+    for (TileState& t : tiles_) t = TileState{};
+    for (RoomState& r : rooms_) r.oxygen = 100;
+}
+
+void Ship::resetForCombat() {
+    shieldDrain_ = 0;
+    chargePaused_ = false;
+    for (WeaponState& w : weapons_) {
+        w.charge = 0;
+        w.shotsLeft = 0;
+        w.boost = 0;
+        w.chargedLevels = 0;
+        w.targetRoom = w.targetRoom2 = -1;
+    }
+    for (DroneState& d : drones_) {
+        d.launched = false;
+        d.crewUid = 0;
+        d.timer = 0;
+        if (d.bp->kind == data::DroneType::Boarder) d.deployed = false;
+    }
+    for (SystemState& s : systems_) {
+        s.hacked = 0;
+        s.hackAttached = false;
+        s.active = 0;
+        s.charge = 0;
+    }
+    // Drop hostile crew and dead bodies.
+    for (int i = int(crew_.size()) - 1; i >= 0; --i)
+        if (!crew_[size_t(i)].alive || hostile(crew_[size_t(i)])) crew_.erase(crew_.begin() + i);
+    if (superShieldMax_ > 0 && hasAugment("ENERGY_SHIELD")) superShield_ = superShieldMax_ = 5;
 }
 
 void Ship::toggleDoor(int door) {

@@ -4,6 +4,7 @@
 #pragma once
 #include <stdint.h>
 
+#include <string>
 #include <vector>
 
 #include "core/rng.h"
@@ -50,6 +51,10 @@ public:
 
     // AI per side (enemy always on by default; player side for autoplay / tests).
     void setAi(int side, bool on) { ai_[side] = on; }
+    // Beacon hazard: "", nebula, asteroid, sun, pulsar, storm, PDS (target: player/enemy/all).
+    void setEnvironment(const std::string& env, const std::string& target);
+    const std::string& environment() const { return env_; }
+    float hazardTimer() const { return envTimer_; }
 
     // Player (or AI) actions. Return false if not possible right now.
     bool launchHack(int side, int roomId);
@@ -97,6 +102,9 @@ private:
     std::vector<Event> events_;
     float aiTimer_[2] = {0, 0};
     float aiBoardWait_[2] = {0, 0};
+    std::string env_, envTarget_;
+    float envTimer_ = 0;
+    void tickEnvironment(float dt);
     Hack hack_[2];
 };
 

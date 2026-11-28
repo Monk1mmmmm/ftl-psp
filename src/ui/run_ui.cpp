@@ -1,0 +1,441 @@
+#include "ui/run_ui.h"
+
+#include <math.h>
+#include <stdio.h>
+#include <string.h>
+
+namespace ui {
+
+namespace {
+uint32_t rgba(int r, int g, int b, int a = 255) {
+    return uint32_t(r * a / 255) | (uint32_t(g * a / 255) << 8) | (uint32_t(b * a / 255) << 16) | (uint32_t(a) << 24);
+}
+// Star map area on screen.
+constexpr float kMapX = 34, kMapY = 44, kMapW = 412, kMapH = 178;
+float mx(float x) { return kMapX + x * kMapW; }
+float my(float y) { return kMapY + y * kMapH; }
+
+void frame(gfx::QuadBatch& qb, int x, int y, int w, int h, uint32_t fill, uint32_t edge) {
+    qb.rect(x, y, w, h, fill);
+    qb.rect(x, y, w, 1, edge);
+    qb.rect(x, y + h - 1, w, 1, edge);
+    qb.rect(x, y, 1, h, edge);
+    qb.rect(x + w - 1, y, 1, h, edge);
+}
+
+void line(gfx::QuadBatch& qb, float x0, float y0, float x1, float y1, uint32_t c) {
+    float dx = x1 - x0, dy = y1 - y0;
+    int n = int(fmaxf(fabsf(dx), fabsf(dy)));
+    for (int i = 0; i <= n; i += 2) {
+        float f = n ? float(i) / float(n) : 0;
+        qb.rect(int(x0 + dx * f), int(y0 + dy * f), 1, 1, c);
+    }
+}
+}  // namespace
+
+bool RunUi::active(const game::Run& run) const {
+    if (!run.active()) return false;
+    using P = game::Run::Phase;
+    return mapOpen || shipOpen || run.phase() == P::Event || run.phase() == P::Store || run.phase() == P::SectorSelect ||
+           run.phase() == P::GameOver;
+}
+
+int RunUi::shipRows(const game::Run& run, ShipRow* out, int max) const {
+    const game::Ship& s = *run.player();
+    int n = 0;
+    auto add = [&](int k, int id) {
+        if (n < max) out[n++] = ShipRow{k, id};
+    };
+    add(0, 0);
+    for (int id = 0; id < data::SYS_COUNT; ++id)
+        if (s.system(data::SystemId(id))) add(1, id);
+    for (int i = 0; i < int(s.weapons().size()); ++i) add(2, i);
+    for (int i = 0; i < int(s.drones().size()); ++i) add(3, i);
+    for (int i = 0; i < int(run.cargo.size()); ++i) add(4, i);
+    return n;
+}
+
+void RunUi::updateShip(game::Run& run, const plat::InputState& in) {
+    using namespace plat;
+    ShipRow rows[64];
+    int n = shipRows(run, rows, 64);
+    if (in.pressed & BTN_DOWN) sel_ = (sel_ + 1) % n;
+    if (in.pressed & BTN_UP) sel_ = (sel_ + n - 1) % n;
+    if (in.pressed & BTN_CIRCLE) {
+        shipOpen = false;
+        return;
+    }
+    if (!(in.pressed & BTN_CROSS)) return;
+    const ShipRow& r = rows[sel_ < n ? sel_ : 0];
+    bool ok = false;
+    switch (r.kind) {
+        case 0: ok = run.upgradeReactor(); break;
+        case 1: ok = run.upgrade(data::SystemId(r.id)); break;
+        case 2: ok = run.unequipWeapon(r.id); break;
+        case 3: ok = run.unequipDrone(r.id); break;
+        case 4: ok = run.equipCargo(r.id); break;
+    }
+    if (!ok && run.toast.empty()) run.toast = "Can't do that (scrap, max level or no space).";
+    int n2 = shipRows(run, rows, 64);
+    if (sel_ >= n2) sel_ = n2 - 1;
+}
+
+void RunUi::drawShip(const game::Run& run, gfx::QuadBatch& qb, const game::Ship& ship) const {
+    const int x = 20, y = 14, w = 440, h = 236;
+    frame(qb, x, y, w, h, rgba(10, 16, 30, 240), rgba(150, 170, 220));
+    qb.flush();
+    title->draw(float(x + 10), float(y + 6), "SHIP", rgba(150, 200, 255));
+    drawResources(run, ship, float(x + 60), float(y + 9));
+    ShipRow rows[64];
+    int n = shipRows(run, rows, 64);
+    const int lh = small->lineHeight() + 1;
+    const int visible = (h - 48) / lh;
+    int first = sel_ - visible / 2;
+    if (first > n - visible) first = n - visible;
+    if (first < 0) first = 0;
+    int ry = y + 28;
+    for (int i = first; i < n && i < first + visible; ++i) {
+        const ShipRow& r = rows[i];
+        char label[96], right[32] = "";
+        int level = 0, cap = 0;
+        switch (r.kind) {
+            case 0:
+                snprintf(label, sizeof label, "Reactor");
+                level = ship.reactorBase();
+                cap = 25;
+                if (run.reactorCost() >= 0) snprintf(right, sizeof right, "%d", run.reactorCost());
+                break;
+            case 1: {
+                const game::SystemState* s = ship.system(data::SystemId(r.id));
+                snprintf(label, sizeof label, "%s", data::systemName(data::SystemId(r.id)));
+                level = s ? s->capacity : 0;
+                cap = ship.systemMax(data::SystemId(r.id));
+                int c = run.upgradeCost(data::SystemId(r.id));
+                snprintf(right, sizeof right, c >= 0 ? "%d" : "MAX", c);
+                break;
+            }
+            case 2: snprintf(label, sizeof label, "Weapon %d: %s  (to cargo)", r.id + 1, ship.weapons()[size_t(r.id)].bp->name.c_str()); break;
+            case 3: snprintf(label, sizeof label, "Drone %d: %s  (to cargo)", r.id + 1, ship.drones()[size_t(r.id)].bp->name.c_str()); break;
+            case 4: snprintf(label, sizeof label, "Cargo: %s  (equip)", run.cargo[size_t(r.id)].c_str()); break;
+        }
+        if (i == sel_) {
+            qb.rect(x + 6, ry, w - 12, lh, rgba(60, 90, 140, 160));
+            qb.flush();
+        }
+        uint32_t col = i == sel_ ? rgba(255, 210, 60) : rgba(230, 230, 235);
+        small->draw(float(x + 12), float(ry), label, col);
+        if (cap > 0) {  // level pips
+            for (int b = 0; b < cap && b < 25; ++b)
+                qb.rect(x + 150 + b * 6, ry + 3, 4, lh - 6, b < level ? rgba(110, 230, 90) : rgba(50, 55, 65));
+            qb.flush();
+        }
+        if (right[0]) small->draw(float(x + w - 50), float(ry), right, col);
+        ry += lh;
+    }
+    icons->drawRich(*small, float(x + 10), float(y + h - 16), "{UPDOWN} Choose  {X} Upgrade / move  {O} Close",
+                    rgba(200, 205, 215));
+    if (!run.toast.empty()) small->draw(float(x + 250), float(y + h - 16), run.toast.c_str(), rgba(255, 220, 120));
+}
+
+int RunUi::storeRows(const game::Run& run, const game::Ship& ship) const {
+    return int(run.store().size()) + int(ship.weapons().size());
+}
+
+void RunUi::update(game::Run& run, const plat::InputState& in) {
+    using namespace plat;
+    using P = game::Run::Phase;
+    if (int(run.phase()) != lastPhase_) {
+        lastPhase_ = int(run.phase());
+        sel_ = 0;
+        scroll_ = 0;
+    }
+    if (run.phase() == P::Event && lastDialog_ != run.dialogId) {  // new dialog text
+        lastDialog_ = run.dialogId;
+        sel_ = 0;
+        scroll_ = 0;
+    }
+    if (mapOpen) {
+        updateMap(run, in);
+        return;
+    }
+    if (shipOpen) {
+        updateShip(run, in);
+        return;
+    }
+    switch (run.phase()) {
+        case P::Event: {
+            int n = int(run.choices().size());
+            if (n == 0) return;
+            if (in.pressed & BTN_DOWN) sel_ = (sel_ + 1) % n;
+            if (in.pressed & BTN_UP) sel_ = (sel_ + n - 1) % n;
+            if (in.pressed & BTN_R) scroll_ += 2;
+            if (in.pressed & BTN_L) scroll_ = scroll_ > 2 ? scroll_ - 2 : 0;
+            if (in.pressed & BTN_CROSS) run.choose(sel_);
+            break;
+        }
+        case P::Store: {
+            const game::Ship& ship = *run.player();
+            int n = storeRows(run, ship);
+            if (n == 0) return;
+            if (in.pressed & BTN_DOWN) sel_ = (sel_ + 1) % n;
+            if (in.pressed & BTN_UP) sel_ = (sel_ + n - 1) % n;
+            if (in.pressed & BTN_CROSS) {
+                int ns = int(run.store().size());
+                if (sel_ < ns) run.buy(sel_);
+                else run.sellWeapon(sel_ - ns);
+                if (sel_ >= storeRows(run, ship)) sel_ = storeRows(run, ship) - 1;
+                if (sel_ < 0) sel_ = 0;
+            }
+            if (in.pressed & BTN_CIRCLE) run.leaveStore();
+            break;
+        }
+        case P::SectorSelect: {
+            int n = int(run.nextSectors().size());
+            if (in.pressed & (BTN_DOWN | BTN_RIGHT)) sel_ = (sel_ + 1) % n;
+            if (in.pressed & (BTN_UP | BTN_LEFT)) sel_ = (sel_ + n - 1) % n;
+            if (in.pressed & BTN_CROSS) run.pickSector(sel_);
+            break;
+        }
+        case P::GameOver:
+            if (in.pressed & BTN_CROSS) wantNewRun = true;
+            break;
+        default: break;
+    }
+}
+
+void RunUi::updateMap(game::Run& run, const plat::InputState& in) {
+    using namespace plat;
+    using P = game::Run::Phase;
+    const auto& bs = run.beacons();
+    const game::Beacon& cur = bs[size_t(run.current())];
+    if (mapSel_ < 0 || mapSel_ >= int(bs.size())) mapSel_ = cur.links.empty() ? run.current() : cur.links[0];
+    bool linked = false;
+    for (int l : cur.links) linked |= l == mapSel_;
+    if (!linked && !cur.links.empty()) mapSel_ = cur.links[0];
+    // D-pad: nearest linked beacon in that direction from the selection.
+    int dx = (in.pressed & BTN_RIGHT ? 1 : 0) - (in.pressed & BTN_LEFT ? 1 : 0);
+    int dy = (in.pressed & BTN_DOWN ? 1 : 0) - (in.pressed & BTN_UP ? 1 : 0);
+    if (dx || dy) {
+        const game::Beacon& s = bs[size_t(mapSel_)];
+        int best = -1;
+        float bestScore = 1e9f;
+        for (int l : cur.links) {
+            if (l == mapSel_) continue;
+            float vx = (bs[size_t(l)].x - s.x) * kMapW, vy = (bs[size_t(l)].y - s.y) * kMapH;
+            float along = vx * float(dx) + vy * float(dy), perp = fabsf(vx * float(dy) - vy * float(dx));
+            if (along <= 0) continue;
+            float score = along + 2 * perp;
+            if (score < bestScore) {
+                bestScore = score;
+                best = l;
+            }
+        }
+        if (best >= 0) mapSel_ = best;
+    }
+    if (in.pressed & BTN_CIRCLE) {
+        mapOpen = false;
+        return;
+    }
+    if (in.pressed & BTN_TRIANGLE && run.atExit() && run.phase() == P::Map) {
+        mapOpen = false;
+        run.openSectorSelect();
+        return;
+    }
+    if (in.pressed & BTN_SQUARE && run.fuel <= 0 && run.phase() == P::Map) run.waitForRescue();
+    if (in.pressed & BTN_CROSS) {
+        int target = mapSel_;
+        if (run.phase() == P::Combat) {
+            if (run.fleeTo(target)) {
+                fleeTarget = target;
+                mapOpen = false;
+                mapSel_ = -1;
+            }
+        } else if (run.jump(target)) {
+            mapOpen = false;
+            mapSel_ = -1;
+        }
+    }
+}
+
+void RunUi::drawResources(const game::Run& run, const game::Ship& ship, float x, float y) const {
+    char buf[128];
+    snprintf(buf, sizeof buf, "FUEL %d   SCRAP %d   MISSILES %d   DRONE PARTS %d   HULL %d/%d", run.fuel, run.scrap,
+             ship.missiles(), ship.droneParts(), ship.hull(), ship.hullMax());
+    small->draw(x, y, buf, rgba(220, 225, 235));
+}
+
+void RunUi::draw(const game::Run& run, gfx::QuadBatch& qb, const game::Ship& ship) const {
+    if (!run.active() || !title || !body || !small || !icons) return;
+    using P = game::Run::Phase;
+    if (mapOpen) {
+        drawMap(run, qb, ship);
+        return;
+    }
+    if (shipOpen) {
+        drawShip(run, qb, ship);
+        return;
+    }
+    switch (run.phase()) {
+        case P::Event: drawEvent(run, qb); break;
+        case P::Store: drawStore(run, qb, ship); break;
+        case P::SectorSelect: drawSectorSelect(run, qb); break;
+        case P::GameOver: {
+            qb.rect(0, 0, plat::kScreenW, plat::kScreenH, rgba(0, 0, 0, 210));
+            qb.flush();
+            const char* t = "GAME OVER";
+            title->draw(float(plat::kScreenW / 2 - title->measure(t) / 2), 90, t, rgba(255, 90, 70));
+            body->drawWrapped(90, 115, 300, run.eventText().c_str(), rgba(230, 230, 235));
+            char buf[96];
+            snprintf(buf, sizeof buf, "Sector %d, %d jumps, %d scrap", run.sector, run.jumps, run.scrap);
+            small->draw(float(plat::kScreenW / 2 - small->measure(buf) / 2), 150, buf, rgba(180, 185, 200));
+            icons->drawRich(*small, 180, 175, "{X} New run", rgba(255, 200, 60));
+            break;
+        }
+        default: break;
+    }
+}
+
+void RunUi::drawMap(const game::Run& run, gfx::QuadBatch& qb, const game::Ship& ship) const {
+    qb.rect(0, 0, plat::kScreenW, plat::kScreenH, rgba(4, 8, 20, 240));
+    frame(qb, int(kMapX) - 6, int(kMapY) - 6, int(kMapW) + 12, int(kMapH) + 12, rgba(10, 18, 40, 255), rgba(70, 90, 130));
+    // Rebel fleet: red area from the left edge to the fleet line.
+    float fx = run.fleetX();
+    if (fx > 0) qb.rect(int(kMapX) - 6, int(kMapY) - 6, int(fminf(fx, 1.0f) * kMapW) + 6, int(kMapH) + 12, rgba(200, 30, 30, 90));
+    const auto& bs = run.beacons();
+    const game::Beacon& cur = bs[size_t(run.current())];
+    for (int i = 0; i < int(bs.size()); ++i)
+        for (int l : bs[size_t(i)].links)
+            if (l > i) line(qb, mx(bs[size_t(i)].x), my(bs[size_t(i)].y), mx(bs[size_t(l)].x), my(bs[size_t(l)].y), rgba(80, 90, 120));
+    for (int l : cur.links)  // reachable routes brighter
+        line(qb, mx(cur.x), my(cur.y), mx(bs[size_t(l)].x), my(bs[size_t(l)].y), rgba(150, 200, 255));
+    qb.flush();
+    for (int i = 0; i < int(bs.size()); ++i) {
+        const game::Beacon& b = bs[size_t(i)];
+        int x = int(mx(b.x)), y = int(my(b.y));
+        uint32_t c = run.overtaken(i) ? rgba(230, 70, 60) : b.visited ? rgba(120, 125, 140) : rgba(235, 235, 240);
+        if (b.nebula) qb.rect(x - 7, y - 7, 15, 15, rgba(120, 70, 160, 90));
+        qb.rect(x - 3, y - 3, 7, 7, rgba(0, 0, 0));
+        qb.rect(x - 2, y - 2, 5, 5, c);
+        if (i == run.current()) frame(qb, x - 6, y - 6, 13, 13, 0, rgba(255, 210, 60));
+        if (i == mapSel_) frame(qb, x - 5, y - 5, 11, 11, 0, rgba(90, 220, 255));
+    }
+    qb.flush();
+    for (int i = 0; i < int(bs.size()); ++i) {
+        const game::Beacon& b = bs[size_t(i)];
+        float x = mx(b.x), y = my(b.y);
+        const char* tag = b.exit ? "EXIT" : b.store ? "STORE" : b.quest ? "QUEST" : b.distress ? "DISTRESS" : nullptr;
+        if (tag) small->draw(x - float(small->measure(tag)) / 2, y + 4, tag, b.exit ? rgba(255, 210, 60) : rgba(120, 230, 140));
+    }
+    char hdr[128];
+    snprintf(hdr, sizeof hdr, "SECTOR %d: %s", run.sector, run.sectorTitle().c_str());
+    title->draw(10, 6, hdr, rgba(255, 200, 60));
+    drawResources(run, ship, 10, 24);
+    const bool combat = run.phase() == game::Run::Phase::Combat;
+    char hint[160];
+    snprintf(hint, sizeof hint, "{DPAD} Choose beacon  {X} %s  {O} Close%s%s", combat ? "Jump away (escape)" : "Jump (1 fuel)",
+             run.atExit() && !combat ? "  {TRI} Next sector" : "", run.fuel <= 0 && !combat ? "  {SQ} Distress call" : "");
+    qb.rect(0, plat::kScreenH - 16, plat::kScreenW, 16, rgba(0, 0, 0, 220));
+    qb.flush();
+    icons->drawRich(*small, 6, plat::kScreenH - 17, hint, rgba(225, 225, 230));
+    if (!run.toast.empty()) small->draw(10, 232, run.toast.c_str(), rgba(255, 220, 120));
+}
+
+void RunUi::drawEvent(const game::Run& run, gfx::QuadBatch& qb) const {
+    const int x = 28, y = 22, w = 424, h = 228;
+    frame(qb, x, y, w, h, rgba(10, 16, 30, 235), rgba(110, 140, 190));
+    qb.flush();
+    // Choices from the bottom up; text fills the rest (scroll with L/R if it doesn't fit).
+    const int cw = w - 36;
+    int choiceLines[8] = {};
+    int total = 0;
+    const auto& cs = run.choices();
+    for (int i = 0; i < int(cs.size()) && i < 8; ++i) {
+        choiceLines[i] = body->drawWrapped(0, 0, cw, cs[size_t(i)].text.c_str(), 0, 0, 1 << 20, true);
+        total += choiceLines[i];
+    }
+    const int lh = body->lineHeight();
+    int choicesTop = y + h - 8 - total * lh - int(cs.size()) * 2;
+    int textLines = (choicesTop - 6 - (y + 8)) / lh;
+    if (textLines < 2) textLines = 2;
+    int nText = body->drawWrapped(0, 0, w - 20, run.eventText().c_str(), 0, 0, 1 << 20, true);
+    int maxScroll = nText > textLines ? nText - textLines : 0;
+    int sc = scroll_ < maxScroll ? scroll_ : maxScroll;
+    body->drawWrapped(float(x + 10), float(y + 8), w - 20, run.eventText().c_str(), rgba(235, 235, 240), sc, textLines);
+    if (maxScroll > 0) icons->drawRich(*small, float(x + w - 56), float(choicesTop - 14), "{L}{R} more", rgba(150, 160, 180));
+    qb.rect(x + 8, choicesTop - 4, w - 16, 1, rgba(70, 90, 130));
+    qb.flush();
+    icons->drawRich(*small, float(x + 4), float(y + h + 4), "{UPDOWN} Choose  {X} Confirm", rgba(190, 195, 210));
+    int cy = choicesTop;
+    for (int i = 0; i < int(cs.size()) && i < 8; ++i) {
+        bool s = i == sel_;
+        uint32_t col = s ? rgba(255, 210, 60) : cs[size_t(i)].blue ? rgba(110, 190, 255) : rgba(225, 225, 230);
+        char num[8];
+        snprintf(num, sizeof num, "%d.", i + 1);
+        body->draw(float(x + 10), float(cy), num, col);
+        body->drawWrapped(float(x + 26), float(cy), cw, cs[size_t(i)].text.c_str(), col);
+        cy += choiceLines[i] * lh + 2;
+    }
+}
+
+void RunUi::drawStore(const game::Run& run, gfx::QuadBatch& qb, const game::Ship& ship) const {
+    const int x = 20, y = 14, w = 440, h = 236;
+    frame(qb, x, y, w, h, rgba(10, 16, 30, 240), rgba(110, 190, 140));
+    qb.flush();
+    title->draw(float(x + 10), float(y + 6), "STORE", rgba(120, 230, 140));
+    drawResources(run, ship, float(x + 70), float(y + 9));
+    const int rows = storeRows(run, ship);
+    const int lh = small->lineHeight() + 1;
+    const int visible = (h - 48) / lh;
+    int first = sel_ - visible / 2;
+    if (first > rows - visible) first = rows - visible;
+    if (first < 0) first = 0;
+    int ry = y + 28;
+    const int ns = int(run.store().size());
+    for (int i = first; i < rows && i < first + visible; ++i) {
+        char buf[128];
+        uint32_t col;
+        if (i < ns) {
+            const game::StoreItem& it = run.store()[size_t(i)];
+            snprintf(buf, sizeof buf, "%s", it.label.c_str());
+            col = it.soldOut ? rgba(110, 110, 120) : run.scrap >= it.price ? rgba(230, 230, 235) : rgba(200, 120, 110);
+            char price[24];
+            snprintf(price, sizeof price, it.soldOut ? "SOLD" : "%d", it.price);
+            small->draw(float(x + w - 60), float(ry), price, col);
+        } else {
+            const data::WeaponBlueprint* wb = ship.weapons()[size_t(i - ns)].bp;
+            snprintf(buf, sizeof buf, "Sell weapon: %s", wb->name.c_str());
+            col = rgba(200, 200, 150);
+            char price[24];
+            snprintf(price, sizeof price, "+%d", wb->cost / 2);
+            small->draw(float(x + w - 60), float(ry), price, col);
+        }
+        if (i == sel_) {
+            qb.rect(x + 6, ry, w - 12, lh, rgba(60, 90, 140, 160));
+            qb.flush();
+        }
+        small->draw(float(x + 12), float(ry), buf, i == sel_ ? rgba(255, 210, 60) : col);
+        ry += lh;
+    }
+    icons->drawRich(*small, float(x + 10), float(y + h - 16), "{UPDOWN} Choose  {X} Buy / sell  {O} Leave store",
+                    rgba(200, 205, 215));
+    if (!run.toast.empty()) small->draw(float(x + 250), float(y + h - 16), run.toast.c_str(), rgba(255, 220, 120));
+}
+
+void RunUi::drawSectorSelect(const game::Run& run, gfx::QuadBatch& qb) const {
+    qb.rect(0, 0, plat::kScreenW, plat::kScreenH, rgba(4, 8, 20, 240));
+    qb.flush();
+    char hdr[64];
+    snprintf(hdr, sizeof hdr, "CHOOSE SECTOR %d", run.sector + 1);
+    title->draw(float(plat::kScreenW / 2 - title->measure(hdr) / 2), 40, hdr, rgba(255, 200, 60));
+    int y = 90;
+    for (int i = 0; i < int(run.nextSectors().size()); ++i) {
+        std::string label = run.sectorLabel(run.nextSectors()[size_t(i)]);
+        uint32_t c = i == sel_ ? rgba(255, 210, 60) : rgba(230, 230, 235);
+        if (i == sel_) icons->draw("RIGHT", 5, 110, float(y + 3));
+        title->draw(130, float(y), label.c_str(), c);
+        y += 30;
+    }
+    icons->drawRich(*small, 150, 240, "{UPDOWN} Choose  {X} Jump to sector", rgba(200, 205, 215));
+}
+
+}  // namespace ui

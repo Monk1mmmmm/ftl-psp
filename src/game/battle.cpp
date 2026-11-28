@@ -41,6 +41,10 @@ void Battle::start(Ship* player, Ship* enemy, uint64_t seed, const data::Bluepri
     aiTimer_[0] = aiTimer_[1] = 0;
     aiBoardWait_[0] = aiBoardWait_[1] = 0;
     hack_[0] = hack_[1] = Hack{};
+    env_.clear();
+    envTarget_.clear();
+    if (player) player->setIonStorm(false);
+    if (enemy) enemy->setIonStorm(false);
     // Ship sides must be set before Ship::init (crew ownership); see Ship::setSide.
 }
 
@@ -537,6 +541,13 @@ void Battle::ai(int s, float dt) {
     Ship* other = side(1 - s);
     // Power: shields and engines first, then weapons in slot order, then drones.
     while (sh->powerUp(data::SYS_SHIELDS)) {}
+    // Repaired shields take their power back from the last weapons if the reactor is full.
+    if (const SystemState* shs = sh->system(data::SYS_SHIELDS)) {
+        int missing = shs->usable() - shs->power;
+        for (int i = int(sh->weapons().size()) - 1; i >= 0 && missing > 0 && sh->reactorFree() < missing; --i)
+            if (sh->weapons()[size_t(i)].powered) sh->setWeaponPowered(i, false);
+        while (sh->powerUp(data::SYS_SHIELDS)) {}
+    }
     for (int i = 0; i < int(sh->weapons().size()); ++i) {
         if (sh->weapons()[size_t(i)].powered || sh->setWeaponPowered(i, true)) continue;
         // Short on reactor: borrow from medbay (nobody hurt) and oxygen (air is fine), then retry.
@@ -648,6 +659,86 @@ void Battle::ai(int s, float dt) {
 
 // ---------------------------------------------------------------------------
 
+// ---------------------------------------------------------------------------
+// Hazards (UNVERIFIED timings, docs/mechanics/hazards.md)
+
+void Battle::setEnvironment(const std::string& env, const std::string& target) {
+    env_ = env;
+    envTarget_ = target;
+    envTimer_ = 6.0f;
+    bool storm = env == "storm";
+    if (player_) player_->setIonStorm(storm);
+    if (enemy_) enemy_->setIonStorm(storm);
+}
+
+void Battle::tickEnvironment(float dt) {
+    if (env_.empty() || env_ == "nebula" || env_ == "storm") return;
+    envTimer_ -= dt;
+    if (envTimer_ > 0) return;
+    if (env_ == "asteroid") {
+        // A rock flies at a random ship: blocked by shields, dodged by evasion.
+        static data::WeaponBlueprint rock = [] {
+            data::WeaponBlueprint w;
+            w.name = "ASTEROID";
+            w.kind = data::WeaponType::Laser;
+            w.damage = 1;
+            w.image = "asteroid_1";
+            return w;
+        }();
+        int s = rng_.below(100) < 65 ? 1 : 0;  // shooter side: mostly hits the player
+        spawnShot(s, &rock, side(1 - s)->randomRoom(), -1, -1, -1);
+        if (!proj_.empty()) {
+            proj_.back().outTime = 0;
+            proj_.back().inTime = 1.2f;
+        }
+        envTimer_ = 4.0f + float(rng_.below(40)) / 10.0f;
+    } else if (env_ == "sun") {
+        // Solar flare: fires break out on both ships.
+        for (int s = 0; s < 2; ++s)
+            for (int k = 0, n = 1 + int(rng_.below(2)); k < n; ++k) side(s)->startFire(side(s)->randomRoom());
+        plat::log("battle: solar flare");
+        envTimer_ = 25.0f + float(rng_.below(60)) / 10.0f;
+    } else if (env_ == "pulsar") {
+        // Ion pulse: ionizes a random system on both ships (shields hit like an ion shot).
+        for (int s = 0; s < 2; ++s) {
+            Ship* sh = side(s);
+            if (sh->superShield() > 0) {
+                sh->setSuperShield(sh->superShield() - 1, sh->superShieldMax());
+                continue;
+            }
+            if (sh->shieldLayers() > 0) {
+                sh->popShield();
+                if (const SystemState* st = sh->system(data::SYS_SHIELDS)) sh->ionize(st->room, 1);
+            } else {
+                sh->ionize(sh->randomSystemRoom(), 2);
+            }
+        }
+        plat::log("battle: pulsar pulse");
+        envTimer_ = 18.0f + float(rng_.below(40)) / 10.0f;
+    } else if (env_ == "PDS") {
+        // Anti-ship battery fires a heavy shot at its target side.
+        static data::WeaponBlueprint asb = [] {
+            data::WeaponBlueprint w;
+            w.name = "ASB";
+            w.kind = data::WeaponType::Laser;
+            w.damage = 2;
+            w.fireChance = 2;
+            w.breachChance = 2;
+            w.image = "laser_heavy1";
+            return w;
+        }();
+        int tgt = envTarget_ == "enemy" ? 1 : envTarget_ == "all" ? int(rng_.below(2)) : 0;
+        spawnShot(1 - tgt, &asb, side(tgt)->randomSystemRoom(), -1, -1, -1);
+        if (!proj_.empty()) {
+            proj_.back().outTime = 0;
+            proj_.back().inTime = 1.0f;
+        }
+        envTimer_ = 9.0f + float(rng_.below(30)) / 10.0f;
+    } else {
+        envTimer_ = 1e9f;
+    }
+}
+
 void Battle::checkResult() {
     if (result_ != Result::None) return;
     if (player_->destroyed()) result_ = Result::PlayerDestroyed;
@@ -667,6 +758,7 @@ void Battle::tick(float dt) {
     enemy_->setChargePaused(player_->cloaked());
     for (int s = 0; s < 2; ++s)
         if (ai_[s]) ai(s, dt);
+    tickEnvironment(dt);
     for (int s = 0; s < 2; ++s) {
         fireReady(s);
         spawnVolleyShots(s, dt);

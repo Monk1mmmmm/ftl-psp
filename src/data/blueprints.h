@@ -54,6 +54,15 @@ struct WeaponBlueprint {
     bool hullBust = false;     // double hull damage on rooms without systems
     bool lockdown = false;
     bool droneTargetable = false;
+    int cost = 0, rarity = 0;
+};
+
+// Purchasable things without a richer struct: crew races, augments, systems.
+struct ItemInfo {
+    std::string name, titleId, title;
+    int cost = 0, rarity = 0;
+    int maxPower = 0;              // systems: upgrade cap
+    std::vector<int> upgradeCost;  // systems: [0] = cost to reach level 2, ...
 };
 
 enum class DroneType : uint8_t { Combat, Defense, Shield, ShipRepair, Repair, Battle, Boarder, Hacking, Unknown };
@@ -65,6 +74,7 @@ struct DroneBlueprint {
     int power = 1, level = 0;
     float cooldown = 1;  // seconds (XML is ms)
     float speed = 0;
+    int cost = 0, rarity = 0;
 };
 
 struct ShipBlueprint {
@@ -95,6 +105,13 @@ public:
     const DroneBlueprint* drone(const char* name) const;
     // <blueprintList name=...> entries; nullptr if unknown.
     const std::vector<std::string>* list(const char* name) const;
+    const ItemInfo* augment(const char* name) const;
+    const ItemInfo* crew(const char* race) const;
+    const ItemInfo* systemInfo(const char* name) const;  // system blueprint (install cost, etc.)
+    // All weapons / drones / augments that can appear as rewards or in stores (rarity > 0), sorted by name.
+    const std::vector<const WeaponBlueprint*>& lootWeapons() const { return lootWeapons_; }
+    const std::vector<const DroneBlueprint*>& lootDrones() const { return lootDrones_; }
+    const std::vector<const ItemInfo*>& lootAugments() const { return lootAugs_; }
     // Augment "value" (e.g. ENERGY_SHIELD = 2 layers); 0 if unknown.
     float augValue(const char* name) const;
     // Player ship names in stable order (base game, then AE variants).
@@ -109,6 +126,10 @@ private:
     std::unordered_map<std::string, DroneBlueprint> drones_;
     std::unordered_map<std::string, float> augs_;
     std::unordered_map<std::string, std::vector<std::string>> lists_;
+    std::unordered_map<std::string, ItemInfo> augInfo_, crewInfo_, sysInfo_;
+    std::vector<const WeaponBlueprint*> lootWeapons_;
+    std::vector<const DroneBlueprint*> lootDrones_;
+    std::vector<const ItemInfo*> lootAugs_;
     void parseWeapon(const core::XmlNode* n);
     void parseDrone(const core::XmlNode* n);
     std::vector<std::string> playerShips_;

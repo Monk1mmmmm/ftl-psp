@@ -23,8 +23,11 @@
 #include "data/blueprints.h"
 #include "data/text_db.h"
 #include "game/battle.h"
+#include "data/events.h"
 #include "game/enemy_gen.h"
+#include "game/run.h"
 #include "game/ship_view.h"
+#include "ui/run_ui.h"
 #include "gfx/debug_text.h"
 #include "gfx/font.h"
 #include "gfx/texture.h"
@@ -194,6 +197,127 @@ struct ShipViewer {
     bool enemyOk = false;
     bool autoplay = false;  // AI controls the player ship too (dev / automated tests)
     int lastCrewCount = -1;
+    // Run (M6). runMode false = combat sandbox (dev menu).
+    const data::EventDb* events = nullptr;
+    game::Run run;
+    ui::RunUi runUi;
+    bool runMode = true, runStarted = false;
+    uint64_t runSeed = 1;
+    float autoTimer = 0;
+
+    void startRun() {
+        const data::ShipBlueprint* bp = bps.ship(bps.playerShips()[size_t(cur)].c_str());
+        if (!bp || !events) return;
+        sim.setSide(0);
+        ok = ship.load(pak, anims, bps, *bp, cache) && sim.init(*bp, ship.layout(), &bps);
+        if (!ok) return;
+        power.layout(sim);
+        battle.stop();
+        enemyOk = false;
+        aim = Aim::None;
+        targeting = -1;
+        runUi.mapOpen = false;
+        runUi.wantNewRun = false;
+        run.start(bps, *events, text, &sim, runSeed++);
+        runMode = runStarted = true;
+        lastCrewCount = -1;
+    }
+
+    // Loads the encounter's enemy and starts the fight.
+    void startRunCombat() {
+        enemyBp = run.enemyBlueprint();
+        enemy.setSide(1);
+        enemyOk = enemyView.load(pak, anims, bps, enemyBp, cache) && enemy.init(enemyBp, enemyView.layout(), &bps);
+        sim.resetForCombat();
+        lastCrewCount = -1;
+        if (enemyOk) {
+            battle.start(&sim, &enemy, runSeed * 977 + uint64_t(run.jumps), &bps);
+            battle.setAi(0, autoplay);
+            battle.setEnvironment(run.environment(), run.environmentTarget());
+            if (!run.environment().empty()) plat::log("run: hazard %s", run.environment().c_str());
+        }
+        run.combatLoaded();
+        plat::log("run: combat vs %s (%s)", enemyBp.name.c_str(), enemyOk ? "ok" : "LOAD FAILED");
+    }
+
+    // Autoplay: drives dialogs / map / stores so whole runs can be tested hands-free.
+    void autoRun(float dt) {
+        autoTimer -= dt;
+        if (autoTimer > 0) return;
+        autoTimer = 0.4f;
+        using P = game::Run::Phase;
+        switch (run.phase()) {
+            case P::Event: run.choose(0); break;
+            case P::Store:
+                if (run.fuel < 6) run.buy(0);  // fuel
+                if (sim.hull() < sim.hullMax() - 5) for (int k = 0; k < 5; ++k) run.buy(3);
+                run.leaveStore();
+                break;
+            case P::SectorSelect: run.pickSector(0); break;
+            case P::Map: {
+                // Repair before moving on: send idle crew to damaged rooms, wait while anything is broken.
+                int jobs[64], nj = 0;
+                for (const game::SystemState& st : sim.systems())
+                    if (st.damage > 0 && nj < 64) jobs[nj++] = st.room;
+                for (int y = -40; y < 40; ++y)
+                    for (int x = -40; x < 40; ++x)
+                        if (const game::TileState* t = sim.tile(x, y))
+                            if ((t->fire > 0 || t->breach > 0) && nj < 64)
+                                jobs[nj++] = sim.roomAtPoint((x + 0.5f) * data::kTile, (y + 0.5f) * data::kTile);
+                // Hurt crew heal first (if there is a working medbay).
+                const game::SystemState* med = sim.system(data::SYS_MEDBAY);
+                for (int i = 0; i < sim.crewCount(); ++i) {
+                    const game::Crew& c = sim.crew(i);
+                    if (med && med->power > 0 && c.alive && !sim.hostile(c) && c.hp < c.traits.maxHp * 0.5f &&
+                        c.room != med->room && !c.moving) {
+                        int st0 = c.stationRoom;
+                        if (sim.moveCrew(i, med->room)) sim.crewMut(i).stationRoom = st0;
+                    }
+                }
+                for (int j = 0; j < nj; ++j) {
+                    bool someone = false;
+                    for (int i = 0; i < sim.crewCount(); ++i) someone |= sim.crew(i).alive && sim.crew(i).room == jobs[j];
+                    if (someone) continue;
+                    for (int i = 0; i < sim.crewCount(); ++i) {
+                        const game::Crew& c = sim.crew(i);
+                        if (!c.alive || sim.hostile(c) || c.moving || c.working) continue;
+                        if (med && med->power > 0 && c.hp < c.traits.maxHp * 0.5f) continue;  // healing
+                        int st0 = c.stationRoom;
+                        if (sim.moveCrew(i, jobs[j])) sim.crewMut(i).stationRoom = st0;
+                        break;
+                    }
+                }
+                if (nj > 0 || sim.intruderCount() > 0) {
+                    static int waitTicks = 0;
+                    if (++waitTicks % 25 == 0) {
+                        char b[200];
+                        size_t k = 0;
+                        for (int j = 0; j < nj && k < 150; ++j) k += size_t(snprintf(b + k, sizeof b - k, " %d", jobs[j]));
+                        plat::log("auto: waiting for repairs, rooms%s, intruders %d, crew %d", b, sim.intruderCount(), sim.livingCrew());
+                        for (int i = 0; i < sim.crewCount(); ++i) {
+                            const game::Crew& c = sim.crew(i);
+                            plat::log("auto:   crew %d r%d alive %d mv %d wk %d hp %.0f hostile %d", i, c.room, c.alive, c.moving, c.working, c.hp, sim.hostile(c));
+                        }
+                    }
+                    break;
+                }
+                sim.returnToStations();
+                if (run.atExit()) { run.openSectorSelect(); break; }
+                if (run.fuel <= 0) { run.waitForRescue(); break; }
+                const auto& bs = run.beacons();
+                const game::Beacon& c = bs[size_t(run.current())];
+                int best = -1;
+                float bx = -1;
+                for (int l : c.links) {
+                    float score = bs[size_t(l)].x + (bs[size_t(l)].visited ? -0.5f : 0.0f) + (bs[size_t(l)].exit ? 1.0f : 0.0f);
+                    if (score > bx) { bx = score; best = l; }
+                }
+                if (best >= 0) run.jump(best);
+                break;
+            }
+            default: break;
+        }
+    }
     char toast[64] = "";
     float toastT = 0;
     void say(const char* msg) {
@@ -227,7 +351,7 @@ struct ShipViewer {
     char lastCmd[64] = "";
     // Menu overlay
     // Menu: page stack. Main -> Settings -> Controls settings; Controls help page.
-    enum class Page : uint8_t { Main, Settings, SettingsControls, Help, Dev };
+    enum class Page : uint8_t { Main, Settings, SettingsControls, Help, Dev, Hangar };
     bool menuOpen = false, controlsOpen = false;
     Page pageStack[6] = {};
     int pageSel[6] = {};
@@ -421,7 +545,11 @@ struct ShipViewer {
             }
             case ui::Cmd::ReturnToStations: sim.returnToStations(); break;
             case ui::Cmd::MindControl: say("Mind control: not implemented yet"); break;
-            case ui::Cmd::Jump: say("FTL jump: comes with the sector map (M6)"); break;
+            case ui::Cmd::Jump:
+                if (!runMode) say("Star map: start a run (Menu > New run)");
+                else if (run.phase() == game::Run::Phase::Combat && !sim.ftlReady()) say("FTL drive still charging");
+                else runUi.mapOpen = true;
+                break;
             case ui::Cmd::MoveCrew:
             case ui::Cmd::RoomAction: {
                 bool any = false;
@@ -462,6 +590,13 @@ struct ShipViewer {
             if (in.pressed & plat::BTN_R) cur = (cur + 1) % n;
             if (in.pressed & plat::BTN_L) cur = (cur + n - 1) % n;
         }
+        if (loaded != cur && runMode && events) {
+            cache.trim(8u << 20);
+            uint64_t t0 = plat::timeUs();
+            startRun();
+            loadUs = plat::timeUs() - t0;
+            loaded = cur;
+        }
         if (loaded != cur) {
             // Keep shared art (icons, interiors, crew, doors) across ships; evict LRU above budget.
             cache.trim(8u << 20);
@@ -483,8 +618,37 @@ struct ShipViewer {
         input.setCursorSpeed(settings ? settings->cursorPxPerFrame() : 2.5f);
         input.setSystemsMode(settings && settings->selectPowerBars);
         input.setTargeting(aim != Aim::None);
+        if (runMode && events) {
+            if (!runStarted || runUi.wantNewRun) startRun();
+            if (run.shipChanged) {
+                ship.syncWeapons(sim);
+                power.layout(sim);
+                run.shipChanged = false;
+            }
+            if (run.wantsCombat()) startRunCombat();
+            if (!run.fighting() && enemyOk) {
+                enemyOk = false;
+                battle.stop();
+                sim.setIonStorm(false);
+                aim = Aim::None;
+                targeting = -1;
+            }
+            if (runUi.active(run)) {
+                if (autoplay) autoRun(1.0f / 60.0f);
+                else runUi.update(run, in);
+                if (runUi.fleeTarget >= 0) {
+                    battle.stop();
+                    sim.setIonStorm(false);
+                    enemyOk = false;
+                    runUi.fleeTarget = -1;
+                }
+                computeView();
+                return;  // the game is paused while an overlay is open
+            }
+            if (autoplay && run.phase() == game::Run::Phase::Map) autoRun(1.0f / 60.0f);
+        }
         const int ne = int(bps.enemyShips().size());
-        if (ne && enemyLoaded != enemyCur) {
+        if (!runMode && ne && enemyLoaded != enemyCur) {
             enemyCur %= ne;
             const data::ShipBlueprint* eb = bps.ship(bps.enemyShips()[enemyCur].c_str());
             enemyOk = false;
@@ -538,9 +702,11 @@ struct ShipViewer {
                 enemyView.tick(1.0f / 60.0f, enemy);
             }
             game::Battle::Result before = battle.result();
-            battle.tick(1.0f / 60.0f);
+            if (enemyOk) battle.tick(1.0f / 60.0f);
             battle.events().clear();
             if (before == game::Battle::Result::None && battle.result() != before) plat::log("battle result %d", int(battle.result()));
+            if (runMode && enemyOk && run.tickCombat(1.0f / 60.0f, battle, enemy))
+                plat::log("run: combat over, phase %d, hull %d", int(run.phase()), sim.hull());
             if (autoplay && enemyOk && (int(t * 60.0f + 0.5f) % 300) == 0) logBattle();
         }
         float pulse = 0.55f + 0.1f * sinf(t * 3);
@@ -558,13 +724,16 @@ struct ShipViewer {
         kResume, kOpenSettings, kOpenHelp, kOpenDev, kOpenSettingsControls,
         kCursorSpeed, kHintBar, kPowerBars, kControlsHelp, kDevTextures, kDevFonts,
         kDevFire, kDevBreach, kDevDamage, kDevReset, kDevNextEnemy, kDevPrevEnemy,
-        kDevSector, kDevAutoplay, kDevRestart,
+        kDevSector, kDevAutoplay, kDevRestart, kNewRun, kSandbox, kShipScreen, kOpenHangar,
+        kHangarShip0 = 100,  // + player ship index
     };
 
+    static constexpr int kMaxItems = 40;
     int menuItems(Page p, Item* out) const {
         static const char* kSpeed[3] = {"Slow", "Normal", "Fast"};
         int n = 0;
         auto add = [&](Item::Kind k, int id, const char* fmt, const char* v = nullptr) {
+            if (n >= kMaxItems) return;
             Item& it = out[n++];
             it.kind = k;
             it.id = id;
@@ -573,6 +742,10 @@ struct ShipViewer {
         switch (p) {
             case Page::Main:
                 add(Item::Action, kResume, "Resume");
+                if (runMode && run.active() && run.phase() == game::Run::Phase::Map)
+                    add(Item::Action, kShipScreen, "Ship: upgrades & cargo");
+                add(Item::Sub, kOpenHangar, "New run: choose ship");
+                add(Item::Action, kNewRun, "New run (same ship)");
                 add(Item::Sub, kOpenSettings, "Settings");
                 add(Item::Sub, kOpenHelp, "Controls help");
                 add(Item::Sub, kOpenDev, "Developer");
@@ -594,6 +767,7 @@ struct ShipViewer {
                 add(Item::Action, kDevNextEnemy, "Next enemy ship");
                 add(Item::Action, kDevPrevEnemy, "Previous enemy ship");
                 add(Item::Action, kDevRestart, "Restart fight");
+                add(Item::Action, kSandbox, runMode ? "Combat sandbox (leave run)" : "Combat sandbox: on");
                 {
                     char s[8];
                     snprintf(s, sizeof s, "%d", sector);
@@ -602,6 +776,17 @@ struct ShipViewer {
                 add(Item::Toggle, kDevAutoplay, "AI plays my ship: %s", autoplay ? "On" : "Off");
                 add(Item::Action, kDevTextures, "Texture viewer");
                 add(Item::Action, kDevFonts, "Font viewer");
+                break;
+            case Page::Hangar:
+                for (int i = 0; i < int(bps.playerShips().size()) && n < kMaxItems; ++i) {
+                    const data::ShipBlueprint* sb = bps.ship(bps.playerShips()[size_t(i)].c_str());
+                    if (!sb) continue;
+                    const char* nm = !sb->nameId.empty() ? text.get(sb->nameId.c_str()) : sb->nameText.c_str();
+                    const char* cl = !sb->classId.empty() ? text.get(sb->classId.c_str()) : sb->classText.c_str();
+                    char lbl[48];
+                    snprintf(lbl, sizeof lbl, "%.20s (%.20s)", cl, nm);
+                    add(Item::Action, kHangarShip0 + i, "%s", lbl);
+                }
                 break;
             case Page::Help: break;
         }
@@ -614,6 +799,7 @@ struct ShipViewer {
             case Page::Settings: return "SETTINGS";
             case Page::SettingsControls: return "SETTINGS > CONTROLS";
             case Page::Dev: return "DEVELOPER";
+            case Page::Hangar: return "NEW RUN: CHOOSE SHIP";
             case Page::Help: return "CONTROLS";
         }
         return "";
@@ -655,7 +841,7 @@ struct ShipViewer {
         }
         Page page = pageStack[pageDepth - 1];
         int& sel = pageSel[pageDepth - 1];
-        Item items[12];
+        Item items[kMaxItems];
         int n = menuItems(page, items);
         if (n == 0) return;
         if (in.pressed & BTN_DOWN) sel = (sel + 1) % n;
@@ -691,6 +877,32 @@ struct ShipViewer {
             case kDevReset: loaded = -1; enemyLoaded = -1; menuOpen = false; break;
             case kDevNextEnemy: ++enemyCur; break;
             case kDevRestart: loaded = -1; enemyLoaded = -1; menuOpen = false; break;
+            case kNewRun:
+                runMode = true;
+                loaded = -1;
+                menuOpen = false;
+                break;
+            case kShipScreen:
+                menuOpen = false;
+                run.toast.clear();
+                runUi.openShip();
+                break;
+            case kOpenHangar: pushPage(Page::Hangar); break;
+            default:
+                if (it.id >= kHangarShip0 && it.id < kHangarShip0 + int(bps.playerShips().size())) {
+                    cur = it.id - kHangarShip0;
+                    runMode = true;
+                    loaded = -1;
+                    menuOpen = false;
+                }
+                break;
+            case kSandbox:
+                runMode = false;
+                runUi.mapOpen = false;
+                loaded = -1;
+                enemyLoaded = -1;
+                menuOpen = false;
+                break;
             case kDevSector:
                 sector = (sector - 1 + (dir ? dir : 1) + 8) % 8 + 1;
                 enemyLoaded = -1;
@@ -725,7 +937,15 @@ struct ShipViewer {
         for (int i = 0; i < sim.crewCount(); ++i) anySel |= ship.selected(i);
         const char* tail = "  {L}{R} More  {SELECT} Menu";
         const char* mode = ui::HybridInput::dpadModeName(input.dpadMode());
-        if (h < 0) { snprintf(out, n, "{NUB} Cursor  {DPAD} %s ({L} tap: switch)  {START} Pause%s", mode, tail); return; }
+        if (h < 0) {
+            if (runMode && run.phase() == game::Run::Phase::Map)
+                snprintf(out, n, "{L}+{R}+{X} Star map / jump  {DPAD} %s  {START} Pause%s", mode, tail);
+            else if (runMode && run.phase() == game::Run::Phase::Combat && sim.ftlReady())
+                snprintf(out, n, "{L}+{R}+{X} FTL ready: escape  {DPAD} %s  {START} Pause%s", mode, tail);
+            else
+                snprintf(out, n, "{NUB} Cursor  {DPAD} %s ({L} tap: switch)  {START} Pause%s", mode, tail);
+            return;
+        }
         const ui::Target& t = targets.items[h];
         switch (t.kind) {
             case ui::TargetKind::Crew: snprintf(out, n, "{X} Select crew  {O} Deselect  {DPAD} %s%s", mode, tail); return;
@@ -750,7 +970,7 @@ struct ShipViewer {
         }
         Page page = pageStack[pageDepth - 1];
         int sel = pageSel[pageDepth - 1];
-        Item items[12];
+        Item items[kMaxItems];
         int n = menuItems(page, items);
         font->draw(120, 30, pageTitle(page), hi);
         // Scrolling window: rows between y=56 and the help line at 236.
@@ -888,6 +1108,13 @@ struct ShipViewer {
 
     void drawResultAndToast() {
         using R = game::Battle::Result;
+        if (enemyOk && small && !battle.environment().empty()) {
+            const std::string& e = battle.environment();
+            const char* nm = e == "asteroid" ? "ASTEROID FIELD" : e == "sun" ? "SOLAR FLARES" : e == "pulsar" ? "PULSAR"
+                           : e == "storm" ? "ION STORM: REACTOR HALVED" : e == "PDS" ? "ANTI-SHIP BATTERY"
+                           : e == "nebula" ? "NEBULA" : e.c_str();
+            small->draw(float(kEnemyPanelX + 4), float(kEnemyPanelY + 12), nm, rgba(255, 150, 90));
+        }
         const char* msg = nullptr;
         uint32_t col = rgba(120, 255, 140);
         switch (battle.result()) {
@@ -1205,16 +1432,22 @@ struct ShipViewer {
             const char* nm = !bp->nameId.empty() ? text.get(bp->nameId.c_str()) : bp->nameText.c_str();
             const char* cl = !bp->classId.empty() ? text.get(bp->classId.c_str()) : bp->classText.c_str();
             gfx::debugTextf(batch, 4, 3, hi, 1, "%d/%d %s  -  %s (%s)", cur + 1, n, bp->name.c_str(), nm, cl);
-            gfx::debugTextf(batch, 4, 12, white, 1, "ROOMS %d DOORS %d CREW %d  TEX %uKB LOAD %uMS FREE %uKB FPS %u %s",
-                            ship.layout().roomCount, ship.layout().doorCount, bp->crewCount,
-                            unsigned(cache.bytes() / 1024), unsigned(loadUs / 1000),
-                            unsigned(plat::freeMemBytes() / 1024), unsigned(fps), ok ? "" : "LOAD FAILED");
+            if (runMode && run.active())
+                gfx::debugTextf(batch, 4, 12, white, 1, "SECTOR %d  FUEL %d  SCRAP %d  FTL %d%%  TEX %uKB FREE %uKB FPS %u",
+                                run.sector, run.fuel, run.scrap, int(sim.ftlCharge() * 100), unsigned(cache.bytes() / 1024),
+                                unsigned(plat::freeMemBytes() / 1024), unsigned(fps));
+            else
+                gfx::debugTextf(batch, 4, 12, white, 1, "ROOMS %d DOORS %d CREW %d  TEX %uKB LOAD %uMS FREE %uKB FPS %u %s",
+                                ship.layout().roomCount, ship.layout().doorCount, bp->crewCount,
+                                unsigned(cache.bytes() / 1024), unsigned(loadUs / 1000),
+                                unsigned(plat::freeMemBytes() / 1024), unsigned(fps), ok ? "" : "LOAD FAILED");
         }
         gfx::debugTextf(batch, 250, 3, rgba(120, 125, 140), 1, "%s", lastCmd);
         batch.flush();
-        if (!menuOpen) drawResultAndToast();
-        if (!menuOpen && small && icons) drawDpadCue();
-        if (settings && settings->showHints && !menuOpen && small && icons) {
+        const bool overlay = runMode && runUi.active(run);
+        if (!menuOpen && !overlay) drawResultAndToast();
+        if (!menuOpen && !overlay && small && icons) drawDpadCue();
+        if (settings && settings->showHints && !menuOpen && !overlay && small && icons) {
             char hint[256];
             hintText(hint, sizeof hint);
             batch.rect(0, plat::kScreenH - 16, plat::kScreenW, 16, rgba(0, 0, 0, 190));
@@ -1230,8 +1463,14 @@ struct ShipViewer {
                 font->draw(float(plat::kScreenW / 2 - w / 2), 30, p, rgba(255, 255, 255));
             }
         }
+        if (runMode && !menuOpen) {
+            runUi.draw(run, batch, sim);
+            batch.flush();
+        }
         if (menuOpen) {
             drawMenu();
+        } else if (runMode && runUi.active(run)) {
+            // overlay: no cursor
         } else if (const gfx::Texture* cur = cache.get(aim != Aim::None ? "img/mouse/mouse_crosshairs.png"
                                                                          : "img/mouse/pointerValid.png")) {
             plat::Sprite sp{floorf(input.cursorX()), floorf(input.cursorY()), float(cur->w), float(cur->h), 0, 0,
@@ -1318,24 +1557,35 @@ int main(int, char**) {
     static data::Blueprints bps;
     static data::AnimDb anims;
     static data::TextDb text;
+    static data::EventDb events;
     bps.load(pak);
     anims.load(pak);
     text.load(pak);
+    events.load(pak);
     plat::log("data load %u ms, free %u KB", unsigned((plat::timeUs() - t0) / 1000), unsigned(plat::freeMemBytes() / 1024));
 
     static Viewer tv(pak);
     static ShipViewer sv(pak, bps, anims, text);
-    static gfx::Font uiFont, smallFont;
+    static gfx::Font uiFont, smallFont, bodyFont;
     static gfx::ButtonIcons icons;
     static ui::Settings settings;
     uiFont.load(pak, "fonts/JustinFont12Bold.font");
     smallFont.load(pak, "fonts/JustinFont8.font");
+    bodyFont.load(pak, "fonts/JustinFont10.font");
     icons.init();
     settings.load();
     sv.font = &uiFont;
     sv.small = &smallFont;
     sv.icons = &icons;
     sv.settings = &settings;
+    sv.events = &events;
+    sv.runUi.title = &uiFont;
+    sv.runUi.body = bodyFont.valid() ? &bodyFont : &smallFont;
+    sv.runUi.small = &smallFont;
+    sv.runUi.icons = &icons;
+    if (const char* e = getenv("FTLPSP_SANDBOX")) sv.runMode = atoi(e) == 0;
+    if (const char* e = getenv("FTLPSP_SEED")) sv.runSeed = uint64_t(atoll(e));
+    plat::log("after events: free %u KB", unsigned(plat::freeMemBytes() / 1024));
     // Dev/test hooks (desktop automation; harmless on PSP where getenv returns null).
     if (const char* e = getenv("FTLPSP_AUTOPLAY")) sv.autoplay = atoi(e) != 0;
     if (const char* e = getenv("FTLPSP_SECTOR")) sv.sector = atoi(e) >= 1 && atoi(e) <= 8 ? atoi(e) : 1;

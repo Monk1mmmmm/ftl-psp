@@ -54,6 +54,16 @@ Aiming (any of the above) puts the cursor in enemy-room mode: D-pad jumps betwee
 
 Start + Select = quit (dev builds).
 
+## Run screens (M6)
+| Screen | Controls |
+|---|---|
+| Event dialog | ↑↓ choose, ✕ confirm, L/R scroll long text. Blue choices need something you have |
+| Star map (L+R+✕) | D-pad picks a connected beacon, ✕ jump (1 fuel), △ next sector at the exit, □ distress call when out of fuel, ○ close. In a fight it opens only when the FTL drive is charged: ✕ escapes |
+| Store | ↑↓ choose, ✕ buy (or sell a weapon from the bottom of the list), ○ leave |
+| Sector select | ↑↓ choose, ✕ jump |
+| Game over | ✕ new run |
+The game is paused while any of these is open. Menu ▸ New run restarts with the current ship (Select+L/R changes ship).
+
 ## Help
 - Context hint bar at the bottom shows the actions available right now with button icons; holding a modifier
   shows that layer. Toggle in Menu → Hint bar.
