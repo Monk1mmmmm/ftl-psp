@@ -212,6 +212,37 @@ void ShipView::addTargets(const View& v, const Ship& ship, ui::TargetSet& ts) co
     }
 }
 
+void ShipView::addEnemyTargets(const View& v, ui::TargetSet& ts) const {
+    const float gx = gridX(), gy = gridY(), T = data::kTile * v.scale;
+    for (int i = 0; i < layout_.roomCount; ++i) {
+        const data::Room& r = layout_.rooms[i];
+        ui::Target t;
+        t.kind = ui::TargetKind::EnemyRoom;
+        t.id = r.id;
+        t.x = v.sx(gx + r.x * data::kTile);
+        t.y = v.sy(gy + r.y * data::kTile);
+        t.w = r.w * T;
+        t.h = r.h * T;
+        t.priority = 0;
+        ts.add(t);
+    }
+}
+
+bool ShipView::mountWorld(int i, float& wx, float& wy) const {
+    if (i < 0 || i >= layout_.mountCount) return false;
+    wx = gridX() + layout_.imgX + layout_.mounts[i].x;
+    wy = gridY() + layout_.imgY + layout_.mounts[i].y;
+    return true;
+}
+
+bool ShipView::roomCenter(int roomId, float& wx, float& wy) const {
+    const data::Room* r = layout_.room(roomId);
+    if (!r) return false;
+    wx = gridX() + (r->x + r->w * 0.5f) * data::kTile;
+    wy = gridY() + (r->y + r->h * 0.5f) * data::kTile;
+    return true;
+}
+
 void ShipView::bounds(float& x0, float& y0, float& x1, float& y1) const {
     x0 = gridX() + layout_.imgX;
     y0 = gridY() + layout_.imgY;

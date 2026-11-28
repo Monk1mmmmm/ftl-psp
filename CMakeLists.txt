@@ -24,6 +24,7 @@ set(GAME_SRC
   src/data/blueprints.cpp
   src/data/ship_layout.cpp
   src/data/text_db.cpp
+  src/game/battle.cpp
   src/game/ship_state.cpp
   src/game/ship_view.cpp
   src/ui/hybrid_input.cpp

@@ -62,8 +62,21 @@ const char* facingName(Facing f) {
     return n[int(f)];
 }
 
-bool Ship::init(const data::ShipBlueprint& bp, const data::ShipLayout& layout) {
+bool Ship::init(const data::ShipBlueprint& bp, const data::ShipLayout& layout, const data::Blueprints* bps) {
     layout_ = layout;
+    hull_ = hullMax_ = bp.health > 0 ? bp.health : 30;
+    missiles_ = bp.missiles;
+    shieldLayers_ = 0;
+    shieldCharge_ = 0;
+    autofire_ = false;
+    weapons_.clear();
+    if (bps)
+        for (const std::string& wn : bp.weapons)
+            if (const data::WeaponBlueprint* w = bps->weapon(wn.c_str())) {
+                WeaponState ws;
+                ws.bp = w;
+                weapons_.push_back(ws);
+            }
     crew_.clear();
     systems_.clear();
     doors_.assign(layout_.doorCount, DoorState{});
@@ -295,6 +308,7 @@ void Ship::tick(float dt) {
     tickFire(dt);
     tickJobs(dt);
     tickCrewHazards(dt);
+    tickCombatSystems(dt);
 
     for (Crew& c : crew_) {
         if (!c.alive) continue;
@@ -348,6 +362,108 @@ bool Ship::powerDown(data::SystemId id) {
         return true;
     }
     return false;
+}
+
+// ---------------------------------------------------------------------------
+// Combat systems. UNVERIFIED tuning (docs/mechanics/combat.md).
+
+namespace {
+constexpr float kShieldRechargeTime = 2.0f;   // s per layer
+constexpr float kMannedChargeBonus = 0.10f;   // weapons charge faster when manned
+constexpr float kCrewDamagePerHit = 15.0f;    // hp per point of personnel damage
+}  // namespace
+
+int Ship::shieldMax() const {
+    const SystemState* s = system(data::SYS_SHIELDS);
+    return s ? s->power / 2 : 0;
+}
+
+int Ship::evasion() const {
+    const SystemState* eng = system(data::SYS_ENGINES);
+    const SystemState* pil = system(data::SYS_PILOT);
+    if (!eng || !pil || eng->power <= 0 || pil->power <= 0) return 0;
+    if (!pil->manned) return 0;  // no pilot: no evasion (autopilot later)
+    int e = 5 * eng->power;
+    if (pil->manned) e += 5;
+    if (eng->manned) e += 5;
+    return e;
+}
+
+bool Ship::setWeaponPowered(int i, bool on) {
+    if (i < 0 || i >= int(weapons_.size())) return false;
+    WeaponState& w = weapons_[size_t(i)];
+    if (w.powered == on) return true;
+    SystemState* sys = nullptr;
+    for (SystemState& s : systems_)
+        if (s.id == data::SYS_WEAPONS) sys = &s;
+    if (!sys) return false;
+    int need = w.bp->power;
+    if (on) {
+        if (sys->power + need > sys->usable() || reactorFree() < need) return false;
+        sys->power += need;
+    } else {
+        sys->power -= need;
+        if (sys->power < 0) sys->power = 0;
+    }
+    w.powered = on;
+    return true;
+}
+
+void Ship::tickCombatSystems(float dt) {
+    // Shields: recharge one layer at a time up to power/2.
+    int smax = shieldMax();
+    if (shieldLayers_ > smax) shieldLayers_ = smax;
+    if (shieldLayers_ < smax) {
+        shieldCharge_ += dt / kShieldRechargeTime;
+        if (shieldCharge_ >= 1.0f) {
+            shieldCharge_ = 0;
+            ++shieldLayers_;
+        }
+    } else {
+        shieldCharge_ = 0;
+    }
+    // Weapons: depower from the last slot if damage reduced the system below demand.
+    SystemState* sys = nullptr;
+    for (SystemState& s : systems_)
+        if (s.id == data::SYS_WEAPONS) sys = &s;
+    if (sys) {
+        int demand = 0;
+        for (const WeaponState& w : weapons_) demand += w.powered ? w.bp->power : 0;
+        for (int i = int(weapons_.size()) - 1; i >= 0 && demand > sys->usable(); --i)
+            if (weapons_[size_t(i)].powered) {
+                demand -= weapons_[size_t(i)].bp->power;
+                weapons_[size_t(i)].powered = false;
+            }
+        sys->power = demand;
+    }
+    float rate = 1.0f + (sys && sys->manned ? kMannedChargeBonus : 0.0f);
+    for (WeaponState& w : weapons_) {
+        if (w.powered) w.charge = fminf(w.bp->cooldown, w.charge + dt * rate);
+        else w.charge = fmaxf(0.0f, w.charge - dt * 2.0f);
+    }
+}
+
+void Ship::damageCrewInRoom(int roomId, float hp) {
+    for (Crew& c : crew_)
+        if (c.alive && c.room == roomId) c.hp -= hp;
+}
+
+void Ship::takeHit(int roomId, const data::WeaponBlueprint& w) {
+    hull_ -= w.damage;
+    if (hull_ < 0) hull_ = 0;
+    int sysDmg = w.sysDamage >= 0 ? w.sysDamage : w.damage;
+    if (sysDmg > 0) damageSystemInRoom(roomId, sysDmg);
+    int pers = w.persDamage >= 0 ? w.persDamage : w.damage;
+    if (pers > 0) damageCrewInRoom(roomId, kCrewDamagePerHit * float(pers));
+    if (w.fireChance > 0 && rng_.below(10) < uint32_t(w.fireChance)) startFire(roomId);
+    if (w.breachChance > 0 && rng_.below(10) < uint32_t(w.breachChance)) breachRoom(roomId);
+}
+
+int Ship::randomSystemRoom() {
+    std::vector<int> rooms;
+    for (const SystemState& s : systems_) rooms.push_back(s.room);
+    if (rooms.empty()) return layout_.roomCount ? layout_.rooms[0].id : -1;
+    return rooms[rng_.below(uint32_t(rooms.size()))];
 }
 
 // ---------------------------------------------------------------------------

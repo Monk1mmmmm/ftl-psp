@@ -27,7 +27,8 @@ int TargetSet::hit(float px, float py) const {
 int HybridInput::snap(const TargetSet& t, int dx, int dy) const {
     // D-pad moves between targets of ONE kind (current DpadMode) so it's predictable.
     // Nearest center in a cone around the pressed direction; score = along + 2x perpendicular.
-    const TargetKind want = dpadMode_ == DpadMode::Rooms   ? TargetKind::Room
+    const TargetKind want = targeting_ ? TargetKind::EnemyRoom
+                          : dpadMode_ == DpadMode::Rooms   ? TargetKind::Room
                           : dpadMode_ == DpadMode::Doors   ? TargetKind::Door
                           : dpadMode_ == DpadMode::Crew    ? TargetKind::Crew
                                                            : TargetKind::System;
@@ -171,6 +172,7 @@ void HybridInput::update(const plat::InputState& in, const TargetSet& targets, C
         else if (h->kind == TargetKind::Crew) out.push(Cmd::SelectCrew, h->id, 0);
         else if (h->kind == TargetKind::Room) out.push(Cmd::RoomAction, h->id);  // move selected crew, else select crew in room
         else if (h->kind == TargetKind::Door) out.push(Cmd::ToggleDoor, h->id);
+        else if (h->kind == TargetKind::EnemyRoom) out.push(Cmd::TargetRoom, h->id);
     }
     if (in.pressed & BTN_CIRCLE) out.push(Cmd::Deselect);
     if (h && h->sysId >= 0) {

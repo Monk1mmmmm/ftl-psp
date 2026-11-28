@@ -22,6 +22,7 @@
 #include "data/anims.h"
 #include "data/blueprints.h"
 #include "data/text_db.h"
+#include "game/battle.h"
 #include "game/ship_view.h"
 #include "gfx/debug_text.h"
 #include "gfx/font.h"
@@ -177,6 +178,8 @@ struct ShipViewer {
     gfx::TextureCache cache;
     game::ShipView ship;  // rendering
     game::Ship sim;       // simulation
+    game::Battle battle;
+    int targeting = -1;  // weapon slot awaiting a target, -1 none
     game::ShipView enemyView;
     game::Ship enemy;
     game::View eview;
@@ -258,7 +261,32 @@ struct ShipViewer {
             case ui::Cmd::SelectAllCrew:
                 for (int i = 0; i < sim.crewCount(); ++i) ship.setSelected(i, sim.crew(i).alive);
                 break;
-            case ui::Cmd::Deselect: ship.clearSelection(); break;
+            case ui::Cmd::Deselect:
+                ship.clearSelection();
+                targeting = -1;
+                break;
+            case ui::Cmd::ToggleWeapon: {
+                // R+face: unpowered -> power + aim; aiming this one -> depower; else aim it.
+                auto& ws = sim.weapons();
+                if (c.a >= int(ws.size())) break;
+                if (!ws[size_t(c.a)].powered) {
+                    if (sim.setWeaponPowered(c.a, true)) targeting = enemyOk ? c.a : -1;
+                } else if (targeting == c.a) {
+                    sim.setWeaponPowered(c.a, false);
+                    sim.setWeaponTarget(c.a, -1);
+                    targeting = -1;
+                } else {
+                    targeting = enemyOk ? c.a : -1;
+                }
+                break;
+            }
+            case ui::Cmd::TargetRoom:
+                if (targeting >= 0) {
+                    sim.setWeaponTarget(targeting, c.a);
+                    targeting = -1;
+                }
+                break;
+            case ui::Cmd::ToggleAutofire: sim.setAutofire(!sim.autofire()); break;
             case ui::Cmd::MoveCrew:
             case ui::Cmd::RoomAction: {
                 bool any = false;
@@ -304,7 +332,8 @@ struct ShipViewer {
             cache.trim(8u << 20);
             uint64_t t0 = plat::timeUs();
             const data::ShipBlueprint* bp = bps.ship(bps.playerShips()[cur].c_str());
-            ok = bp && ship.load(pak, anims, bps, *bp, cache) && sim.init(*bp, ship.layout());
+            ok = bp && ship.load(pak, anims, bps, *bp, cache) && sim.init(*bp, ship.layout(), &bps);
+            enemyLoaded = -1;  // restart the fight with the new ship
             if (ok) power.layout(sim);
             loadUs = plat::timeUs() - t0;
             loaded = cur;
@@ -315,18 +344,23 @@ struct ShipViewer {
         }
         input.setCursorSpeed(settings ? settings->cursorPxPerFrame() : 2.5f);
         input.setSystemsMode(settings && settings->selectPowerBars);
+        input.setTargeting(targeting >= 0);
         const int ne = int(bps.enemyShips().size());
         if (ne && enemyLoaded != enemyCur) {
             enemyCur %= ne;
             const data::ShipBlueprint* eb = bps.ship(bps.enemyShips()[enemyCur].c_str());
-            enemyOk = eb && enemyView.load(pak, anims, bps, *eb, cache) && enemy.init(*eb, enemyView.layout());
+            enemyOk = eb && enemyView.load(pak, anims, bps, *eb, cache) && enemy.init(*eb, enemyView.layout(), &bps);
             enemyLoaded = enemyCur;
+            targeting = -1;
+            if (ok && enemyOk) battle.start(&sim, &enemy, 1234 + uint64_t(enemyCur));
+            else battle.stop();
         }
         computeView();
         targets.clear();
         if (ok) {
             ship.addTargets(view, sim, targets);
             if (settings && settings->selectPowerBars) power.addTargets(targets);
+            if (enemyOk && !zoom) enemyView.addEnemyTargets(eview, targets);
         }
         cmds.clear();
         input.update(in, targets, cmds);
@@ -349,6 +383,8 @@ struct ShipViewer {
                 enemy.tick(1.0f / 60.0f);
                 enemyView.tick(1.0f / 60.0f, enemy);
             }
+            battle.tick(1.0f / 60.0f);
+            battle.events().clear();
         }
         const game::SystemState* sh = ok ? sim.system(data::SYS_SHIELDS) : nullptr;
         ship.setShieldAlpha(sh && sh->power >= 2 ? 0.55f + 0.1f * sinf(t * 3) : 0);
@@ -502,6 +538,10 @@ struct ShipViewer {
         if (L && R) { snprintf(out, n, "{X} Jump  {SQ}{O} Open/close doors  {TRI} Stations  {UP}Cloak {DOWN}Teleport {LEFT}Hack {RIGHT}Mind"); return; }
         if (R) { snprintf(out, n, "{X}{O}{SQ}{TRI} Weapons 1-4  {UP}{RIGHT}{DOWN} Drones  {LEFT} Autofire  {START} Zoom"); return; }
         if (L) { snprintf(out, n, "{X}{O}{SQ}{TRI} Crew 1-4  {DPAD} Crew 5-8  {START} All  Tap {L}: D-pad mode"); return; }
+        if (targeting >= 0) {
+            snprintf(out, n, "{X} Fire at room  {DPAD} Enemy rooms  {O} Cancel  {R}+same key: power off");
+            return;
+        }
         int h = input.hovered();
         bool anySel = false;
         for (int i = 0; i < sim.crewCount(); ++i) anySel |= ship.selected(i);
@@ -590,6 +630,137 @@ struct ShipViewer {
         icons->drawRich(*small, 160, 256, "{UPDOWN} Scroll   {O} Back", dim);
     }
 
+    // ---- Combat HUD ----
+    void drawHullAndShields(int x, int y, const game::Ship& s, bool compact) {
+        // Hull: one segment per point (compact: 2 px wide), green -> yellow -> red by fraction.
+        int seg = compact ? 2 : 3;
+        float f = s.hullMax() ? float(s.hull()) / s.hullMax() : 0;
+        uint32_t col = f > 0.5f ? rgba(90, 230, 90) : f > 0.25f ? rgba(240, 200, 60) : rgba(240, 60, 50);
+        batch.rect(x - 1, y - 1, s.hullMax() * seg + 1, 8, rgba(0, 0, 0, 200));
+        for (int i = 0; i < s.hullMax(); ++i) batch.rect(x + i * seg, y, seg - 1, 6, i < s.hull() ? col : rgba(50, 55, 60));
+        // Shields: one box per layer (blue = up, outline = recharging), charge sliver under the next one.
+        int sy = y + 9;
+        for (int i = 0; i < s.shieldMax(); ++i) {
+            int sx = x + i * 12;
+            bool up = i < s.shieldLayers();
+            batch.rect(sx, sy, 10, 6, rgba(20, 30, 40, 220));
+            if (up) batch.rect(sx + 1, sy + 1, 8, 4, rgba(90, 170, 255));
+            else if (i == s.shieldLayers()) batch.rect(sx + 1, sy + 1, int(8 * s.shieldCharge()), 4, rgba(60, 100, 160));
+        }
+        batch.flush();
+        if (!compact && small) {
+            char buf[48];
+            snprintf(buf, sizeof buf, "EVADE %d%%  MISSILES %d", s.evasion(), s.missiles());
+            small->draw(float(x), float(sy + 6), buf, rgba(200, 210, 230));
+        }
+    }
+
+    const gfx::Texture* animTex(const char* animName, const data::Anim*& a, int& cols, int& rows) {
+        a = anims.anim(animName);
+        const data::AnimSheet* sh = a ? anims.sheet(a->sheet.c_str()) : nullptr;
+        const gfx::Texture* t = sh ? cache.get(sh->path.c_str()) : nullptr;
+        if (!t) return nullptr;
+        cols = sh->fw > 0 && t->origW >= sh->fw ? t->origW / sh->fw : 1;
+        rows = sh->fh > 0 && t->origH >= sh->fh ? t->origH / sh->fh : 1;
+        return t;
+    }
+
+    void drawProjectiles() {
+        for (const game::Projectile& p : battle.projectiles()) {
+            const bool fromPlayer = p.fromSide == 0;
+            game::ShipView& shooter = fromPlayer ? ship : enemyView;
+            game::ShipView& target = fromPlayer ? enemyView : ship;
+            const game::View& sv = fromPlayer ? view : eview;
+            const game::View& tv = fromPlayer ? eview : view;
+            float mx, my, tx, ty;
+            if (!shooter.mountWorld(p.weaponSlot, mx, my)) shooter.roomCenter(0, mx, my);
+            if (!target.roomCenter(p.targetRoom, tx, ty)) continue;
+            float ax = sv.sx(mx), ay = sv.sy(my), bx = tv.sx(tx), by = tv.sy(ty);
+            const float edge = float(kEnemyPanelX);
+            float x, y;
+            if (p.t < p.outTime) {  // leaving the shooter towards the gap between views
+                float f = p.t / p.outTime;
+                float ex = fromPlayer ? edge : edge - 20;
+                x = ax + (ex - ax) * f;
+                y = ay + (by - ay) * f * 0.3f;
+            } else {  // approaching target
+                float f = (p.t - p.outTime) / p.inTime;
+                float sx = fromPlayer ? edge : edge - 20, syy = ay + (by - ay) * 0.3f;
+                if (p.outTime <= 0) { sx = bx; syy = by; }
+                x = sx + (bx - sx) * fminf(f, 1.0f);
+                y = syy + (by - syy) * fminf(f, 1.0f);
+                if (p.resolved && !p.hit && f > 1.0f) {  // miss: fly on
+                    float dirx = bx - sx, diry = by - syy, len = sqrtf(dirx * dirx + diry * diry) + 0.001f;
+                    x += dirx / len * (f - 1.0f) * 200.0f;
+                    y += diry / len * (f - 1.0f) * 200.0f;
+                }
+            }
+            const data::Anim* a = nullptr;
+            int cols = 1, rows = 1;
+            const gfx::Texture* t = p.bp->image.empty() ? nullptr : animTex(p.bp->image.c_str(), a, cols, rows);
+            if (!t) {
+                batch.rect(int(x) - 2, int(y) - 1, 5, 3, rgba(255, 120, 60));
+                batch.flush();
+                continue;
+            }
+            float fu = float(t->w) / cols, fv = float(t->h) / rows;
+            int len = a->length > 0 ? a->length : 1;
+            int frame = int(p.t / (a->time > 0 ? a->time : 0.5f) * len) % len;
+            int col = a->x + frame, row = rows - 1 - a->y;
+            plat::Sprite sp{floorf(x - fu / 2), floorf(y - fv / 2), fu, fv, col * fu, row * fv, (col + 1) * fu,
+                            (row + 1) * fv, 0xFFFFFFFF};
+            sp.flipX = !fromPlayer;
+            plat::drawSprites(t->handle, &sp, 1, false);
+        }
+    }
+
+    void drawWeaponBar() {
+        const auto& ws = sim.weapons();
+        if (ws.empty()) return;
+        static const char* kKeys[4] = {"{X}", "{O}", "{SQ}", "{TRI}"};
+        const int x0 = 268, y0 = 222, w = 51, h = 32;
+        for (int i = 0; i < int(ws.size()) && i < 4; ++i) {
+            const game::WeaponState& wsi = ws[size_t(i)];
+            int x = x0 + i * (w + 1);
+            bool aim = targeting == i;
+            batch.rect(x, y0, w, h, aim ? rgba(60, 90, 140, 230) : rgba(15, 20, 28, 220));
+            batch.rect(x, y0, w, 1, rgba(90, 100, 120));
+            float f = wsi.bp->cooldown > 0 ? wsi.charge / wsi.bp->cooldown : 0;
+            uint32_t barCol = !wsi.powered ? rgba(70, 70, 75) : wsi.charged() ? rgba(90, 230, 90) : rgba(240, 200, 60);
+            batch.rect(x + 2, y0 + h - 5, w - 4, 3, rgba(0, 0, 0, 200));
+            batch.rect(x + 2, y0 + h - 5, int((w - 4) * f), 3, barCol);
+            for (int p = 0; p < wsi.bp->power; ++p)
+                batch.rect(x + w - 6 - p * 5, y0 + 3, 4, 4, wsi.powered ? rgba(110, 230, 90) : rgba(60, 60, 66));
+            batch.flush();
+            const char* nm = !wsi.bp->shortId.empty() ? text.get(wsi.bp->shortId.c_str()) : wsi.bp->name.c_str();
+            char label[48];
+            snprintf(label, sizeof label, "{R}%s", kKeys[i]);
+            icons->drawRich(*small, float(x + 2), float(y0 - 2), label, rgba(200, 200, 210));
+            char nb[16];
+            snprintf(nb, sizeof nb, "%.9s", nm);
+            small->draw(float(x + 3), float(y0 + 10), nb, wsi.powered ? rgba(235, 235, 235) : rgba(130, 130, 140));
+            if (wsi.targetRoom >= 0) batch.rect(x + 2, y0 + 3, 3, 3, rgba(255, 80, 60));  // has a target
+        }
+        batch.flush();
+    }
+
+    // Marks each weapon's target room on the enemy ship (numbered by slot).
+    void drawTargetMarkers() {
+        if (!enemyOk || zoom) return;
+        const auto& ws = sim.weapons();
+        for (int i = 0; i < int(ws.size()); ++i) {
+            float wx, wy;
+            if (ws[size_t(i)].targetRoom < 0 || !enemyView.roomCenter(ws[size_t(i)].targetRoom, wx, wy)) continue;
+            int x = int(eview.sx(wx)) - 4 + i * 2, y = int(eview.sy(wy)) - 4 + i * 2;
+            uint32_t c = ws[size_t(i)].powered ? rgba(255, 90, 60) : rgba(150, 150, 150);
+            batch.rect(x, y, 8, 1, c);
+            batch.rect(x, y + 7, 8, 1, c);
+            batch.rect(x, y, 1, 8, c);
+            batch.rect(x + 7, y, 1, 8, c);
+        }
+        batch.flush();
+    }
+
     // Always-visible badge showing what the D-pad jumps between, plus a flash of every
     // target of that kind and a short toast right after the mode changes (L tap).
     void drawDpadCue() {
@@ -622,9 +793,9 @@ struct ShipViewer {
         snprintf(badge, sizeof badge, "{L} {DPAD} %s", name);
         int bw = icons->measureRich(*small, badge);
         int bx = plat::kScreenW - bw - 8;
-        batch.rect(bx - 4, 225, bw + 8, 14, rgba(0, 0, 0, 170));
+        batch.rect(bx - 4, 9, bw + 8, 14, rgba(0, 0, 0, 170));
         batch.flush();
-        icons->drawRich(*small, float(bx), 224, badge, rgba(120, 220, 255));
+        icons->drawRich(*small, float(bx), 8, badge, rgba(120, 220, 255));
     }
 
     void draw() {
@@ -644,6 +815,13 @@ struct ShipViewer {
         }
         if (ok) {
             ship.draw(view, batch, sim);
+            drawTargetMarkers();
+            if (battle.active()) drawProjectiles();
+            drawHullAndShields(6, 26, sim, false);
+            if (enemyOk && !zoom) drawHullAndShields(kEnemyPanelX + 4, kEnemyPanelY + kEnemyPanelH - 18, enemy, true);
+            drawWeaponBar();
+            if (enemyOk && enemy.destroyed()) font->draw(kEnemyPanelX + 20, kEnemyPanelY + 90, "DESTROYED", rgba(255, 120, 80));
+            if (sim.destroyed()) font->draw(120, 120, "SHIP DESTROYED", rgba(255, 80, 60));
             int h = input.hovered();
             int hs = h >= 0 && (targets.items[h].kind == ui::TargetKind::Room ||
                                 targets.items[h].kind == ui::TargetKind::System)
@@ -665,7 +843,7 @@ struct ShipViewer {
                             unsigned(cache.bytes() / 1024), unsigned(loadUs / 1000),
                             unsigned(plat::freeMemBytes() / 1024), unsigned(fps), ok ? "" : "LOAD FAILED");
         }
-        gfx::debugTextf(batch, 300, 12, rgba(120, 125, 140), 1, "SEL+L/R SHIP  %s", lastCmd);
+        gfx::debugTextf(batch, 250, 3, rgba(120, 125, 140), 1, "%s", lastCmd);
         batch.flush();
         if (!menuOpen && small && icons) drawDpadCue();
         if (settings && settings->showHints && !menuOpen && small && icons) {
@@ -686,7 +864,8 @@ struct ShipViewer {
         }
         if (menuOpen) {
             drawMenu();
-        } else if (const gfx::Texture* cur = cache.get("img/mouse/pointerValid.png")) {
+        } else if (const gfx::Texture* cur = cache.get(targeting >= 0 ? "img/mouse/mouse_crosshairs.png"
+                                                                         : "img/mouse/pointerValid.png")) {
             plat::Sprite sp{floorf(input.cursorX()), floorf(input.cursorY()), float(cur->w), float(cur->h), 0, 0,
                             float(cur->w), float(cur->h), 0xFFFFFFFF};
             plat::drawSprites(cur->handle, &sp, 1, false);

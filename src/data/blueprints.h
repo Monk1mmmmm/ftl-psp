@@ -31,8 +31,17 @@ struct ShipSystemDef {
     char slotDir = 0;     // 'u','d','l','r', 0 = default
 };
 
+enum class WeaponType : uint8_t { Laser, Missile, Bomb, Beam, Burst, Unknown };
+
 struct WeaponBlueprint {
     std::string name, type, weaponArt;
+    WeaponType kind = WeaponType::Unknown;
+    std::string titleId, shortId, image;  // image = projectile anim name
+    int damage = 0, shots = 1, sp = 0, ion = 0, sysDamage = -1, persDamage = -1;
+    int fireChance = 0, breachChance = 0, stunChance = 0;  // x10 %
+    float cooldown = 10;
+    int power = 1, missiles = 0, length = 0;
+    float speed = 0;
 };
 
 struct ShipBlueprint {

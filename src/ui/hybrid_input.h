@@ -9,7 +9,7 @@
 
 namespace ui {
 
-enum class TargetKind : uint8_t { None, Room, Crew, Door, Button, Weapon, System };
+enum class TargetKind : uint8_t { None, Room, Crew, Door, Button, Weapon, System, EnemyRoom };
 
 struct Target {
     TargetKind kind = TargetKind::None;
@@ -48,6 +48,15 @@ public:
     // What the D-pad jumps between. L tap (press+release alone) cycles Rooms -> Doors -> Crew (-> Systems if enabled).
     enum class DpadMode : uint8_t { Rooms, Doors, Crew, Systems };
     // Systems mode (power-bar columns) is only in the cycle when enabled in settings.
+    // Weapon targeting: D-pad jumps between enemy rooms, X on an enemy room = TargetRoom.
+    void setTargeting(bool on) {
+        if (on && !targeting_) {
+            lockKind_ = TargetKind::None;
+            lockId_ = -1;
+        }
+        targeting_ = on;
+    }
+    bool targeting() const { return targeting_; }
     void setSystemsMode(bool on) {
         systemsMode_ = on;
         if (!on && dpadMode_ == DpadMode::Systems) dpadMode_ = DpadMode::Rooms;
@@ -70,6 +79,7 @@ private:
     DpadMode dpadMode_ = DpadMode::Rooms;
     bool lDown_ = false, lChord_ = false;
     bool systemsMode_ = false;
+    bool targeting_ = false;
     float speed_ = 2.5f;
 };
 

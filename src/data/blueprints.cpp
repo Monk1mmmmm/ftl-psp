@@ -1,5 +1,6 @@
 #include "data/blueprints.h"
 
+#include <stdlib.h>
 #include <string.h>
 
 #include <algorithm>
@@ -115,6 +116,26 @@ bool Blueprints::load(const core::Pak& pak) {
             w.name = str(n->attr("name"));
             w.type = str(n->childText("type"));
             w.weaponArt = str(n->childText("weaponArt"));
+            w.kind = w.type == "LASER" ? WeaponType::Laser : w.type == "MISSILES" ? WeaponType::Missile
+                   : w.type == "BOMB" ? WeaponType::Bomb : w.type == "BEAM" ? WeaponType::Beam
+                   : w.type == "BURST" ? WeaponType::Burst : WeaponType::Unknown;
+            if (const core::XmlNode* t = n->first("title")) w.titleId = str(t->attr("id"));
+            if (const core::XmlNode* t = n->first("short")) w.shortId = str(t->attr("id"));
+            w.image = str(n->childText("image"));
+            w.damage = n->childInt("damage");
+            w.shots = n->childInt("shots", 1);
+            w.sp = n->childInt("sp");
+            w.ion = n->childInt("ion");
+            w.sysDamage = n->childInt("sysDamage", -1);
+            w.persDamage = n->childInt("persDamage", -1);
+            w.fireChance = n->childInt("fireChance");
+            w.breachChance = n->childInt("breachChance");
+            w.stunChance = n->childInt("stunChance");
+            if (const char* cd = n->childText("cooldown")) w.cooldown = float(atof(cd));
+            w.power = n->childInt("power", 1);
+            w.missiles = n->childInt("missiles");
+            w.length = n->childInt("length");
+            if (const char* sp = n->childText("speed")) w.speed = float(atof(sp));
             if (!w.name.empty()) weapons_[w.name] = w;
         }
     }

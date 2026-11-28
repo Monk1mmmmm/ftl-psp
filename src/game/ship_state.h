@@ -78,9 +78,21 @@ struct RoomState {
     float oxygen = 100;  // percent
 };
 
+struct WeaponState {
+    const data::WeaponBlueprint* bp = nullptr;
+    bool powered = false;
+    float charge = 0;       // seconds charged toward bp->cooldown
+    int targetRoom = -1;    // room id on the opposing ship
+    bool autofire = false;
+    int shotsLeft = 0;      // volley in progress
+    float shotTimer = 0;
+    bool charged() const { return bp && charge >= bp->cooldown; }
+};
+
 class Ship {
 public:
-    bool init(const data::ShipBlueprint& bp, const data::ShipLayout& layout);
+    bool init(const data::ShipBlueprint& bp, const data::ShipLayout& layout,
+              const data::Blueprints* bps = nullptr);  // bps needed for weapons
     void tick(float dt);
 
     // Commands
@@ -90,6 +102,39 @@ public:
     bool powerDown(data::SystemId id);
     void toggleDoor(int door);
     void setAllDoors(bool open);
+    // Weapons (power is drawn from the weapons system, which draws from the reactor).
+    bool setWeaponPowered(int i, bool on);
+    void setWeaponTarget(int i, int roomId) {
+        if (i >= 0 && i < int(weapons_.size())) weapons_[i].targetRoom = roomId;
+    }
+    void setAutofire(bool on) { autofire_ = on; }
+    bool autofire() const { return autofire_; }
+    std::vector<WeaponState>& weaponsMut() { return weapons_; }
+    const std::vector<WeaponState>& weapons() const { return weapons_; }
+    // Combat stats
+    int hull() const { return hull_; }
+    int hullMax() const { return hullMax_; }
+    int missiles() const { return missiles_; }
+    bool useMissiles(int n) {
+        if (missiles_ < n) return false;
+        missiles_ -= n;
+        return true;
+    }
+    int shieldLayers() const { return shieldLayers_; }
+    int shieldMax() const;
+    float shieldCharge() const { return shieldCharge_; }  // 0..1 toward next layer
+    bool popShield() {
+        if (shieldLayers_ <= 0) return false;
+        --shieldLayers_;
+        return true;
+    }
+    int evasion() const;  // percent
+    bool destroyed() const { return hull_ <= 0; }
+    // Applies a hit to a room (hull, system, crew, fire/breach rolls).
+    void takeHit(int roomId, const data::WeaponBlueprint& w);
+    void damageCrewInRoom(int roomId, float hp);
+    int randomSystemRoom();  // for AI targeting
+
     // Hazards (combat / events / dev menu).
     void startFire(int roomId);    // ignites a random tile of the room
     void breachRoom(int roomId);   // breaches a random tile of the room
@@ -135,6 +180,12 @@ private:
     std::vector<RoomState> rooms_;  // parallel to layout_.rooms
     core::Rng rng_{0x5eed};
     float fireSpreadAcc_ = 0;
+    std::vector<WeaponState> weapons_;
+    bool autofire_ = false;
+    int hull_ = 0, hullMax_ = 0, missiles_ = 0;
+    int shieldLayers_ = 0;
+    float shieldCharge_ = 0;
+    void tickCombatSystems(float dt);
 };
 
 const char* facingName(Facing f);  // "down","up","left","right"

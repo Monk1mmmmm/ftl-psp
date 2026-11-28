@@ -34,6 +34,8 @@ public:
 
     // UI hooks (selection is view state, not sim state).
     void addTargets(const View& v, const Ship& ship, ui::TargetSet& ts) const;
+    // Enemy ship: rooms only, as EnemyRoom targets.
+    void addEnemyTargets(const View& v, ui::TargetSet& ts) const;
     void setSelected(int crew, bool sel) {
         if (crew < 0) return;
         if (crew >= int(selected_.size())) selected_.resize(size_t(crew) + 1, false);
@@ -47,6 +49,11 @@ public:
 
     // Ship-local world origin is the layout grid origin minus offsets (see docs/formats/ship-layout.md).
     void draw(const View& v, gfx::QuadBatch& qb, const Ship& ship) const;
+
+    // World position of weapon mount i (hull-relative mount converted to view space), false if none.
+    bool mountWorld(int i, float& wx, float& wy) const;
+    // World center of a room.
+    bool roomCenter(int roomId, float& wx, float& wy) const;
 
     // World-space bounding box of hull image (for framing).
     void bounds(float& x0, float& y0, float& x1, float& y1) const;
