@@ -523,8 +523,24 @@ struct ShipViewer {
         lastCrewCount = -1;
     }
 
+    // Drops a pending aim (weapon, beam, hack, teleport, mind control).
+    void cancelAim() {
+        aim = Aim::None;
+        targeting = -1;
+    }
+    // Weapon slot that can't fire for lack of missiles.
+    bool noAmmo(int slot) const {
+        if (slot < 0 || slot >= int(sim.weapons().size())) return false;
+        const int cost = sim.weapons()[size_t(slot)].bp->missiles;
+        return cost > 0 && sim.missiles() < cost;
+    }
+    void warnAmmo(int slot) {
+        if (noAmmo(slot)) say(text.get("warning_no_missiles"));
+    }
+
     // Loads the encounter's enemy and starts the fight.
     void startRunCombat() {
+        cancelAim();  // fleeing mid-aim can lead straight into the next fight
         enemyBp = run.enemyBlueprint();
         enemy.setSide(1);
         enemyOk = enemyView.load(pak, anims, bps, enemyBp, cache) && enemy.init(enemyBp, enemyView.layout(), &bps);
@@ -858,9 +874,25 @@ struct ShipViewer {
                                      : i >= s.capacity - s.damage - s.ion ? rgba(90, 150, 255)
                                      : i < on ? rgba(110, 230, 90) : rgba(110, 110, 120);
                 batch.rect(x + i * pitch, y, pitch - 1, 3, col);
+                // Repair progress: the first damaged pip fills bottom-up.
+                if (s.damage > 0 && i == s.capacity - s.damage && s.repairProgress > 0) {
+                    const int h = int(3 * s.repairProgress + 0.5f);
+                    batch.rect(x + i * pitch, y + 3 - h, pitch - 1, h, rgba(110, 230, 90));
+                }
             }
         }
         batch.flush();
+    }
+
+    // Ion timer ring around the icon of each ionized enemy system room (visible at any sensor
+    // level). Drawn before the power pips so those stay on top.
+    void drawEnemyIon() {
+        for (const game::SystemState& s : enemy.systems()) {
+            float wx, wy;
+            if (s.ion <= 0 || !enemyView.roomCenter(s.room, wx, wy)) continue;
+            ui::drawIonBadge(cache, batch, int(floorf(eview.sx(wx) + 0.5f)), int(floorf(eview.sy(wy) + 0.5f)),
+                             s.ionTimer / ui::kIonBarTime, false);
+        }
     }
 
     // Sensors 3: enemy weapon charge, one bar per weapon (top = first), above the hull bar.
@@ -1165,24 +1197,31 @@ struct ShipViewer {
                 aim = Aim::None;
                 break;
             case ui::Cmd::ToggleWeapon: {
-                // R+face: unpowered -> power + aim; aiming this one -> depower; else aim it.
+                // R+face: see ui::weaponPress.
                 auto& ws = sim.weapons();
                 if (c.a >= int(ws.size())) break;
-                if (!ws[size_t(c.a)].powered) {
-                    if (sim.setWeaponPowered(c.a, true)) {
-                        targeting = enemyOk ? c.a : -1;
-                    } else {
-                        say("Not enough power for weapon");
-                        break;
-                    }
-                } else if (targeting == c.a && aim != Aim::None) {
+                const ui::WeaponPress press =
+                    ui::weaponPress(ws[size_t(c.a)].powered, targeting == c.a && aim != Aim::None, enemyOk);
+                if (press == ui::WeaponPress::PowerOff) {
                     sim.setWeaponPowered(c.a, false);
                     sim.setWeaponTarget(c.a, -1);
                     targeting = -1;
+                } else if (press == ui::WeaponPress::PowerOn && !sim.setWeaponPowered(c.a, true)) {
+                    say("Not enough power for weapon");
+                    break;
                 } else {
                     targeting = enemyOk ? c.a : -1;
                 }
                 aim = targeting >= 0 ? Aim::Weapon : Aim::None;
+                if (!enemyOk) {  // nothing to aim at: say what the press did
+                    const data::WeaponBlueprint* w = ws[size_t(c.a)].bp;
+                    char m[80];
+                    snprintf(m, sizeof m, "%s: power %s",
+                             !w->shortId.empty() ? text.get(w->shortId.c_str()) : w->name.c_str(),
+                             press == ui::WeaponPress::PowerOff ? "off" : "on");
+                    say(m);
+                }
+                if (press != ui::WeaponPress::PowerOff) warnAmmo(c.a);
                 break;
             }
             case ui::Cmd::TargetRoom:
@@ -1199,6 +1238,7 @@ struct ShipViewer {
                             return;
                         }
                         sim.setWeaponTarget(targeting, c.a);
+                        warnAmmo(targeting);
                         break;
                     case Aim::Beam2: sim.setWeaponTarget(targeting, aimRoom1, c.a); break;
                     case Aim::Hack:
@@ -1228,7 +1268,8 @@ struct ShipViewer {
                 if (c.a >= int(ds.size())) break;
                 bool on = !ds[size_t(c.a)].powered;
                 if (!sim.setDronePowered(c.a, on))
-                    say(sim.droneParts() <= 0 && !ds[size_t(c.a)].deployed ? "No drone parts" : "Not enough drone power");
+                    say(sim.droneParts() <= 0 && !ds[size_t(c.a)].deployed ? text.get("warning_no_drones")
+                                                                           : "Not enough drone power");
                 break;
             }
             case ui::Cmd::Cloak:
@@ -1245,6 +1286,7 @@ struct ShipViewer {
                 if (!sim.system(data::SYS_HACKING)) say("No hacking system");
                 else if (battle.hackAttached(0)) say(battle.hackPulse(0) ? "Hack pulse!" : "Hacking not charged");
                 else if (battle.hackInFlight(0)) say("Hacking drone in flight");
+                else if (enemyOk && sim.droneParts() <= 0) say(text.get("warning_no_drones"));
                 else if (enemyOk) {
                     aim = Aim::Hack;
                     say("Hack: pick an enemy system room");
@@ -1301,6 +1343,7 @@ struct ShipViewer {
                 if (aim == Aim::Weapon && targeting >= 0 &&
                     (sim.weapons()[size_t(targeting)].bp->support() || sim.weapons()[size_t(targeting)].bp->lockdown)) {
                     sim.setWeaponTarget(targeting, c.a, -1, true);  // heal / repair / lockdown bomb on our own room
+                    warnAmmo(targeting);
                     aim = Aim::None;
                     targeting = -1;
                     break;
@@ -1398,10 +1441,6 @@ struct ShipViewer {
         }
         input.setCursorSpeed(settings ? settings->cursorPxPerFrame() : 2.5f);
         input.setSystemsMode(settings && settings->selectPowerBars);
-        // Heal / repair bombs aim at our own rooms: D-pad keeps its normal own-ship focus.
-        const bool ownAim = aim == Aim::Weapon && targeting >= 0 && targeting < int(sim.weapons().size()) &&
-                            sim.weapons()[size_t(targeting)].bp->support();
-        input.setTargeting(aim != Aim::None && !ownAim);
         if (runMode && events) {
             if (!runStarted || runUi.wantNewRun) startRun();
             {  // checkpoints: back on the map, ship-screen changes, jumps (Run::snapshot)
@@ -1511,6 +1550,13 @@ struct ShipViewer {
             lastCrewCount = sim.crewCount();
         }
         if (toastT > 0) toastT -= 1.0f / 60.0f;
+        // Every aim needs an enemy ship: drop one left over from a fight that ended any way.
+        if (!enemyOk) cancelAim();
+        // Heal / repair bombs aim at our own rooms: D-pad keeps its normal own-ship focus.
+        const bool ownAim = aim == Aim::Weapon && targeting >= 0 && targeting < int(sim.weapons().size()) &&
+                            sim.weapons()[size_t(targeting)].bp->support();
+        input.setTargeting(aim != Aim::None && !ownAim);
+        if (input.targeting()) zoom = false;  // zoom hides the enemy rooms: nothing to pick
         computeView();
         targets.clear();
         if (ok) {
@@ -2215,6 +2261,7 @@ struct ShipViewer {
             "    While aiming: {L} own rooms, {R} enemy rooms",
             "#WEAPONS (HOLD {R})",
             "{R}+{X}{O}{SQ}{TRI} Weapon 1-4",
+            "    No enemy: switches weapon power on / off",
             "{R}+{UP}{RIGHT}{DOWN} Drone 1-3     {R}+{LEFT} Autofire",
             "{R}+{START} Zoom",
             "#SHIP (HOLD {L}+{R})",
@@ -2815,7 +2862,9 @@ struct ShipViewer {
             if (wsi.bp->chargeLevels > 1)
                 for (int b = 0; b < wsi.bp->chargeLevels; ++b)
                     batch.rect(x + w - 6 - b * 5, y0 + h - 9, 4, 3, b < wsi.chargedLevels ? rgba(90, 230, 90) : rgba(60, 60, 66));
-            uint32_t barCol = !wsi.powered ? rgba(70, 70, 75) : wsi.charged() ? rgba(90, 230, 90) : rgba(240, 200, 60);
+            const bool dry = noAmmo(i);  // out of missiles: red, never "ready" green
+            uint32_t barCol = !wsi.powered ? rgba(70, 70, 75) : dry ? rgba(240, 60, 50)
+                              : wsi.charged() ? rgba(90, 230, 90) : rgba(240, 200, 60);
             batch.rect(x + 2, y0 + h - 5, w - 4, 3, rgba(0, 0, 0, 200));
             batch.rect(x + 2, y0 + h - 5, int((w - 4) * f), 3, barCol);
             for (int p = 0; p < wsi.bp->power; ++p)
@@ -2827,7 +2876,8 @@ struct ShipViewer {
             snprintf(label, sizeof label, "{R}%s", kKeys[i]);
             icons->drawRich(*small, float(x + 2), float(y0 - 2), label, rgba(200, 200, 210));
             const std::string nb = uiShort(nm, *small, kWeaponNameW);
-            small->draw(float(x + 2), float(y0 + 10), nb.c_str(), wsi.powered ? rgba(235, 235, 235) : rgba(130, 130, 140));
+            small->draw(float(x + 2), float(y0 + 10), nb.c_str(),
+                        dry ? rgba(255, 90, 70) : wsi.powered ? rgba(235, 235, 235) : rgba(130, 130, 140));
             if (wsi.targetRoom >= 0) batch.rect(x + 2, y0 + 3, 3, 3, rgba(255, 80, 60));  // has a target
         }
         batch.flush();
@@ -3106,6 +3156,7 @@ struct ShipViewer {
             if (enemyOk && !zoom) {
                 if (!enemy.destroyed()) {
                     const int lvl = sensorLevel();
+                    drawEnemyIon();
                     if (lvl >= 4) drawEnemyPower();
                     if (lvl >= 3) drawEnemyCharge();
                 }
@@ -3137,7 +3188,7 @@ struct ShipViewer {
                                 targets.items[h].kind == ui::TargetKind::System)
                          ? targets.items[h].sysId
                          : -1;
-            power.draw(sim, cache, batch, hs);
+            power.draw(sim, cache, batch, small, hs);
         }
         batch.flush();
         const uint32_t white = rgba(240, 240, 240), hi = rgba(255, 200, 60);

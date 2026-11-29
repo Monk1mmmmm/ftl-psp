@@ -37,7 +37,7 @@ back to the enemy rooms. Heal / repair bombs always stay on your own ship.
 ## R held — weapons & drones
 | Button | Action |
 |---|---|
-| R + ✕ ○ □ △ | Weapon 1–4: unpowered → power + aim; aiming → power off; powered → aim. ✕ on an enemy room sets the target. Beams: ✕ start room, then ✕ the room to sweep toward |
+| R + ✕ ○ □ △ | Weapon 1–4: unpowered → power + aim; aiming → power off; powered → aim. ✕ on an enemy room sets the target. Beams: ✕ start room, then ✕ the room to sweep toward. No enemy ship: powered ↔ unpowered (a toast says which). No missiles: "NO MISSILES" warning, weapon slot name and bar red |
 | R + ↑ → ↓ | Drone 1–3 power on/off (first deploy costs a drone part) |
 | R + ← | Autofire toggle (off: a target is used for one volley) |
 | R + Start | Zoom toggle |
@@ -56,6 +56,9 @@ back to the enemy rooms. Heal / repair bombs always stay on your own ship.
 | Start | Battery |
 
 Aiming (any of the above) puts the cursor in enemy-room mode: D-pad jumps between enemy rooms, ○ cancels.
+Aiming at the enemy turns zoom off (zoom hides the enemy ship). A pending aim is dropped when the
+fight ends (kill, surrender, either side's escape). Deploying a drone or hacking with no drone parts
+shows "NO DRONES".
 ## Select held — system power
 | Button | Action |
 |---|---|

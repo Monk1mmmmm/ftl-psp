@@ -43,6 +43,14 @@ struct Command {
 
 const char* cmdName(Cmd c);
 
+// What ToggleWeapon (R + face) does. With no enemy ship there is nothing to aim at, so it
+// switches the weapon's power; with one: unpowered -> power + aim, aiming it -> off, else aim.
+enum class WeaponPress : uint8_t { PowerOn, Aim, PowerOff };
+inline WeaponPress weaponPress(bool powered, bool aimingThis, bool enemy) {
+    if (!powered) return WeaponPress::PowerOn;
+    return aimingThis || !enemy ? WeaponPress::PowerOff : WeaponPress::Aim;
+}
+
 // Fixed-size per-frame queue.
 struct CommandQueue {
     static constexpr int kMax = 16;

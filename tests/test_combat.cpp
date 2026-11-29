@@ -124,6 +124,20 @@ void testCombat() {
         CCHECK(f.a.missiles() == m0 - 1);
         CCHECK(f.b.system(data::SYS_WEAPONS)->damage == 2);
     }
+    {  // no missiles: a charged, aimed launcher holds fire (keeps its target) until ammo arrives
+        static data::WeaponBlueprint missile = weapon(data::WeaponType::Missile, 2, 4);
+        Fight f;
+        f.init(0);
+        f.addWeapon(f.a, &missile);
+        f.a.addMissiles(-f.a.missiles());
+        f.a.setWeaponTarget(0, 1);
+        f.run(8);
+        CCHECK(f.b.hull() == 20);
+        CCHECK(f.a.weapons()[0].charged() && f.a.weapons()[0].targetRoom == 1);
+        f.a.addMissiles(1);
+        f.run(3);
+        CCHECK(f.b.hull() == 18 && f.a.missiles() == 0);
+    }
     {  // shots arrive from an angle and are stopped where their path meets the shield ellipse
         static data::WeaponBlueprint laser = weapon(data::WeaponType::Laser, 1, 4);
         Fight f;

@@ -227,7 +227,33 @@ static void testShipFocus() {
     CHECK(!hi.ownFocus());
 }
 
+// R + face: what the press does, with and without an enemy; a dropped aim leaves no D-pad state.
+static void testWeaponPress() {
+    using ui::WeaponPress;
+    using ui::weaponPress;
+    CHECK(weaponPress(false, false, true) == WeaponPress::PowerOn);
+    CHECK(weaponPress(true, false, true) == WeaponPress::Aim);
+    CHECK(weaponPress(true, true, true) == WeaponPress::PowerOff);
+    CHECK(weaponPress(false, false, false) == WeaponPress::PowerOn);
+    CHECK(weaponPress(true, false, false) == WeaponPress::PowerOff);  // no enemy: never a silent no-op
+
+    ui::TargetSet t;
+    ui::HybridInput hi;
+    ui::CommandQueue q;
+    plat::InputState in{};
+    hi.setTargeting(true);
+    in.held = in.pressed = plat::BTN_R;
+    hi.update(in, t, q);
+    in.held = plat::BTN_R | plat::BTN_CROSS;
+    in.pressed = plat::BTN_CROSS;
+    hi.update(in, t, q);
+    CHECK(q.count == 1 && q.items[0].type == ui::Cmd::ToggleWeapon && q.items[0].a == 0);
+    hi.setTargeting(false);
+    CHECK(!hi.targeting() && !hi.ownFocus());
+}
+
 int main() {
+    testWeaponPress();
     testXml();
     testDpadSnap();
     testShipFocus();
