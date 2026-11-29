@@ -155,6 +155,7 @@ bool Ship::init(const data::ShipBlueprint& bp, const data::ShipLayout& layout, c
             if (a == "ENERGY_SHIELD") superShield_ = superShieldMax_ = 5;  // UNVERIFIED layer count
     }
     crew_.clear();
+    clones_.clear();
     systems_.clear();
     doors_.assign(layout_.doorCount, DoorState{});
     reactorMax_ = bp.maxPower;
@@ -845,7 +846,10 @@ void Ship::tickCombatSystems(float dt) {
             --shieldLayers_;
         }
     } else if (shieldLayers_ < smax) {
-        float rate = (sh && sh->manned ? 1.1f : 1.0f) * (1.0f + augValue("SHIELD_RECHARGE", 0.15f));
+        // 3+ layer systems recharge faster: +0.166 per layer above 2 (wiki "Shields": 2 / 1.72 /
+        // 1.5 / 1.33 s). The odd spare bar is only a damage buffer.
+        const float layerBoost = 1.0f + 0.166f * float(smax > 2 ? smax - 2 : 0);
+        float rate = (sh && sh->manned ? 1.1f : 1.0f) * layerBoost * (1.0f + augValue("SHIELD_RECHARGE", 0.15f));
         shieldCharge_ += dt * rate / kShieldRechargeTime;
         if (shieldCharge_ >= 1.0f) {
             shieldCharge_ = 0;
@@ -1835,6 +1839,8 @@ void Ship::saveState(core::SaveWriter& w) const {
         }
     for (size_t i = 0; i < rooms_.size(); ++i)
         if (rooms_[i].oxygen < 100) w.key("o2").i(layout_.rooms[i].id).f(rooms_[i].oxygen);
+    // Clone bay queue (saves are taken at jumps, where onJump() then finishes it).
+    for (const Crew& c : clones_) w.key("clone").s(c.race).s(c.name).i(c.female ? 1 : 0).i(c.stationX).i(c.stationY);
     w.key("ship_end");
 }
 
@@ -1843,6 +1849,8 @@ bool Ship::loadState(core::SaveReader& r, const data::Blueprints& bps) {
     weapons_.clear();
     drones_.clear();
     crew_.clear();
+    clones_.clear();
+    cloneT_ = cloneLoss_ = 0;
     augments_.clear();
     for (TileState& t : tiles_) t = TileState{};
     for (RoomState& rs : rooms_) rs.oxygen = 100;
@@ -1904,6 +1912,19 @@ bool Ship::loadState(core::SaveReader& r, const data::Blueprints& bps) {
                 drones_.push_back(ds);
                 dpw.push_back({r.i(1) != 0, r.i(2) != 0});
             }
+        } else if (r.is("clone")) {
+            Crew c;
+            c.race = r.s(0);
+            c.traits = raceTraits(c.race);
+            c.owner = side_;
+            c.name = r.s(1);
+            c.female = r.i(2) != 0;
+            c.stationX = int(r.i(3));
+            c.stationY = int(r.i(4));
+            c.alive = false;
+            c.hp = 0;
+            c.cloneSeen = true;
+            clones_.push_back(c);
         } else if (r.is("crew")) {
             Crew c;
             c.race = r.s(0);

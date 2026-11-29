@@ -284,6 +284,8 @@ bool Blueprints::load(const core::Pak& pak) {
             const char* v = n->childText("value");
             if (nm) augs_[nm] = v ? float(atof(v)) : 0.0f;
             info(n, augInfo_);
+            const char* st = n->childText("stackable");
+            if (nm && st) augInfo_[nm].stackable = !strstr(st, "false");
         }
         for (const core::XmlNode* n = r->first("crewBlueprint"); n; n = n->nextNamed("crewBlueprint")) info(n, crewInfo_);
         for (const core::XmlNode* n = r->first("systemBlueprint"); n; n = n->nextNamed("systemBlueprint")) info(n, sysInfo_);

@@ -878,6 +878,60 @@ void testRun() {
         RCHECK(prof.hasAchievement("ACH_SLICE_DICE"));
         RCHECK(!prof.hasAchievement("ACH_ROCK_CRYSTAL") && !prof.hasAchievement("ACH_LANIUS_ADVANCED"));
     }
+    {  // achievement tracker: Pre-Igniter one volley, Vengeance shard kill, Crystal lockdown, blind vision
+        static data::Blueprints bps;
+        data::ShipBlueprint bp;
+        data::ShipLayout L;
+        makeShip(bp, L);
+        game::Ship ship, enemy;
+        ship.init(bp, L);
+        enemy.setSide(1);
+        enemy.init(bp, L);
+        ship.augments().push_back("WEAPON_PREIGNITE");
+        game::Run run;
+        run.start(bps, db, text, &ship, 5);
+        game::Profile prof;
+        game::AchTracker tr;
+        tr.bind(&prof, nullptr);
+        tr.reset();
+        game::Battle battle;
+        battle.start(&ship, &enemy, 1);
+        auto tick = [&]() { tr.tick(0.1f, run, ship, &enemy, &battle, "TEST"); };
+        // Own Crystal on the enemy ship with 4 of theirs: only once it has sealed the room.
+        while (enemy.crewCount() > 0) enemy.removeCrew(0);
+        auto add = [&](int owner, const char* race) {
+            game::Crew c;
+            c.race = race;
+            c.traits = game::raceTraits(c.race);
+            c.owner = owner;
+            c.uid = 100 + enemy.crewCount();
+            return enemy.addCrew(c, 0);
+        };
+        const int cry = add(0, "crystal");
+        for (int k = 0; k < 4; ++k) add(1, "human");
+        for (int k = 0; k < enemy.crewCount(); ++k) enemy.crewMut(k).room = 0;
+        enemy.lockRoom(0, 12);  // sealed, but not by our Crystal
+        tick();
+        RCHECK(!prof.hasAchievement("ACH_CRYSTAL_LOCKDOWN"));
+        RCHECK(enemy.crystalLockdown(cry));
+        tick();
+        RCHECK(prof.hasAchievement("ACH_CRYSTAL_LOCKDOWN"));
+        // Win with one volley and a shard.
+        auto& st = const_cast<game::Battle::SideStats&>(battle.stats(0));
+        st.weaponShots = 1;
+        st.volley(0);
+        st.shardKill = true;
+        tick();
+        RCHECK(!prof.hasAchievement("ACH_ONE_VOLLEY") && !prof.hasAchievement("ACH_CRYSTAL_SHARD"));
+        enemy.damageHull(1000);
+        battle.tick(0.01f);
+        RCHECK(battle.result() == game::Battle::Result::EnemyDestroyed);
+        tick();
+        RCHECK(prof.hasAchievement("ACH_ONE_VOLLEY") && prof.hasAchievement("ACH_CRYSTAL_SHARD"));
+        RCHECK(!prof.hasAchievement("ACH_SLUG_VISION"));
+        tr.seesWholeEnemyBlind();
+        RCHECK(prof.hasAchievement("ACH_SLUG_VISION"));
+    }
     {  // secretSector, reveal_map, upgrade previews, augment sold without a slot
         static data::EventDb db5, db6;  // db6: no CRYSTAL_HOME
         const char* events =

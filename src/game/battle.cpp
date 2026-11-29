@@ -127,6 +127,7 @@ void Battle::fireReady(int s) {
         w.volleyRoom = w.targetRoom;
         w.volleyRoom2 = w.targetRoom2;
         w.volleyOwn = w.targetOwn;
+        stats_[s].volley(i);
         // Firing a non-beam weapon while cloaked takes ~2 s off the cloak (wiki "Cloaking");
         // Stealth Weapons (CLOAK_FIRE) removes the penalty. UNVERIFIED amount.
         if (sh->cloaked() && w.bp->kind != data::WeaponType::Beam && !sh->hasAugment("CLOAK_FIRE"))
@@ -140,6 +141,7 @@ void Battle::fireReady(int s) {
         if (a.shotsLeft > 0 || !a.powered || !a.charged()) continue;
         const int room = pickTarget(s, a.bp);
         if (room < 0) continue;
+        stats_[s].volley(16 + int(&a - sh->artilleryMut().data()));
         a.volleyRoom = room;
         a.volleyRoom2 = a.bp->kind == data::WeaponType::Beam ? side(1 - s)->randomRoom() : -1;
         a.shotsLeft = a.bp->kind == data::WeaponType::Beam ? 1 : (a.bp->shots > 0 ? a.bp->shots : 1);
@@ -370,8 +372,18 @@ void Battle::resolve(Projectile& p) {
         return;
     }
     p.hit = true;
+    const bool wasIntact = !target->destroyed();
     if (target->takeHit(p.targetRoom, w, -1, p.boost) > 0) crystalVengeance(ts);
-    if (w.lockdown) target->lockRoom(p.targetRoom, kLockdownTime);
+    if (wasIntact && target->destroyed() && w.name == "CRYSTAL_SHARD_AUG") stats_[p.fromSide].shardKill = true;
+    if (w.lockdown) {
+        target->lockRoom(p.targetRoom, kLockdownTime);
+        int n = 0;  // achievements: enemy crew (and crew drones) shut in
+        for (int i = 0; i < target->crewCount(); ++i) {
+            const Crew& c = target->crew(i);
+            n += c.alive && c.hp > 0 && c.room == p.targetRoom && c.owner != p.fromSide;
+        }
+        if (n > stats_[p.fromSide].lockTrapped) stats_[p.fromSide].lockTrapped = n;
+    }
     pushEvent(Event::HullHit, ts, p.targetRoom, p.tx, p.ty, &w);
 }
 
@@ -1339,6 +1351,7 @@ void Battle::tick(float dt) {
         float gx = 0, gy = 0;
         if (sh->roomCenterPx(b.room, gx, gy)) {
             sh->takeHit(b.room, *b.bp);
+            if (b.bp->lockdown) sh->lockRoom(b.room, kLockdownTime);  // BOMB_LOCK: "Can target your own ship"
             pushEvent(Event::HullHit, b.side, b.room, gx, gy, b.bp);
         }
         ownBombs_.erase(ownBombs_.begin() + long(i));

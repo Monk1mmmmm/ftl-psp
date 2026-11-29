@@ -119,6 +119,15 @@ public:
         int hitStreak = 0, maxHitStreak = 0;
         int bioBeamKills = 0;  // most enemy crew killed by one Anti-Bio beam shot of this side
         int crystalShards = 0; // Crystal Vengeance shards fired
+        bool shardKill = false;   // a Vengeance shard destroyed the other ship
+        uint32_t firedMask = 0;   // weapon slots (bits 0-15) / artillery guns (16-31) that fired
+        bool refired = false;     // one of them started a second volley
+        int lockTrapped = 0;      // most enemy crew in a room as our lockdown bomb sealed it
+        void volley(int slot) {
+            const uint32_t bit = 1u << (slot & 31);
+            if (firedMask & bit) refired = true;
+            firedMask |= bit;
+        }
     };
     const SideStats& stats(int side) const { return stats_[side]; }
 

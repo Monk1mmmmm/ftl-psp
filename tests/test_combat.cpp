@@ -3,6 +3,7 @@
 #include <math.h>
 #include <stdio.h>
 
+#include "core/serial.h"
 #include "game/battle.h"
 
 extern int g_fail, g_pass;
@@ -306,6 +307,21 @@ void testCombat() {
             CCHECK(g.b.system(data::SYS_ENGINES)->power == engines);
             CCHECK(engines == 8 ? g.battle.stats(1).maxHitStreak >= 5 : g.battle.stats(1).maxHitStreak == 0);
         }
+    }
+    {  // achievement counters: a second volley, crew shut in by a lockdown bomb
+        static data::WeaponBlueprint lock = weapon(data::WeaponType::Bomb, 0, 2);
+        lock.lockdown = true;
+        Fight f;
+        f.init(0);
+        for (int i = 0; i < f.b.crewCount(); ++i) f.b.crewMut(i).room = 4;
+        f.addWeapon(f.a, &lock);
+        f.a.setWeaponTarget(0, 4);
+        f.run(3.5f);
+        CCHECK(f.battle.stats(0).lockTrapped == 3);
+        CCHECK(!f.battle.stats(0).refired);
+        f.a.setWeaponTarget(0, 4);
+        f.run(3);
+        CCHECK(f.battle.stats(0).refired);
     }
     {  // beams: sp cancels layers (Federation artillery beam, sp 5)
         static data::WeaponBlueprint beam = weapon(data::WeaponType::Beam, 1, 4);
@@ -644,6 +660,15 @@ void testCombat() {
         c.a.crewMut(0).hp = 0;
         c.run(5);
         CCHECK(c.a.cloneCount() == 1);
+        {  // the queue survives a save (taken at a jump)
+            core::SaveWriter w;
+            c.a.saveState(w);
+            game::Ship c2;
+            c2.init(c.bpA, c.la);
+            core::SaveReader r(w.str());
+            static data::Blueprints noBps;
+            CCHECK(c2.loadState(r, noBps) && c2.cloneCount() == 1);
+        }
     }
     {  // battle AI vs AI is deterministic and ends
         static data::WeaponBlueprint laser = weapon(data::WeaponType::Laser, 1, 4);

@@ -689,7 +689,7 @@ int RunUi::outcomeBox(gfx::QuadBatch& qb, int cx, int y, const std::string& summ
         if (tk >= 0 && nr < 8) res[nr++] = Res{tk, atoi(part.c_str() + close + 1)};
         else lines.push_back(part);
     }
-    const int lh = body->lineHeight(), icon = kIconPx;
+    const int icon = kIconPx;
     int rowW = 0;
     char num[16];
     for (int i = 0; i < nr; ++i) {
@@ -697,9 +697,19 @@ int RunUi::outcomeBox(gfx::QuadBatch& qb, int cx, int y, const std::string& summ
         rowW += icon + 2 + body->measure(num) + (i + 1 < nr ? 8 : 0);
     }
     int w = rowW;
-    for (const std::string& l : lines) w = body->measure(l.c_str()) > w ? body->measure(l.c_str()) : w;
+    // Lines may hold an icon token mid-text ("(already owned, {SCRAP}+25)"): drawn with drawRich.
+    auto lineWidth = [&](const std::string& l) {
+        const size_t a = l.find('{'), b = l.find('}');
+        if (a == std::string::npos || b == std::string::npos || b < a) return body->measure(l.c_str());
+        return body->measure((l.substr(0, a) + l.substr(b + 1)).c_str()) + icon + 1;
+    };
+    int textH = 0;
+    for (const std::string& l : lines) {
+        w = lineWidth(l) > w ? lineWidth(l) : w;
+        textH += richPitch(*body, l.c_str());
+    }
     w += 16;
-    const int h = (nr ? icon + 2 : 0) + int(lines.size()) * lh + 8;
+    const int h = (nr ? icon + 2 : 0) + textH + 8;
     if (measureOnly || (nr == 0 && lines.empty())) return nr == 0 && lines.empty() ? 0 : h;
     const int x = cx - w / 2;
     qb.rect(x, y, w, h, rgba(255, 255, 255));
@@ -723,8 +733,8 @@ int RunUi::outcomeBox(gfx::QuadBatch& qb, int cx, int y, const std::string& summ
         ry += icon + 2;
     }
     for (const std::string& l : lines) {
-        body->draw(float(cx - body->measure(l.c_str()) / 2), float(ry), l.c_str(), rgba(235, 235, 235));
-        ry += lh;
+        drawRich(*body, float(cx - lineWidth(l) / 2), float(ry), 0, l.c_str(), rgba(235, 235, 235));
+        ry += richPitch(*body, l.c_str());
     }
     return h;
 }
@@ -809,7 +819,9 @@ void RunUi::drawStore(const game::Run& run, gfx::QuadBatch& qb, const game::Ship
         if (kind == StoreRow::Stock) {
             const game::StoreItem& it = run.store()[size_t(k)];
             snprintf(buf, sizeof buf, "%s", it.label.c_str());
-            col = it.soldOut ? rgba(110, 110, 120) : run.scrap >= it.price ? rgba(230, 230, 235) : rgba(200, 120, 110);
+            // Augments that can't be bought are greyed out (FTL wiki "Augmentations").
+            const bool blocked = it.kind == game::StoreItem::Augment && (run.augments().size() >= 3 || run.ownsUnique(it.name));
+            col = it.soldOut || blocked ? rgba(110, 110, 120) : run.scrap >= it.price ? rgba(230, 230, 235) : rgba(200, 120, 110);
             char price[24];
             snprintf(price, sizeof price, it.soldOut ? "SOLD" : "%d", it.price);
             small->draw(float(x + w - 60), float(ry + (lh - small->lineHeight()) / 2), price, col);

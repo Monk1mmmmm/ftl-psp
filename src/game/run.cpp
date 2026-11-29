@@ -19,6 +19,7 @@ constexpr float kFleetStep = 1.0f / 7.5f;  // map width per jump
 constexpr int kStartFuel = 16;  // all difficulties; starting scrap depends on difficulty
 constexpr float kOutcomeDelay = 2.8f;  // s between a fight's end and its dialog (explosion)
 constexpr int kRepairArmHull = 2;      // FTL wiki "Augmentations": hull per scrap pickup
+constexpr int kDuplicateAugScrap = 25;  // FTL wiki "Augmentations": looted non-stackable duplicate
 // Last Stand (FTL wiki "Rebel Flagship" / "The Last Stand"; docs/mechanics/flagship.md).
 constexpr int kBossCrew = 11;       // phase 1: 11 humans (not in the blueprint)
 constexpr int kFlagshipEvery = 2;   // player turns per flagship jump
@@ -976,6 +977,13 @@ void Run::giveItem(const std::string& what, char kind, std::string& summary) {
         const data::ItemInfo* a = bps_->augment(name.c_str());
         if (!a) return;
         const char* title = !a->titleId.empty() ? text_->get(a->titleId.c_str()) : a->name.c_str();
+        if (ownsUnique(name)) {  // checked before the slots: no slot is needed for the scrap
+            std::string armNote;
+            const int got = collectScrap(kDuplicateAugScrap, armNote);
+            snprintf(buf, sizeof buf, "  Augment: %s (already owned, {SCRAP}+%d)", title, got);
+            summary += buf + armNote;
+            return;
+        }
         if (player_->augments().size() < 3) {
             player_->augments().push_back(name);
             snprintf(buf, sizeof buf, "  Augment: %s", title);
@@ -985,6 +993,11 @@ void Run::giveItem(const std::string& what, char kind, std::string& summary) {
         }
     }
     summary += buf;
+}
+
+bool Run::ownsUnique(const std::string& n) const {
+    const data::ItemInfo* a = bps_->augment(n.c_str());
+    return a && !a->stackable && player_->hasAugment(n.c_str());
 }
 
 int Run::collectScrap(int amount, std::string& note) {
@@ -1769,7 +1782,10 @@ bool Run::buy(int i) {
             break;
         }
         case StoreItem::Augment:
-            if (player_->augments().size() >= 3) {
+            if (ownsUnique(it.name)) {
+                toast = "Already installed.";
+                ok = false;
+            } else if (player_->augments().size() >= 3) {
                 toast = "No free augment slot.";
                 ok = false;
             } else {

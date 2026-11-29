@@ -150,6 +150,7 @@ void AchTracker::fightStart(const Ship& player, const Ship& enemy) {
     enemyKilled_ = 0;
     cloaked_ = cloakFullHp_ = false;
     avoided_ = 0;
+    preignite_ = player.hasAugment("WEAPON_PREIGNITE");
     seen_.clear();
     seen_.reserve(32);
     for (int i = 0; i < kDroneSlots; ++i) boarderUid_[i] = boarderKills_[i] = 0;
@@ -206,6 +207,23 @@ void AchTracker::crewDeaths(const Ship& enemy) {
     }
 }
 
+// "No Escape": 4 enemy crew (or crew drones; not mind-controlled ones: wiki) shut in a room our
+// Crystal sealed. A recharge still within the lockdown time of its start means it sealed this room.
+void AchTracker::lockdowns(const Ship& ship) {
+    for (int i = 0; i < ship.crewCount(); ++i) {
+        const Crew& c = ship.crew(i);
+        if (!c.alive || c.owner != 0 || c.race != "crystal" || c.lockdownCd <= kCrystalRecharge - kCrystalLockTime ||
+            ship.roomLockdown(c.room) <= 0)
+            continue;
+        int n = 0;
+        for (int k = 0; k < ship.crewCount(); ++k) {
+            const Crew& o = ship.crew(k);
+            n += o.alive && o.owner == 1 && o.room == c.room;
+        }
+        if (n >= 4) give("ACH_CRYSTAL_LOCKDOWN");
+    }
+}
+
 void AchTracker::beamRooms(float dt, const Ship& enemy, Battle& battle) {
     fightT_ += dt;
     const data::ShipLayout& L = enemy.layout();
@@ -232,6 +250,7 @@ void AchTracker::fightTick(float dt, Run& run, const Ship& player, const Ship& e
     if (bs.teleports > 0) run.stats.teleported = true;
     if (bs.maxHitStreak >= 5) give("ACH_BAD_DODGING");
     if (bs.bioBeamKills >= 3) give("ACH_SLUG_BIO");
+    if (bs.lockTrapped >= 4) give("ACH_CRYSTAL_LOCKDOWN");
     crewDeaths(enemy);
     beamRooms(dt, enemy, battle);
     if (player.hull() < lastHull_) tookHull_ = true;
@@ -270,6 +289,9 @@ void AchTracker::fightEnd(Run& run, Battle::Result r, const Ship& player, const 
     if (home == 0 && away > 0) give("ACH_INVADE_SHIP");
     const Battle::SideStats& bs = battle.stats(0);
     if (r == R::EnemyDestroyed) {
+        // One volley: we fired, no weapon twice, the enemy's weapons never fired (drones / hazards may help).
+        if (preignite_ && bs.weaponShots > 0 && !bs.refired && battle.stats(1).weaponShots == 0) give("ACH_ONE_VOLLEY");
+        if (bs.shardKill) give("ACH_CRYSTAL_SHARD");
         if (zoltan_ && !zoltanBroken_) give("ACH_ENERGY_SHIELDS");
         if (cloaked_ && cloakFullHp_) give("ACH_STEALTH_DESTROY");
         if (bs.weaponShots == 0 && usedDroneFight_) give("ACH_ONLY_DRONES");
@@ -301,6 +323,8 @@ void AchTracker::tick(float dt, Run& run, const Ship& player, const Ship* enemy,
         crewLostFight_ = true;
     }
     lastCrew_ = crew;
+    lockdowns(player);
+    if (enemy) lockdowns(*enemy);
     const bool fight = enemy && battle && battle->active();
     if (fight) {
         if (!inFight_ && battle->result() == Battle::Result::None) fightStart(player, *enemy);

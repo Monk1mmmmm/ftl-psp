@@ -25,7 +25,7 @@ int TargetSet::hit(float px, float py) const {
 }
 
 TargetKind HybridInput::dpadKind() const {
-    return targeting_ ? TargetKind::EnemyRoom
+    return targeting_ ? (ownFocus_ ? TargetKind::Room : TargetKind::EnemyRoom)
          : dpadMode_ == DpadMode::Rooms ? TargetKind::Room
          : dpadMode_ == DpadMode::Doors ? TargetKind::Door
                                         : TargetKind::System;
@@ -102,12 +102,14 @@ void HybridInput::update(const plat::InputState& in, const TargetSet& targets, C
     if (L && (in.pressed & ~BTN_L)) lChord_ = true;
     if (in.released & BTN_L) {
         if (lDown_ && !lChord_) {
-            dpadMode_ = DpadMode((int(dpadMode_) + 1) % (systemsMode_ ? 3 : 2));
+            const bool swapShip = targeting_ && ownToggle_;
+            if (swapShip) ownFocus_ = !ownFocus_;
+            else dpadMode_ = DpadMode((int(dpadMode_) + 1) % (systemsMode_ ? 3 : 2));
             lockKind_ = TargetKind::None;
             lockId_ = -1;
             // Back onto the own ship: focus the nearest target of the new kind (not while aiming
             // at the enemy, where the D-pad stays on enemy rooms).
-            const TargetKind want = targeting_ ? TargetKind::None : dpadKind();
+            const TargetKind want = targeting_ && !swapShip ? TargetKind::None : dpadKind();
             int best = -1;
             float bd = 1e18f;
             for (int i = 0; i < targets.count; ++i) {
@@ -197,8 +199,9 @@ void HybridInput::update(const plat::InputState& in, const TargetSet& targets, C
 
     if (L && (in.pressed & BTN_SELECT)) {  // L then Select: crew power (no menu on release)
         selectChord_ = true;
-        out.push(Cmd::CrewPower, h && h->kind == TargetKind::Crew ? h->id : -1,
-                 h && h->kind == TargetKind::Room ? h->id : -1);
+        const bool enemyRoom = h && h->kind == TargetKind::EnemyRoom;
+        out.push(Cmd::CrewPower, enemyRoom ? -2 : h && h->kind == TargetKind::Crew ? h->id : -1,
+                 enemyRoom || (h && h->kind == TargetKind::Room) ? h->id : -1);
     }
     if (S) {  // Select held: system power
         // System ids = data::SystemId: shields 0, engines 1, oxygen 2, medbay 5.

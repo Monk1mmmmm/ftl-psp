@@ -79,6 +79,7 @@ sys <system> <capacity> <damage> <wantedPower> <limit>
 wpn <name> <powered>             drn <name> <powered> <deployed>
 crew <race> <owner> <hp> <tileX> <tileY> <stationRoom> <uid> <name> <female>
 tile <x> <y> <fire> <breach>     o2 <roomId> <percent>
+clone <race> <name> <female> <stationX> <stationY>   clone bay queue (dead crew waiting; finished by the jump)
 ship_end
 end                              missing => file is truncated => ignored (new run)
 ```

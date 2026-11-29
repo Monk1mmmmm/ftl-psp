@@ -58,6 +58,17 @@ public:
         targeting_ = on;
     }
     bool targeting() const { return targeting_; }
+    // Aiming a weapon that also works on our own ship (lockdown bomb): an L tap moves the D-pad
+    // between enemy rooms (default) and own rooms.
+    void setOwnToggle(bool allowed) {
+        if (!allowed && ownFocus_) {
+            ownFocus_ = false;
+            lockKind_ = TargetKind::None;
+            lockId_ = -1;
+        }
+        ownToggle_ = allowed;
+    }
+    bool ownFocus() const { return ownFocus_; }
     void setSystemsMode(bool on) {
         systemsMode_ = on;
         if (!on && dpadMode_ == DpadMode::Systems) dpadMode_ = DpadMode::Rooms;
@@ -82,6 +93,7 @@ private:
     bool lDown_ = false, lChord_ = false;
     bool systemsMode_ = false;
     bool targeting_ = false;
+    bool ownToggle_ = false, ownFocus_ = false;
     float speed_ = 2.5f;
     bool triArmed_ = false;  // L+R+Triangle pressed: tap = return to stations, hold = save stations
     int triHold_ = 0;

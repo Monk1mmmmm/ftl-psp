@@ -406,9 +406,70 @@ void testRunAugments() {
     FCHECK(run.jump(start) && run.current() == start && run.fuel == fuel0 - 1);
 }
 
+// Non-stackable augments already owned: loot pays 25 scrap, the store refuses.
+void testDuplicateAugments() {
+    static data::EventDb db;
+    loadEvents(db,
+               "<FTL><event name=\"START_BEACON\"><text>s</text><store/>"
+               "<choice><text>u</text><event><text>g</text><augment name=\"A_ONE\"/></event></choice>"
+               "<choice><text>m</text><event><text>g</text><augment name=\"A_MANY\"/></event></choice>"
+               "</event><sectorDescription name=\"CIVILIAN_SECTOR\"><startEvent>START_BEACON</startEvent></sectorDescription></FTL>");
+    static data::TextDb text;
+    static data::Blueprints bps;
+    loadBlueprints(bps,
+                   "<FTL><augBlueprint name=\"A_ONE\"><cost>80</cost><stackable>false</stackable></augBlueprint>"
+                   "<augBlueprint name=\"A_MANY\"><cost>80</cost><stackable>true</stackable></augBlueprint>"
+                   "<augBlueprint name=\"A_PLAIN\"><cost>80</cost></augBlueprint></FTL>");
+    FCHECK(!bps.augment("A_ONE")->stackable && bps.augment("A_MANY")->stackable && bps.augment("A_PLAIN")->stackable);
+    data::ShipLayout L;
+    L.rooms[L.roomCount++] = data::Room{0, 0, 0, 2, 2};
+    data::ShipBlueprint bp;
+    bp.name = "TEST";
+    bp.health = 30;
+    bp.crewClasses = {"human"};
+    bp.crewCount = 1;
+    for (int full = 0; full < 2; ++full)
+        for (int c = 0; c < 2; ++c) {
+            game::Ship ship;
+            ship.init(bp, L, &bps);
+            ship.augments() = {"A_ONE", "A_MANY"};
+            if (full) ship.augments().push_back("A_PLAIN");
+            game::Run run;
+            run.start(bps, db, text, &ship, 3);
+            const int scrap0 = run.scrap;
+            run.choose(c);
+            if (c == 0) {  // owned, non-stackable: 25 scrap, with or without a free slot
+                FCHECK(run.scrap == scrap0 + 25 && ship.augments().size() == size_t(2 + full));
+                FCHECK(run.eventSummary().find("(already owned, {SCRAP}+25)") != std::string::npos);
+            } else {  // stackable: a second copy, or sold for half its price without a slot
+                FCHECK(ship.augments().size() == 3 && run.scrap == scrap0 + (full ? 40 : 0));
+            }
+        }
+
+    game::Ship ship;
+    ship.init(bp, L, &bps);
+    game::Run run;
+    run.start(bps, db, text, &ship, 3);
+    run.snapshot();  // add augment stock (kind 6) through the save: there is no loot table here
+    std::string blob = run.saveBlob;
+    for (size_t at = blob.find("\nlinks"); at != std::string::npos; at = blob.find("\nlinks", at + 1))
+        blob.insert(blob.find('\n', at + 1), "\nstock 6 A_ONE one 10 0\nstock 6 A_MANY many 10 0");
+    FCHECK(run.restore(blob, bps, db, text, &ship));
+    ship.augments() = {"A_ONE", "A_MANY"};
+    run.scrap = 100;
+    run.openStore();
+    FCHECK(run.phase() == game::Run::Phase::Store && run.store().size() == 2);
+    if (run.store().size() != 2) return;
+    FCHECK(!run.buy(0) && run.toast == "Already installed." && run.scrap == 100);
+    FCHECK(run.buy(1) && run.scrap == 90 && ship.augments().size() == 3);
+    FCHECK(run.sellAugment(0) && !run.ownsUnique("A_ONE"));
+    FCHECK(run.buy(0) && ship.hasAugment("A_ONE"));
+}
+
 }  // namespace
 
 void testRunFixes() {
+    testDuplicateAugments();
     testStore();
     testRunAugments();
     static data::EventDb db;

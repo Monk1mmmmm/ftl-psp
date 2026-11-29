@@ -15,6 +15,12 @@ Implemented in `src/game/run.cpp` (map tags and selection in `src/ui/run_ui.cpp`
 | `ADV_SCANNERS` | beacons linked to any visited beacon show `SHIP` and the hazard (`ASTEROIDS`, `SUN`, `PULSAR`, `ION STORM`, `ASB`) above them; works retroactively and is lost with the augment (wiki). `SHIP` = the arrival event loads a ship (hostile or not); ships and hazards from later choices are not shown (wiki). Not on visited (ship) or overtaken beacons; showing `ASB`, and `<reveal_map/>` not adding these tags, are UNVERIFIED |
 | `STASIS_POD` | no code: given by `<augment>` (dense asteroid distress call), opens the `req="STASIS_POD"` choice in `ZOLTAN_CREW_STUDY`, which removes it and gives a Crystal crew member |
 
+Duplicates (`<stackable>false</stackable>`; every augment in the data has the tag, a missing one counts as
+stackable, UNVERIFIED): looting one you already own gives 25 scrap whatever its cost, with or without a free
+slot (FTL wiki "Augmentations"); `SCRAP_COLLECTOR` / `REPAIR_ARM` apply to it like any pickup (UNVERIFIED).
+Stores still list it, greyed out, and refuse the purchase; augments are also greyed out with all 3 slots full
+(wiki). Random augment rewards can roll an owned one (the wiki describes no re-roll).
+
 ## Combat / ship augments
 
 Implemented in `src/game/ship_state.cpp` and `src/game/battle.cpp`. Numbers are the augBlueprint `<value>`,

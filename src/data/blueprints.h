@@ -73,6 +73,7 @@ struct ItemInfo {
     int maxPower = 0;              // systems: upgrade cap
     float value = 0;               // augments: <value> (chance / multiplier, per augment)
     bool hasValue = false;
+    bool stackable = true;         // augments: <stackable> (every augment in the data has it)
     std::vector<int> upgradeCost;  // systems: [0] = cost to reach level 2, ...
 };
 

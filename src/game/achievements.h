@@ -26,6 +26,8 @@ public:
     // Every frame while a run is active, before the battle's events are cleared. `enemy` /
     // `battle` are null when no enemy ship is loaded; enemyBp is the enemy blueprint name.
     void tick(float dt, Run& run, const Ship& player, const Ship* enemy, Battle* battle, const std::string& enemyBp);
+    // After tick(): the player currently sees every enemy room with no working sensors (main.cpp owns vision).
+    void seesWholeEnemyBlind() { give("ACH_SLUG_VISION"); }
 
 private:
     void give(const char* id);
@@ -34,6 +36,7 @@ private:
     void fightStart(const Ship& player, const Ship& enemy);
     void fightTick(float dt, Run& run, const Ship& player, const Ship& enemy, Battle& battle);
     void crewDeaths(const Ship& enemy);
+    void lockdowns(const Ship& ship);
     void beamRooms(float dt, const Ship& enemy, Battle& battle);
     void fightEnd(Run& run, Battle::Result r, const Ship& player, const Ship& enemy, const Battle& battle,
                   const std::string& enemyBp);
@@ -47,6 +50,7 @@ private:
     bool inFight_ = false;
     bool zoltan_ = false, zoltanBroken_ = false, tookHull_ = false, crewLostFight_ = false, enemyDefDrone_ = false;
     bool usedDroneFight_ = false;
+    bool preignite_ = false;  // Weapon Pre-Igniter fitted when the fight started
     int lastHull_ = 0, enemyCrew_ = 0, enemyKilled_ = 0;
     bool cloaked_ = false, cloakFullHp_ = false;
     int avoided_ = 0;

@@ -53,15 +53,15 @@ Detected (checks every frame or every 0.25 s; "fight" = from enemy load to its r
 | Rock: Ancestry | being in sector `CRYSTAL_HOME` |
 | Slug: Disintegration Ray | one `BEAM_BIO` shot kills 3 enemy crew (crew drones excluded and the wiki's own-boarders exploit not copied, UNVERIFIED) |
 | Lanius: Advanced Mastery | hacking pulse, mind control and battery active at the same moment (wiki: an attached drone is not enough) |
+| They never saw it coming | Pre-Igniter fitted at fight start; enemy destroyed; we fired, no weapon / artillery gun started a second volley (wiki: "no weapon can be fired twice"); no enemy weapon or artillery shot. Drones and asteroids may help (wiki); enemy drone shots not counted as "a shot" (UNVERIFIED) |
+| Crystal: Sweet Revenge | a Vengeance shard does the destroying hit (wiki). The wiki's "shard causes an accepted surrender" case is not counted |
+| Crystal: No Escape | 4 enemy crew / crew drones, not mind-controlled (wiki), in one room on either ship sealed by our Crystal's power (checked while it holds) or our lockdown bomb (counted as it lands) |
+| Slug: We're in Position! | in a fight, player sensor level 0 (none, unpowered, destroyed, hacked, nebula) and every enemy room visible through own crew / Slug adjacency; telepathy's lifeform dots alone don't count (UNVERIFIED) |
 
 Not detected yet:
 
 | Achievement | Blocked by |
 |---|---|
-| They never saw it coming | Weapon Pre-Igniter augment has no effect yet |
-| Crystal: Sweet Revenge | Crystal Vengeance augment (`CRYSTAL_SHARDS`) not implemented |
-| Crystal: No Escape | no lockdown (Crystal power, Lockdown Bomb effect) |
-| Slug: We're in Position! | no Slug telepathy |
 | Lanius: They Should Really Have Spacesuits | commented out in `achievements.xml`: cut from the game, never loaded |
 
 Ship-specific achievements only count with that ship family (any layout).

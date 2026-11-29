@@ -49,8 +49,8 @@ Implementation: `src/game/ship_state.cpp`.
 | AI | any AI-side Crystal (home or boarding) with 2+ hostiles in its room, if not already sealed (our choice) |
 | Controls | L + Select (docs/controls.md); readiness shown in the hint bar |
 
-Not implemented: breaking the coating, blocked manual door control, door health reset; ordering our own
-boarders (so no player lockdown on the enemy ship); recharge is not stored in save files.
+Not implemented: breaking the coating, blocked manual door control, door health reset; ordering our
+own boarders (they can still use lockdown: L + Select on their room); recharge is not stored in save files.
 
 ### Slug telepathy
 

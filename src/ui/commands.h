@@ -32,7 +32,8 @@ enum class Cmd : uint8_t {
     Battery,
     RoomAction,       // a = room id: move selected crew there, or select (cycle) crew in it
     SaveStations,     // current crew positions become their stations
-    CrewPower,        // Crystal lockdown: selected crew, else a = crew index / b = room id (-1 none)
+    CrewPower,        // Crystal lockdown: selected crew, else a = crew index / b = room id (-1 none);
+                      // a = -2: b = enemy room id (our boarders there)
 };
 
 struct Command {

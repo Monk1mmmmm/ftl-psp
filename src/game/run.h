@@ -156,6 +156,8 @@ public:
     // ---- Store ----
     const std::vector<StoreItem>& store() const { return store_; }
     bool buy(int i);
+    // A non-stackable augment the ship already has: can't be bought, and looting it pays scrap.
+    bool ownsUnique(const std::string& augment) const;
     void leaveStore();
     // Selling, at the store only: half the blueprint cost.
     bool sellWeapon(int i);   // player weapon slot i

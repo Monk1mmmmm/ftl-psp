@@ -21,7 +21,7 @@ Implementation: `src/ui/hybrid_input.cpp` → `ui::Cmd` commands (game logic nev
 | L + ✕ ○ □ △ | Select crew 1–4 |
 | L + ↑ → ↓ ← | Select crew 5–8 |
 | L + Start | Select all crew |
-| L + Select | Crystal lockdown: selected Crystals, else the Crystal under the cursor (crew or room) |
+| L + Select | Crystal lockdown: selected Crystals, else the Crystal under the cursor (crew or room). Cursor on an enemy room (nub): your Crystal boarder in that room |
 
 ## R held — weapons & drones
 | Button | Action |
@@ -45,6 +45,8 @@ Implementation: `src/ui/hybrid_input.cpp` → `ui::Cmd` commands (game logic nev
 | Start | Battery |
 
 Aiming (any of the above) puts the cursor in enemy-room mode: D-pad jumps between enemy rooms, ○ cancels.
+A lockdown bomb can also seal your own rooms: while aiming it, tap L to move the D-pad between enemy and
+own rooms (✕ sets the target on either).
 
 ## Select held — system power
 | Button | Action |

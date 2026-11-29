@@ -803,8 +803,10 @@ struct ShipViewer {
         const int oy = (a.y + a.h < b.y + b.h ? a.y + a.h : b.y + b.h) - (a.y > b.y ? a.y : b.y);
         return (ox == 0 && oy > 0) || (oy == 0 && ox > 0);
     }
-    // A living Slug of ours, on either ship, senses enemy lifeforms on both.
-    bool slugSense() const {
+    // A living Slug of ours (either ship) or the Lifeform Scanner shows enemy lifeforms on both
+    // ships, whatever the sensors do (nebula, hacked, destroyed). Not drones.
+    bool lifeSense() const {
+        if (sim.hasAugment("LIFE_SCANNER")) return true;
         for (int k = 0; k < (enemyOk ? 2 : 1); ++k) {
             const game::Ship& sh = k ? enemy : sim;
             for (int c = 0; c < sh.crewCount(); ++c)
@@ -812,13 +814,20 @@ struct ShipViewer {
         }
         return false;
     }
+    // A cloaked enemy hides from it unless we have crew aboard (wiki "Systems", Cloaking).
+    bool enemyLifeSense() const {
+        if (!lifeSense()) return false;
+        if (!enemy.cloaked()) return true;
+        for (int c = 0; c < enemy.crewCount(); ++c)
+            if (enemy.crew(c).alive && enemy.crew(c).owner == 0) return true;
+        return false;
+    }
     std::vector<char> visTmp;
     void updateVision() {
         static const std::vector<char> kAll;
         const int lvl = sensorLevel();
-        const bool sense = slugSense();
-        ship.setLifeforms(sense);
-        enemyView.setLifeforms(sense);
+        ship.setLifeforms(lifeSense());
+        enemyView.setLifeforms(enemyOk && enemyLifeSense());
         if (lvl >= 1) ship.setHiddenRooms(kAll);
         else {
             hiddenRooms(sim, visTmp);
@@ -1067,7 +1076,7 @@ struct ShipViewer {
     void mindAt(int onShip, int room) {
         aim = Aim::None;
         targeting = -1;
-        if (onShip == 1 && sensorLevel() < 2 && !slugSense()) {  // needs sight of the room (own crew there counts)
+        if (onShip == 1 && sensorLevel() < 2 && !enemyLifeSense()) {  // needs sight of the room (own crew there counts)
             bool seen = false;
             for (int i = 0; i < enemy.crewCount(); ++i) seen |= enemy.crew(i).alive && enemy.crew(i).owner == 0 && enemy.crew(i).room == room;
             if (!seen) {
@@ -1085,8 +1094,28 @@ struct ShipViewer {
         }
     }
 
-    // Crystal lockdown: all selected Crystals, else the one under the cursor (crew or room).
+    // Our Crystal boarder in an enemy room (a ready one if any), -1 none. Boarders can't be selected.
+    int crystalBoarder(int room) const {
+        int pick = -1;
+        for (int i = 0; enemyOk && i < enemy.crewCount(); ++i) {
+            const game::Crew& c = enemy.crew(i);
+            if (!c.alive || c.owner != 0 || c.mind || c.race != "crystal" || c.room != room) continue;
+            if (pick < 0 || c.lockdownCd < enemy.crew(pick).lockdownCd) pick = i;
+        }
+        return pick;
+    }
+
+    // Crystal lockdown: on an enemy room, our boarder there; else all selected Crystals, else the
+    // one under the cursor (crew or room).
     void crewPower(int hoverCrew, int hoverRoom) {
+        if (hoverCrew == -2) {
+            const int b = crystalBoarder(hoverRoom);
+            if (b >= 0) {
+                say(enemy.crystalLockdown(b) ? text.get("button_lockdown") : "Not Ready: Lockdown power charging");
+                return;
+            }
+            hoverCrew = hoverRoom = -1;  // nobody of ours there: the selected crew still can
+        }
         bool anySel = false;
         for (int i = 0; i < sim.crewCount(); ++i) anySel |= ship.selected(i) && orderable(i) && sim.crew(i).race == "crystal";
         int found = 0, fired = 0;
@@ -1099,6 +1128,11 @@ struct ShipViewer {
         }
         if (fired) say(text.get("button_lockdown"));
         else say(found ? "Not Ready: Lockdown power charging" : "Select a Crystal crew member");
+    }
+
+    bool aimingLockdown() const {
+        return aim == Aim::Weapon && targeting >= 0 && targeting < int(sim.weapons().size()) &&
+               sim.weapons()[size_t(targeting)].bp->lockdown;
     }
 
     void apply(const ui::Command& c) {
@@ -1264,8 +1298,9 @@ struct ShipViewer {
                     mindAt(0, c.a);
                     break;
                 }
-                if (aim == Aim::Weapon && targeting >= 0 && sim.weapons()[size_t(targeting)].bp->support()) {
-                    sim.setWeaponTarget(targeting, c.a, -1, true);  // heal / repair bomb on our own room
+                if (aim == Aim::Weapon && targeting >= 0 &&
+                    (sim.weapons()[size_t(targeting)].bp->support() || sim.weapons()[size_t(targeting)].bp->lockdown)) {
+                    sim.setWeaponTarget(targeting, c.a, -1, true);  // heal / repair / lockdown bomb on our own room
                     aim = Aim::None;
                     targeting = -1;
                     break;
@@ -1367,6 +1402,7 @@ struct ShipViewer {
         const bool ownAim = aim == Aim::Weapon && targeting >= 0 && targeting < int(sim.weapons().size()) &&
                             sim.weapons()[size_t(targeting)].bp->support();
         input.setTargeting(aim != Aim::None && !ownAim);
+        input.setOwnToggle(aimingLockdown());  // lockdown bomb: either ship, L tap switches the D-pad
         if (runMode && events) {
             if (!runStarted || runUi.wantNewRun) startRun();
             {  // checkpoints: back on the map, ship-screen changes, jumps (Run::snapshot)
@@ -1666,8 +1702,15 @@ struct ShipViewer {
     // Every frame of a run: achievements, unlocks, their toasts, profile writes.
     void metaTick(float dt) {
         if (!runMode || !run.active() || !ok) return;
-        if (!run.devSkipped)  // a run skipped to sector 8 earns nothing
+        if (!run.devSkipped) {  // a run skipped to sector 8 earns nothing
             ach.tick(dt, run, sim, enemyOk ? &enemy : nullptr, enemyOk ? &battle : nullptr, enemyBp.name);
+            if (enemyOk && battle.active() && battle.result() == game::Battle::Result::None && sensorLevel() == 0) {
+                hiddenRooms(enemy, visTmp);
+                bool all = !visTmp.empty();
+                for (char hidden : visTmp) all &= !hidden;
+                if (all) ach.seesWholeEnemyBlind();
+            }
+        }
         if (!profile.notes.empty() && toastT <= 0.3f) {
             const game::Profile::Note nt = profile.notes.front();
             profile.notes.erase(profile.notes.begin());
@@ -2014,8 +2057,18 @@ struct ShipViewer {
             for (int i = 0; i < sim.crewCount(); ++i)  // selected Crystal first, else the first one
                 if (orderable(i) && sim.crew(i).race == "crystal" && (!lk[0] || ship.selected(i)))
                     lockdownText(sim.crew(i), lk, sizeof lk);
+            const int hv = input.hovered();  // cursor on our boarder's room: show that one
+            if (hv >= 0 && hv < targets.count && targets.items[hv].kind == ui::TargetKind::EnemyRoom) {
+                const int b = crystalBoarder(targets.items[hv].id);
+                if (b >= 0) lockdownText(enemy.crew(b), lk, sizeof lk);
+            }
             snprintf(out, n, "{X}{O}{SQ}{TRI} Crew 1-4  {DPAD} Crew 5-8\n{START} All crew  %s%s  Tap {L}: D-pad mode",
                      lk[0] ? "{SELECT} " : "", lk);
+            return;
+        }
+        if (aimingLockdown()) {
+            const bool own = input.ownFocus();
+            snprintf(out, n, "{X} Lock room (either ship)  {L} D-pad: %s  {O} Cancel", own ? "enemy ship" : "own ship");
             return;
         }
         switch (aim) {
@@ -2063,8 +2116,17 @@ struct ShipViewer {
                 else if (t.sysId >= 0) snprintf(out, n, "{X} Select crew in room  {TRI}{SQ} Power +/-%s", tail);
                 else snprintf(out, n, "{X} Select crew in room  {DPAD} %s%s", mode, tail);
                 return;
-            default: snprintf(out, n, "%s", tail + 2); return;
+            case ui::TargetKind::EnemyRoom: {
+                const int b = crystalBoarder(t.id);
+                if (b < 0) break;
+                char lk[48];
+                lockdownText(enemy.crew(b), lk, sizeof lk);
+                snprintf(out, n, "{L}+{SELECT} %s%s", lk, tail);
+                return;
+            }
+            default: break;
         }
+        snprintf(out, n, "%s", tail + 2);
     }
 
     void drawMenu() {
@@ -2143,6 +2205,7 @@ struct ShipViewer {
             "{L}+{X}{O}{SQ}{TRI} Select crew 1-4",
             "{L}+{DPAD} Select crew 5-8     {L}+{START} Select all",
             "{L}+{SELECT} Crystal lockdown (selected / hovered)",
+            "    Lockdown bomb aim: {L} (tap) D-pad own / enemy ship",
             "#WEAPONS (HOLD {R})",
             "{R}+{X}{O}{SQ}{TRI} Weapon 1-4",
             "{R}+{UP}{RIGHT}{DOWN} Drone 1-3     {R}+{LEFT} Autofire",

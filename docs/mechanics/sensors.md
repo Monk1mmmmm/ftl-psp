@@ -27,12 +27,16 @@ Source: public FTL wiki, "Sensors" page.
   UNVERIFIED: exactly which details the original still shows in a dark room.
 - Nebula beacons: sensors count as 0 for the player (both ships). UNVERIFIED that the own ship
   goes dark in a nebula in the original; it is the usual description ("sensors don't work").
-- Mind control sight uses the same effective level (2+, or own crew in the room, or Slug telepathy).
+- Mind control sight uses the same effective level (2+, or own crew in the room, or Slug / Lifeform Scanner detection).
 - Slug telepathy (wiki "Slugs"), independent of sensors, nebulas and hacking:
   - A living Slug of ours reveals its room and every room sharing a tile edge with it, door or not,
     on whichever ship it is on. (An older wiki revision says only rooms connected by a door.)
   - While we have a living Slug on either ship, enemy lifeforms show in dark rooms on both ships.
     Drones are not detected. Drawn as normal crew sprites (UNVERIFIED: the original's look).
+- Lifeform Scanner (`LIFE_SCANNER`; wiki "Augmentations": "functions exactly like the slugs' ability
+  to sense live crew"): the lifeform part only, no room interiors. Works in nebulas and with sensors
+  down or hacked. Neither it nor a Slug sees into a cloaked enemy unless we have crew aboard (wiki
+  "Systems", Cloaking).
 - Not implemented: level 4 ion cooldown timers and repair/sabotage progress on the enemy; the
   level-4 view of a single hacked enemy system; enemy crew name/HP tooltips; the "jammed sensors" event.
 - Event `<status target="enemy">` limits (e.g. enemy engines limit 0) are applied when the
