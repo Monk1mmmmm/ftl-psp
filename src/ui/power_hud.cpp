@@ -15,18 +15,23 @@ constexpr int kIconTex = 32, kIconPad = 6, kIcon = 20;
 constexpr int kColW = 21;
 constexpr int kBarW = 16, kBarH = 3, kBarGap = 1;
 constexpr int kReactorX = 4;
+constexpr int kRightEdge = 266;  // the weapon bar starts at 268
 }  // namespace
 
 void PowerHud::layout(const game::Ship& ship) {
     count_ = 0;
     int x = kReactorX + 16;
+    // Many systems: columns move closer (icons stay 1:1) so the last one clears the weapon bar.
+    const int n = int(ship.systems().size());
+    int colW = kColW;
+    if (n > 1 && x + (n - 1) * colW + 6 + kIcon > kRightEdge) colW = (kRightEdge - x - 6 - kIcon) / (n - 1);
     // Main systems first, then subsystems after a gap (like PC).
     for (int pass = 0; pass < 2; ++pass) {
         if (pass == 1) x += 6;
         for (const game::SystemState& s : ship.systems()) {
             if (s.subsystem != (pass == 1)) continue;
             cols_[count_++] = Col{s.id, x};
-            x += kColW;
+            x += colW;
         }
     }
     top_ = kBaseY - kIcon - 12 * (kBarH + kBarGap);

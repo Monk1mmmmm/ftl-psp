@@ -527,10 +527,10 @@ void testCombat() {
         };
         CCHECK(walkTime(1, true, false) < 3);   // level 1: boarders walk through
         const float t2 = walkTime(2, true, false);
-        CCHECK(t2 > 6 && t2 < 10);              // level 2: break the door first (6 s)
+        CCHECK(t2 > 8 && t2 < 12);              // level 2: break the door first (8 s)
         CCHECK(walkTime(2, false, false) < 3);  // our crew: doors open for them
         const float th = walkTime(2, false, true);
-        CCHECK(th > 10 && th < 14);             // hacked: our crew break a level 3 door (10 s)
+        CCHECK(th > 12 && th < 16);             // hacked: our crew break a level 3 door (12 s)
         Fight g;
         g.init(0);
         data::ShipSystemDef dd;
@@ -669,6 +669,30 @@ void testCombat() {
             static data::Blueprints noBps;
             CCHECK(c2.loadState(r, noBps) && c2.cloneCount() == 1);
         }
+    }
+    {  // internal repair drone walks from the drone bay first; DRONE_SPEED gets there sooner
+        static data::DroneBlueprint rep;
+        rep.name = "R";
+        rep.kind = data::DroneType::Repair;
+        auto firstFix = [](bool fast) {
+            Fight f;
+            f.init(0);
+            game::DroneState ds;
+            ds.bp = &rep;
+            f.a.dronesMut().push_back(ds);
+            if (fast) f.a.augments().push_back("DRONE_SPEED");
+            // keep crew away from the weapons room (room 1); drone bay is room 4
+            for (int i = 0; i < f.a.crewCount(); ++i) f.a.crewMut(i).alive = false;
+            f.a.systemMut(data::SYS_WEAPONS)->damage = 1;
+            f.a.setDronePowered(0, true);
+            for (int t = 0; t < 600; ++t) {
+                f.a.tick(1.0f / 60);
+                if (f.a.system(data::SYS_WEAPONS)->repairProgress > 0) return t;
+            }
+            return 9999;
+        };
+        const int slow = firstFix(false), fast = firstFix(true);
+        CCHECK(slow > 30 && slow < 600 && fast < slow);
     }
     {  // battle AI vs AI is deterministic and ends
         static data::WeaponBlueprint laser = weapon(data::WeaponType::Laser, 1, 4);

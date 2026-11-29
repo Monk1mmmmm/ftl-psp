@@ -19,11 +19,11 @@ community-documented behaviour; tune against the PC game.
 | Fire → crew | −5 hp/s on a burning tile (rock immune) |
 | Crew jobs (auto, own room) | fire first (−30 strength/s × fireMul), breach (−20/s × repairMul, breach = 100), system repair (0.18 bars/s × repairMul) |
 | After a job | crew walks back to its assigned tile |
-| Medbay | +6.4 hp/s per powered bar for crew in the medbay room |
+| Medbay | 6.4 / 9.6 / 19.2 hp/s at power 1 / 2 / 3 for crew in the room; hacked: 13 hp/s damage (wiki "Medbay", ftl.fandom.com (web.archive.org copy)) |
 | Damage | removes power above (capacity − damage) |
 
 Races (UNVERIFIED): engi repair ×2; mantis repair ×0.5, move ×1.2; rock 150 hp, fire immune, move ×0.5;
-crystal 125 hp, move ×0.8, suffocation damage ×0.5; zoltan ("energy") 70 hp, powers its room (docs/mechanics/crew.md); lanius ("anaerobic") no O2 needed, drains room O2.
+crystal 125 hp, move ×0.8, suffocation damage ×0.5 (verified: wiki "Crystal"); zoltan ("energy") 70 hp, powers its room (docs/mechanics/crew.md); lanius ("anaerobic") no O2 needed, drains room O2.
 
 ## Beacon hazards in fights (M6, `Battle::tickEnvironment`, ALL UNVERIFIED)
 

@@ -44,23 +44,23 @@ stack. **All UNVERIFIED** except where the wiki is cited.
 | `FTL_JAMMER` | the other ship's FTL charges 2 [2] times slower; set in `Battle::start`, works either way round |
 | `BATTERY_BOOSTER` | battery recharge time halved (no value read) |
 | `O2_MASKS` | own crew take (1 − 0.5 [0.5]) × suffocation damage |
-| `NANO_MEDBAY` | own crew (not drones) outside a powered medbay heal at the level-1 medbay rate × 0.25 [0.25] |
-| `SLUG_GEL` | every breach repairs itself at 0.25 [0.25] of one crewman's rate |
-| `FIRE_EXTINGUISHERS` | every burning tile is fought at one crewman's rate (no value read) |
+| `NANO_MEDBAY` | own crew (not drones) outside a powered medbay heal at the level-1 medbay rate × 0.25 [0.25] = 1.6 hp/s (wiki "Augmentations", "Medbay") |
+| `SLUG_GEL` | every breach repairs itself at 1 − 0.25 [0.25] = 75 % of one crewman's rate (wiki "Augmentations"; reading the XML value as the slowdown is our inference) |
+| `FIRE_EXTINGUISHERS` | every burning tile is fought at a Crystal crewman's rate, 83 % (wiki "Augmentations", "Crystal"; no value read) |
 | `CREW_STIMS` | own crew move speed ×(1 + 0.25 [0.25]) |
 | `EXPLOSIVE_REPLICATOR` | 0.5 [0.5] chance a missile weapon's shot costs no missile; still needs the missiles in stock |
 | `DEFENSE_SCRAMBLER` | the other side's defense drones (anti-drone too) do nothing (no value) |
 | `HACKING_STUN` | a hack pulse stuns everyone in the room (not drones) for the pulse duration (no value) |
 | `TELEPORT_HEAL` | teleported crew are fully healed, on send and on recall (no value read) |
 | `BACKUP_DNA` | an unpowered or hacked clone bay doesn't erase queued clones (no value) |
-| `WEAPON_PREIGNITE` | powered weapons start each fight charged; charge weapons with all volleys stored (no value) |
+| `WEAPON_PREIGNITE` | powered weapons start each fight charged; charge weapons with 1 stored shot (wiki) (no value) |
 | `DRONE_RECOVERY` | a jump refunds the drone part of every deployed drone (docs/mechanics/combat.md, Drones) (no value) |
-| `CRYSTAL_SHARDS` | per weapon hit or beam room that damages the hull, 0.1 [0.1] chance to fire a shard at a random enemy room: 1 damage, sp 10, can't be dodged (wiki), defense drones can shoot it; damage UNVERIFIED |
-| `CLOAK_FIRE` | each non-beam weapon volley fired while cloaked costs 2 s of cloak (`kCloakFirePenalty`; wiki "Cloaking", amount UNVERIFIED); Stealth Weapons removes it. `<value>` unused |
-| `DRONE_SPEED` | no effect: internal drones move instantly in this engine |
+| `CRYSTAL_SHARDS` | per weapon hit or beam room that damages the hull, 0.1 [0.1] chance to fire a shard at a random enemy room: 1 damage, sp 10, can't be dodged (wiki), defense drones can shoot it; damage 1 (wiki "Augmentations", ftl.fandom.com (web.archive.org copy); also 10 % breach) |
+| `CLOAK_FIRE` | removes the cloak-fire penalty: 1 s per cloak power level per non-beam weapon fired = 20 % of a full cloak (`kCloakFirePenalty`; wiki "Cloaking"; docs/mechanics/combat.md). `<value>` unused |
+| `DRONE_SPEED` | internal repair / anti-personnel drones walk to their target room at crew walking speed (from the drone bay or their last room; UNVERIFIED speed, no `<speed>` in their blueprints) — ×(1 + value 0.25) with the augment |
 | `ENERGY_SHIELD` | docs/mechanics/combat.md, Defenses |
-| `ZOLTAN_BYPASS` | docs/mechanics/combat.md, Mind control. Only mind control reads it; teleporting is still blocked by a Zoltan shield (`teleportSend`) |
-| `LIFE_SCANNER` | not yet (UI) |
+| `ZOLTAN_BYPASS` | crew teleport, bombs and mind control work through a Zoltan shield (docs/mechanics/combat.md, Defenses and Mind control) |
+| `LIFE_SCANNER` | docs/mechanics/sensors.md |
 
 Commented-out blueprints in `blueprints.xml` (`HULL_ARMOR`, `ADV_HULL_ARMOR`, `FLIGHT_SUITS`, `SHIP_SEALING`,
 ...) are not loaded.

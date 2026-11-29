@@ -26,9 +26,9 @@ Sources: weapon/drone/ship XML (stats), public FTL wiki / modding docs (rules), 
 | Flak (`BURST`): each real `<projectile>` (fake="false") is a piece landing uniformly within `radius` px; pieces outside rooms miss; each piece rolls evasion/shields separately | XML + wiki |
 | Chain (`<boost>` cooldown): cooldown −`amount` per volley, up to `count` volleys; reset when depowered | XML |
 | Chain (`<boost>` damage): each consecutive volley adds `amount` × boost (up to `count`) to ion for ion weapons (Chain Ion), else to damage; applies to shield ionization and the Zoltan shield too | XML + wiki |
-| Charge (`chargeLevels` > 1): stores up to N volleys. Aimed with ≥ 1 stored: fires the stored volleys now. Aimed while empty: waits for a full charge | XML, firing rule UNVERIFIED |
+| Charge (`chargeLevels` > 1): stores up to N volleys. Aimed with ≥ 1 stored: fires the stored volleys now. Aimed while empty: waits for a full charge | XML; partial charge can be fired early: wiki "Laser (Weapons)". Aimed-while-empty wait UNVERIFIED |
 | Bombs: teleport (0.8 s), no evasion roll, ignore normal shields, blocked by Zoltan shield | wiki |
-| Lockdown (`<lockdown>`, `BOMB_LOCK`): a hit seals the room for 12 s (wiki: same as the Crystal power) (docs/mechanics/crew.md); a hacking drone attached to a system seals its room too. `BOMB_LOCK` on the own ship: not implemented | XML + game tooltip, time from wiki |
+| Lockdown (`<lockdown>`, `BOMB_LOCK`): a hit seals the room for 12 s (wiki "Bomb (Weapons)", ftl.fandom.com (web.archive.org copy); same as the Crystal power) (docs/mechanics/crew.md); can also be aimed at the own ship (docs/controls.md); a hacking drone attached to a system seals its room too | XML + game tooltip, time from wiki |
 | Heal / repair bombs (bomb with `damage` ≤ 0, `ion` ≤ 0 and negative `persDamage` or `sysDamage`): aimed at a room on the own ship (green marker), land after 0.8 s, no flight | XML + wiki |
 
 Weapons depowered by system damage or ion (`WeaponState::autoOff`) re-power by themselves in slot order
@@ -42,7 +42,8 @@ ones). Weapons the player turned off stay off. UNVERIFIED.
 | Shield layers | `power / 2`; recharge 2 s per layer, ×(1 + 0.166 per layer above 2) for 3+ layer systems (wiki "Shields": 2 / 1.72 / 1.5 / 1.33 s; formula from the Multiverse wiki), manned ×1.1. The odd spare bar is only a damage buffer |
 | Evasion | engines power → 0,5,10,15,20,25,28,31,35 %; +5 manned pilot, +5 manned engines; unmanned pilot: level 1 = 0, level 2 = 50 %, level 3 = 80 % (autopilot); 0 if engines/pilot unpowered or hacked; cloak +60 |
 | Crewless (AUTO) ships count all stations as manned |
-| Zoltan shield (`ENERGY_SHIELD` aug) | 5 layers at fight start (also when the augment was gained mid-run: from the next fight), no regen (UNVERIFIED); each projectile hit or beam takes max(damage, ion) + chain boost, min 1 (heal / repair bombs: 0, UNVERIFIED); absorbs whole beams, hack/boarding drones, blocks teleporting (Zoltan Shield Bypass: crew teleport and bombs go through) |
+| Zoltan shield (`ENERGY_SHIELD` aug) | 5 layers (wiki "Zoltan Shield") at fight start (also when the augment was gained mid-run: from the next fight), no regen (UNVERIFIED); hit cost: next row; absorbs whole beams, hack/boarding drones, blocks teleporting (Zoltan Shield Bypass: crew teleport and bombs go through) |
+| Zoltan shield hit (`superShieldHit`; wiki "Zoltan Shield", ftl.fandom.com (web.archive.org copy)) | damage + chain boost; ion weapons (ion, no damage) 2 × (ion + boost); beams ×2; bombs that work out to 0 (fire, lockdown, heal / repair) take nothing; any other hit at least 1 (healing non-bombs 0). Repair Burst healing an enemy shield: not modelled |
 | Shield drone (`SHIELD`) | +1 Zoltan layer per `cooldown`, max 2 (UNVERIFIED) |
 
 ## Projectile paths
@@ -71,25 +72,30 @@ Drone power comes from the drones system like weapons.
 `BOSS_DEFENSE_2` (no `<target>`, `<level>2</level>`) is parsed as a Defense Mk II that also shoots lasers
 (`parseDrone`, UNVERIFIED).
 A drone shot down while still powered is rebuilt and relaunched after 10 s for 1 drone part (boarding
-drones excluded; timing UNVERIFIED).
+drones excluded; 10 s and 1 part: wiki "Drone Control", ftl.fandom.com web.archive.org copy; the boarding-drone
+exclusion is UNVERIFIED).
 
 | Type | Behaviour (UNVERIFIED rates) |
 |---|---|
 | COMBAT | orbits enemy, fires its `weaponBlueprint` every `30 / speed` s (speed 15 → 2 s) at AI-picked rooms |
 | DEFENSE | shoots one incoming projectile per `cooldown`: target MISSILES = missiles, `drone_targetable` weapons, hacking & boarding drones; LASERS also lasers/flak (50 % hit); DRONES (anti-drone) destroys enemy Combat, Defense and Shield drones, one per shot |
 | SHIP_REPAIR | +1 hull per 3 s, 5 hull then used up |
-| REPAIR (internal) | repairs damaged systems at 2× crew rate (no pathing yet, marker in room) |
-| BATTLE (internal) | 9 hp/s to intruders in its room |
+| REPAIR (internal) | walks to a damaged system's room, then repairs it at 2× crew rate |
+| BATTLE (internal, anti-personnel) | walks to a room with intruders, then 9 hp/s to them |
 | BOARDER | launched (2 s) at a random system room, breaches it, then acts as a 150 hp fire-immune intruder (1.2× melee); lost when killed or depowered |
-| BOARDER (`BOARDER_ION`) | lands as race `drone_boarder_ion`: 150 hp, never fights crew (defenders can kill it). Adds 1 ion bar every 3 s (`kIonIntruder`) to the system in its room, defenders or not. Once that system is fully ionized it walks to the nearest system that isn't; with nowhere to go it stays and refreshes the ion. UNVERIFIED |
+| BOARDER (`BOARDER_ION`) | lands as race `drone_boarder_ion`: 150 hp, never fights crew (defenders can kill it). Adds 1 ion bar every 3 s (`kIonIntruder`) to the system in its room, defenders or not. Once that system is fully ionized it walks to the nearest system that isn't; with nowhere to go it stays and refreshes the ion. Rate matches the wiki "Drone Control" average (3 ion per 8.2–10 s pulse); the original pulses in bursts, stuns enemy crew 6 s and then moves (not modelled). Walking rules UNVERIFIED |
+
+Repair and anti-personnel drones walk at crew walking speed from the drone bay (or their last room), distance
+measured room centre to room centre along x + y (no path through doors); Drone Reactor Booster +25 %
+(`Ship::droneArrive`; speed UNVERIFIED).
 
 ## Hacking (AE)
 
 Launch: needs a powered hacking system and one drone part; the drone flies 2.5 s and attaches to the
 chosen system room (defense drones can shoot it, Zoltan shield bounces it). Pulse: when the hacking system
-is charged (15 s, UNVERIFIED) the attached system is hacked for 4 / 7 / 10 s by hacking level.
-Effects while hacked: shields drain 1 layer/s and don't recharge; engines/pilot → 0 evasion; weapons lose
-charge; oxygen drains; medbay hurts; drones idle; cloak/teleporter/hacking can't activate (cloak ends).
+is charged (20 s, wiki "Hacking", ftl.fandom.com (web.archive.org copy)) the attached system is hacked for 4 / 7 / 10 s by hacking level.
+Effects while hacked: shields drain 1 layer per 2 s (wiki "Hacking") and don't recharge; engines/pilot → 0 evasion; weapons lose
+charge; oxygen drains; medbay hurts (13 hp/s, wiki "Medbay"); drones idle; cloak/teleporter/hacking can't activate (cloak ends).
 
 ## Boarding (teleporter)
 
@@ -103,6 +109,8 @@ Medbay heals only own crew.
 ## Cloak / battery (UNVERIFIED)
 
 Cloak: 5 s per cloaking level, +60 evasion, enemy weapons stop charging, recharge 20 s. Hacking/ion ends it.
+Firing a non-beam weapon while cloaked: each weapon fired costs 1 s per cloak power level = 20 % of a full
+cloak (wiki "Cloaking", ftl.fandom.com (web.archive.org copy)); Stealth Weapons (`CLOAK_FIRE`) removes it.
 Battery: +2 reactor per battery level for 30 s, recharge 20 s; when it ends, systems drop power from the end.
 
 ## Enemy AI
@@ -145,5 +153,5 @@ crew `amount` + up to sector/2 extra (≤ `max`). Real FTL scaling also depends 
 
 ## Not implemented yet
 
-`BOMB_LOCK` own-ship targeting, drone pathing inside ships, defense-drone
+Drone pathing through doors, defense-drone
 accuracy vs fast lasers beyond a flat roll, crew skills.

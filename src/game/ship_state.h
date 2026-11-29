@@ -162,6 +162,8 @@ struct DroneState {
     float timer = 0;        // shot / repair / recharge timer
     float angle = 0;        // orbit angle (space drones), render only
     int room = -1;          // internal drones: current room
+    int at = -1;            // internal drones: room it has reached (-1 = drone bay)
+    float travel = 0;       // internal drones: s left walking to `room`
     int uses = 0;           // hull repair drone: hull repaired so far
     float flash = 0;        // render: recent shot
     bool launched = false;  // boarder: launched toward the enemy this deployment
@@ -402,6 +404,7 @@ private:
     float cloneT_ = 0, cloneLoss_ = 0;
     void tickClones(float dt);
     void updateZoltanPower();
+    bool droneArrive(DroneState& d, float dt);
     void reviveClone();
     std::vector<SystemState> systems_;
     std::vector<DoorState> doors_;

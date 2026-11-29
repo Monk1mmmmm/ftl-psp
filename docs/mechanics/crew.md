@@ -14,18 +14,19 @@ Implementation: `src/game/ship_state.cpp`.
   sensors / doors; no crew skills.
 - Initial crew placement: pilot, engines, weapons, shields stations, then one per other room. Placeholder.
 
-## Doors (FTL wiki "Boarding", "Hacking"; times UNVERIFIED)
+## Doors (FTL wiki "Door System", "Boarding", "Hacking"; ftl.fandom.com (web.archive.org copy))
 
 | Rule | Value / behaviour |
 |---|---|
 | Blast level | door system usable level, +1 if manned; boarders must break closed doors at level 2+ |
-| Break time (one crewman, fight ×1) | level 2 / 3 / 4+: 6 / 10 / 14 s; rate = fight multiplier, floor 0.5; several crew add up |
-| Broken door | stays open 7 s, then closes at full strength |
-| Hacked door system | all doors locked; the ship's own crew must break them as level 3 blast doors; boarders pass |
+| Break time (one crewman, fight ×1) | level 2 / 3 / 4+: 8 / 12 / 18 s (wiki "Door System": 8 / 12 / 18 hits on Normal, about one attack per second; Hard 6 / 10 / 15, Easy 12 / 16 / 20); rate = fight multiplier, floor 0.5, several crew add up (UNVERIFIED) |
+| Broken door | stays open 7 s, then closes at full strength (wiki "Door System") |
+| Hacked door system | all doors locked; the ship's own crew must break them as level 3 blast doors; boarders (hacker's side) pass (wiki "Hacking") |
 | Door control | needs a usable, unhacked door system (ships without one: always allowed); UI "Door system offline" |
 
 - "Boarders" = any crew hostile to the ship.
-- Door strength by difficulty: not modelled.
+- Door strength by difficulty: not modelled (Normal values used).
+- Not modelled (wiki): door health reset on each hack pulse / lockdown; enemy ships' broken doors stay open.
 
 ## Lockdown
 
@@ -66,9 +67,9 @@ See docs/mechanics/sensors.md. Mind control immunity: `crew_slug_power_2`.
 
 ## Suffocation by race
 
-Crystal crew take 0.5× suffocation damage (factor UNVERIFIED).
+Crystal crew take 0.5× suffocation damage (FTL wiki "Crystal", ftl.fandom.com (web.archive.org copy)).
 
-## Clone bay (AE; wiki, timings UNVERIFIED)
+## Clone bay (AE; FTL wiki "Clone Bay", ftl.fandom.com (web.archive.org copy))
 
 `Ship::queueClone` / `tickClones` / `reviveClone` / `onJump`, `Battle::handOverDead`.
 
@@ -79,9 +80,9 @@ Crystal crew take 0.5× suffocation damage (factor UNVERIFIED).
 | Revived | full hp, in the clone bay's room (another room if it is full) |
 | Off or hacked | the newest queued clone is erased every 3 s (game text "OFF: Dead crew will die forever") |
 | Died on the other ship, or went down with it | cloned at home (wiki "wristband"; explosion case UNVERIFIED) |
-| Jump | the queue finishes (powered or not, UNVERIFIED); living own crew heal 8 / 16 / 25 hp by undamaged level, no power needed |
+| Jump | a working bay (powered, usable, unhacked) finishes its queue; otherwise the queue is kept (wiki: loss progress carries over). Living own crew heal 8 / 16 / 25 hp by capacity − damage − ion, no power needed; fully ionized: no heal |
 | In combat | no heal |
 | No clone bay | death is permanent; losing the system (swap to medbay) drops the queue |
 | All crew dead | still game over, whatever is queued |
 
-- No skill loss (no skills modelled). The queue is not saved. No HUD for the queue yet.
+- No skill loss (no skills modelled). The queue is saved (docs/formats/save.md). HUD: "Cloning n" with a progress bar.

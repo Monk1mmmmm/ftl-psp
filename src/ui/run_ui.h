@@ -50,6 +50,7 @@ private:
     void updateMap(game::Run& run, const plat::InputState& in);
     void drawMap(const game::Run& run, gfx::QuadBatch& qb, const game::Ship& ship) const;
     void drawEvent(const game::Run& run, gfx::QuadBatch& qb) const;
+    void drawFooter(int x, int y, int w, const char* hint, const std::string& toast) const;
     void windowFrame(gfx::QuadBatch& qb, int x, int y, int w, int h) const;
     // Outcome box centred on cx; returns its height (0 = nothing to show).
     int outcomeBox(gfx::QuadBatch& qb, int cx, int y, const std::string& summary, bool measureOnly) const;

@@ -16,7 +16,7 @@ constexpr float kHackFlight = 2.5f;
 constexpr float kBoarderFlight = 2.0f;
 constexpr float kDefenseLaserHit = 0.5f; // DEFENSE_2 chance to shoot down a laser
 constexpr float kCombatDroneInterval = 30.0f;  // s = this / drone speed (speed 15 -> 2 s)
-constexpr float kCloakFirePenalty = 2.0f;  // s of cloak lost per volley fired while cloaked
+constexpr float kCloakFirePenalty = 1.0f;  // s per cloak level lost per weapon fired while cloaked (wiki "Cloaking": 20 %)
 constexpr float kLockdownTime = 12.0f;  // s a lockdown bomb seals the room (wiki: same as the Crystal power)
 constexpr float kDroneRebuild = 10.0f;  // s before a shot-down (still powered) drone relaunches
 constexpr float kHackDuration[4] = {0, 4, 7, 10};
@@ -28,11 +28,16 @@ bool pierces(const data::WeaponBlueprint& w, int layers) {
     return w.kind == data::WeaponType::Bomb || w.sp >= layers;
 }
 
-// Points a hit takes off a Zoltan super shield: its damage, or its ion for ion weapons (+ chain
-// boost); at least 1, except support bombs (heal / repair) that do nothing to it. UNVERIFIED.
+// Points a hit takes off a Zoltan super shield (wiki "Zoltan Shield"): its damage; ion weapons
+// and beams deal double; bombs that do no damage (fire, lockdown, heal / repair) take nothing.
+// Others at least 1. Chain boost adds before doubling. (Repair Burst healing an enemy shield:
+// not modelled.)
 int superShieldHit(const data::WeaponBlueprint& w, int boost) {
-    int d = (w.damage > w.ion ? w.damage : w.ion) + boost;
+    const bool ionW = w.ion > 0 && w.damage <= 0;
+    int d = ionW ? 2 * (w.ion + boost) : w.damage + boost;
+    if (w.kind == data::WeaponType::Beam) d *= 2;
     if (d > 0) return d;
+    if (w.kind == data::WeaponType::Bomb) return 0;
     return w.persDamage < 0 || w.sysDamage < 0 ? 0 : 1;
 }
 
@@ -74,7 +79,8 @@ void Battle::start(Ship* player, Ship* enemy, uint64_t seed, const data::Bluepri
                     d.deployed = true;
                     d.timer = 0;
                     d.uses = 0;
-                    d.room = -1;
+                    d.room = d.at = -1;
+                    d.travel = 0;
                     d.angle = float(i) * 2.1f;
                 } else {
                     sh->setDronePowered(i, false);
@@ -128,10 +134,11 @@ void Battle::fireReady(int s) {
         w.volleyRoom2 = w.targetRoom2;
         w.volleyOwn = w.targetOwn;
         stats_[s].volley(i);
-        // Firing a non-beam weapon while cloaked takes ~2 s off the cloak (wiki "Cloaking");
-        // Stealth Weapons (CLOAK_FIRE) removes the penalty. UNVERIFIED amount.
+        // Firing a non-beam weapon while cloaked takes 20 % of the full cloak time off it
+        // (1 / 2 / 3 s by level, wiki "Cloaking"); Stealth Weapons (CLOAK_FIRE) removes the penalty.
         if (sh->cloaked() && w.bp->kind != data::WeaponType::Beam && !sh->hasAugment("CLOAK_FIRE"))
-            if (SystemState* cl = sh->systemMut(data::SYS_CLOAKING)) cl->active = fmaxf(0.0f, cl->active - kCloakFirePenalty);
+            if (SystemState* cl = sh->systemMut(data::SYS_CLOAKING))  // 20 % of a full cloak (5 s / level)
+                cl->active = fmaxf(0.0f, cl->active - kCloakFirePenalty * float(cl->power > 0 ? cl->power : 1));
         w.volleyBoost = w.bp->boostDamage * w.boost;
         if (w.bp->boostCount > 0 && w.boost < w.bp->boostCount) ++w.boost;
         if (!ai_[s] && !sh->autofire()) w.targetRoom = w.targetRoom2 = -1;  // manual: one volley per target
@@ -1253,7 +1260,7 @@ void Battle::tickSurge(float dt) {
 }
 
 // Crystal Vengeance: each time the ship takes hull damage, a value (10 %) chance to fire a
-// crystal shard back. Shard: 1 damage, pierces any shield, can't be dodged (wiki). UNVERIFIED damage.
+// crystal shard back. Shard: 1 damage, pierces any shield, can't be dodged (wiki). Damage 1: wiki "Augmentations".
 void Battle::crystalVengeance(int hitSide) {
     Ship* sh = side(hitSide);
     if (!sh->hasAugment("CRYSTAL_SHARDS") || !sh->augRoll("CRYSTAL_SHARDS", 0.1f)) return;

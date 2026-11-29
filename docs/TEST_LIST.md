@@ -2,6 +2,15 @@
 
 Newest first. Each item: commit, what to check. Copy `build/psp/EBOOT.PBP` (and `out/FTLPSP.PAK` when noted).
 
+## Wiki corrections: Zoltan shield, hacking, medbay, internal drones — copy EBOOT.PBP (untested on hardware)
+
+- Enemy Zoltan shield: beams and ion weapons take off twice as much; fire / lockdown / heal bombs
+  nothing.
+- Hacked shields lose a layer every 2 s; hacking is ready again after 20 s.
+- Medbay heals faster at level 3 (about 3× level 1); a hacked medbay hurts quickly.
+- Repair and anti-personnel drones take a moment to get to their room before they work (faster with
+  the Drone Reactor Booster).
+
 ## Combat / ship augments, drones lost on jump — copy EBOOT.PBP (untested on hardware)
 
 - Drones: after a jump the deployed drones are gone; at the next fight the powered ones launch again and
@@ -17,9 +26,10 @@ Newest first. Each item: commit, what to check. Copy `build/psp/EBOOT.PBP` (and 
 - Defense Scrambler: enemy defense drones never fire.
 - Hacking Stun: crew in the hacked room freeze during the pulse. Reconstructive Teleport: teleported crew
   arrive at full health. Backup DNA Bank: an unpowered clone bay keeps its waiting crew.
-- Weapon Pre-Igniter: powered weapons are ready as the fight starts.
+- Weapon Pre-Igniter: powered weapons are ready as the fight starts (charge weapons: 1 stored shot).
 - Crystal Vengeance: now and then a shard flies back when your hull is hit.
-- Firing while cloaked (not beams) shortens the cloak by 2 s; not with Stealth Weapons.
+- Firing while cloaked (not beams) shortens the cloak by 20 % of its full time per weapon; not with
+  Stealth Weapons.
 
 ## Clone bay, doors, lockdown, Zoltan power — copy EBOOT.PBP (untested on hardware)
 
@@ -27,14 +37,15 @@ Newest first. Each item: commit, what to check. Copy `build/psp/EBOOT.PBP` (and 
   12 / 9 / 7 s (level 1 / 2 / 3). Also one who dies aboard the enemy or goes down with it.
 - Unpower the clone bay (or get it hacked) with dead crew waiting: they are lost one by one, ~3 s each,
   newest first.
-- Jump: waiting clones come back; hurt crew heal 8 / 16 / 25 hp even with the bay unpowered. No
+- Jump: with a working bay the waiting clones come back; unpowered / hacked, they stay waiting. Hurt
+  crew heal 8 / 16 / 25 hp even with the bay unpowered (not when fully ionized). No
   healing in the clone bay during fights. All crew dead is still GAME OVER.
 - Boarders with your doors at level 2+ (level 1 manned counts) stop and hack at closed doors; the door
   then stays open 7 s. Higher levels hold longer.
 - Door system hacked: your crew have to break doors, boarders walk through; opening / closing says
   "Door system offline" (also with the door system destroyed).
 - Lockdown bomb hit, or a hacking drone attached to a system: nobody walks in or out of that room
-  (bomb: 10 s). There is no wall graphic yet.
+  (bomb: 12 s). Locked rooms have a light-blue coating.
 - Zoltan walking into a system room: +1 power bar without using the reactor (weapons / drones: free
   power only, you power the slot). Walking out with a full reactor drops that bar; the weapon comes
   back when power allows.

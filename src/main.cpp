@@ -2362,7 +2362,9 @@ struct ShipViewer {
         if (small) {
             static const data::SystemId kAct[] = {data::SYS_CLOAKING, data::SYS_TELEPORTER, data::SYS_HACKING, data::SYS_BATTERY};
             static const char* kNm[] = {"CLOAK", "TELE", "HACK", "BATT"};
-            int lx = ex + ew + 4, ly = ey + 2;
+            // Two columns, so even all four plus the clone queue end above the drone bar.
+            const int lx = ex + ew + 4, colW = small->measure("CLOAK READY") + 8, rowH = 11;  // 8 pt ink + 3
+            int ly = ey + 2, n = 0;
             for (int k = 0; k < 4; ++k) {
                 const game::SystemState* st = s.system(kAct[k]);
                 if (!st) continue;
@@ -2371,9 +2373,13 @@ struct ShipViewer {
                 else if (st->charge >= 1.0f && (st->power > 0 || st->subsystem)) snprintf(b2, sizeof b2, "%s READY", kNm[k]);
                 else snprintf(b2, sizeof b2, "%s %d%%", kNm[k], int(st->charge * 100));
                 if (kAct[k] == data::SYS_HACKING && battle.hackAttached(0)) snprintf(b2 + strlen(b2), sizeof b2 - strlen(b2), "*");
-                small->draw(float(lx), float(ly), b2, st->charge >= 1.0f ? rgba(120, 230, 120) : rgba(170, 175, 190));
-                ly += small->lineHeight() - 2;
+                const int cx2 = lx + (n % 2) * colW, cy2 = ly + (n / 2) * rowH;
+                ++n;
+                batch.rect(cx2 - 2, cy2 + 1, small->measure(b2) + 4, rowH, rgba(0, 0, 0, 190));
+                batch.flush();
+                small->draw(float(cx2), float(cy2), b2, st->charge >= 1.0f ? rgba(120, 230, 120) : rgba(170, 175, 190));
             }
+            ly += (n + 1) / 2 * rowH;
             // Clone bay queue: "Cloning N" + progress of the next clone (red while it can't run).
             if (s.cloneCount() > 0) {
                 const game::SystemState* cb = s.system(data::SYS_CLONEBAY);
@@ -2382,7 +2388,7 @@ struct ShipViewer {
                 char b3[24];
                 snprintf(b3, sizeof b3, "Cloning %d", s.cloneCount());
                 const int bx = lx + small->measure(b3) + 4;
-                batch.rect(lx - 2, ly, bx + 43 - lx, small->lineHeight() - 1, rgba(0, 0, 0, 190));
+                batch.rect(lx - 2, ly + 1, bx + 43 - lx, rowH, rgba(0, 0, 0, 190));
                 batch.rect(bx - 1, ly + 2, 42, 6, rgba(0, 0, 0, 220));
                 batch.rect(bx, ly + 3, 40, 4, rgba(50, 55, 60));
                 batch.rect(bx, ly + 3, int(40 * s.cloneFrac()), 4, col);
@@ -2445,7 +2451,7 @@ struct ShipViewer {
         const auto& ds = sim.drones();
         if (ds.empty() || !small || !icons) return;
         static const char* kKeys[3] = {"{UP}", "{RIGHT}", "{DOWN}"};
-        int y = 94;
+        int y = 100;  // below the activated systems / clone queue lines
         for (int i = 0; i < int(ds.size()) && i < 3; ++i) {
             const game::DroneState& d = ds[size_t(i)];
             batch.rect(4, y, 92, 12, rgba(15, 20, 28, 200));

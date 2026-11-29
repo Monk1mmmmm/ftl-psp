@@ -218,6 +218,15 @@ void RunUi::drawRename(gfx::QuadBatch& qb) const {
                     rgba(200, 205, 215));
 }
 
+// Window footer: key hints left, the toast right-aligned; a toast too long to fit beside the
+// hints replaces them until it is cleared.
+void RunUi::drawFooter(int x, int y, int w, const char* hint, const std::string& toast) const {
+    const int tw = toast.empty() ? 0 : small->measure(toast.c_str());
+    if (!tw || icons->measureRich(*small, hint) + tw + 30 <= w)
+        icons->drawRich(*small, float(x + 10), float(y), hint, rgba(200, 205, 215));
+    if (tw) small->draw(float(x + w - 10 - tw), float(y), toast.c_str(), rgba(255, 220, 120));
+}
+
 void RunUi::updateShip(game::Run& run, const plat::InputState& in) {
     using namespace plat;
     if (renameCrew_ >= 0) {
@@ -232,6 +241,7 @@ void RunUi::updateShip(game::Run& run, const plat::InputState& in) {
         shipOpen = false;
         return;
     }
+    if (in.pressed & (BTN_UP | BTN_DOWN | BTN_CROSS)) run.toast.clear();  // it may cover the hints
     if (!(in.pressed & BTN_CROSS)) return;
     const ShipRow& r = rows[sel_ < n ? sel_ : 0];
     bool ok = false;
@@ -311,9 +321,7 @@ void RunUi::drawShip(const game::Run& run, gfx::QuadBatch& qb, const game::Ship&
         if (right[0]) small->draw(float(x + w - 50), float(ry), right, col);
         ry += lh;
     }
-    icons->drawRich(*small, float(x + 10), float(y + h - 16), "{UPDOWN} Choose  {X} Upgrade / move  {O} Close",
-                    rgba(200, 205, 215));
-    if (!run.toast.empty()) small->draw(float(x + 250), float(y + h - 16), run.toast.c_str(), rgba(255, 220, 120));
+    drawFooter(x, y + h - 16, w, "{UPDOWN} Choose  {X} Upgrade / move  {O} Close", run.toast);
     if (renameCrew_ >= 0) drawRename(qb);
 }
 
@@ -377,6 +385,7 @@ void RunUi::update(game::Run& run, const plat::InputState& in) {
             if (n == 0) return;
             if (in.pressed & BTN_DOWN) sel_ = (sel_ + 1) % n;
             if (in.pressed & BTN_UP) sel_ = (sel_ + n - 1) % n;
+            if (in.pressed & (BTN_UP | BTN_DOWN | BTN_CROSS)) run.toast.clear();
             if (in.pressed & BTN_CROSS) {
                 int i;
                 const StoreRow kind = storeRow(run, ship, sel_, i);
@@ -596,6 +605,12 @@ void RunUi::drawMap(const game::Run& run, gfx::QuadBatch& qb, const game::Ship& 
         if (i == mapSel_) frame(qb, x - 5, y - 5, 11, 11, 0, rgba(90, 220, 255));
     }
     qb.flush();
+    // Labels placed so far: the tags under the beacons go first, the scan labels avoid them.
+    struct Box {
+        float x, y, w, h;
+    };
+    std::vector<Box> used;
+    const float lh = float(small->lineHeight());
     for (int i = 0; i < int(bs.size()); ++i) {
         const game::Beacon& b = bs[size_t(i)];
         float x = mx(b.x), y = my(b.y);
@@ -603,16 +618,39 @@ void RunUi::drawMap(const game::Run& run, gfx::QuadBatch& qb, const game::Ship& 
         const char* tag = i == fs ? "FLAGSHIP" : b.base ? "FED BASE" : b.exit ? "EXIT" : b.quest ? "QUEST"
                           : !k ? nullptr : b.store ? "STORE" : b.distress ? "DISTRESS" : nullptr;
         const uint32_t tc = i == fs ? rgba(255, 90, 70) : b.exit ? rgba(255, 210, 60) : rgba(120, 230, 140);
-        if (tag) small->draw(x - float(small->measure(tag)) / 2, y + 4, tag, tc);
+        if (tag) {
+            const float tw = float(small->measure(tag));
+            small->draw(x - tw / 2, y + 4, tag, tc);
+            used.push_back(Box{x - tw / 2, y + 4, tw, lh});
+        }
+    }
+    for (int i = 0; i < int(bs.size()); ++i) {
+        const float x = mx(bs[size_t(i)].x), y = my(bs[size_t(i)].y);
         // Long-Ranged Scanners, above the beacon: ship presence and hazard.
         const std::string hz = run.scanHazard(i);
         const char* hazard = hz == "asteroid" ? "ASTEROIDS" : hz == "sun" ? "SUN" : hz == "pulsar" ? "PULSAR"
                              : hz == "storm" ? "ION STORM" : hz == "PDS" ? "ASB" : "";
         std::string scan = run.scanShip(i) ? "SHIP" : "";
         if (*hazard) scan += (scan.empty() ? "" : " ") + std::string(hazard);
-        if (!scan.empty())
-            small->draw(x - float(small->measure(scan.c_str())) / 2, y - 5 - float(small->lineHeight()), scan.c_str(),
-                        rgba(255, 170, 60));
+        if (scan.empty()) continue;
+        // Above the beacon; if another label is there: right, left, or below its own tag.
+        const float sw = float(small->measure(scan.c_str()));
+        const Box at[4] = {{x - sw / 2, y - 5 - lh, sw, lh},
+                           {x + 8, y - lh / 2, sw, lh},
+                           {x - 8 - sw, y - lh / 2, sw, lh},
+                           {x - sw / 2, y + 4 + lh, sw, lh}};
+        int pick = 0;
+        for (int c = 0; c < 4; ++c) {
+            bool hit = at[c].x < 0 || at[c].x + sw > float(plat::kScreenW);
+            for (const Box& u : used)  // the ink is a little smaller than the line box
+                hit |= at[c].x < u.x + u.w && u.x < at[c].x + sw && at[c].y + 2 < u.y + u.h && u.y + 2 < at[c].y + lh;
+            if (!hit) {
+                pick = c;
+                break;
+            }
+        }
+        small->draw(floorf(at[pick].x), floorf(at[pick].y), scan.c_str(), rgba(255, 170, 60));
+        used.push_back(at[pick]);
     }
     if (warnX >= 0) {
         const char* w = "WARNING";
@@ -814,6 +852,7 @@ void RunUi::drawStore(const game::Run& run, gfx::QuadBatch& qb, const game::Ship
     for (int i = first; i < rows && i < first + visible; ++i) {
         char buf[128];
         uint32_t col;
+        bool dim = false;  // sold out / can't be bought: dim even when selected
         int k;
         const StoreRow kind = storeRow(run, ship, i, k);
         if (kind == StoreRow::Stock) {
@@ -821,7 +860,8 @@ void RunUi::drawStore(const game::Run& run, gfx::QuadBatch& qb, const game::Ship
             snprintf(buf, sizeof buf, "%s", it.label.c_str());
             // Augments that can't be bought are greyed out (FTL wiki "Augmentations").
             const bool blocked = it.kind == game::StoreItem::Augment && (run.augments().size() >= 3 || run.ownsUnique(it.name));
-            col = it.soldOut || blocked ? rgba(110, 110, 120) : run.scrap >= it.price ? rgba(230, 230, 235) : rgba(200, 120, 110);
+            dim = it.soldOut || blocked;
+            col = dim ? rgba(110, 110, 120) : run.scrap >= it.price ? rgba(230, 230, 235) : rgba(200, 120, 110);
             char price[24];
             snprintf(price, sizeof price, it.soldOut ? "SOLD" : "%d", it.price);
             small->draw(float(x + w - 60), float(ry + (lh - small->lineHeight()) / 2), price, col);
@@ -851,12 +891,11 @@ void RunUi::drawStore(const game::Run& run, gfx::QuadBatch& qb, const game::Ship
             qb.flush();
         }
         const int off = (lh - small->lineHeight()) / 2;  // plain text centred in the 17 px row
-        drawRich(*small, float(x + 12), float(strchr(buf, '{') ? ry : ry + off), 0, buf, i == sel_ ? rgba(255, 210, 60) : col);
+        drawRich(*small, float(x + 12), float(strchr(buf, '{') ? ry : ry + off), 0, buf,
+                 i != sel_ ? col : dim ? rgba(170, 150, 110) : rgba(255, 210, 60));
         ry += lh;
     }
-    icons->drawRich(*small, float(x + 10), float(y + h - 16), "{UPDOWN} Choose  {X} Buy / sell  {O} Leave store",
-                    rgba(200, 205, 215));
-    if (!run.toast.empty()) small->draw(float(x + 250), float(y + h - 16), run.toast.c_str(), rgba(255, 220, 120));
+    drawFooter(x, y + h - 16, w, "{UPDOWN} Choose  {X} Buy / sell  {O} Leave store", run.toast);
 }
 
 void RunUi::drawSectorSelect(const game::Run& run, gfx::QuadBatch& qb) const {

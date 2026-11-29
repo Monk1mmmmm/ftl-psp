@@ -14,8 +14,9 @@ constexpr float kWalkSpeed = 60.0f;
 constexpr float kDoorPassTime = 0.6f;
 // Breaking doors (FTL wiki "Boarding" / "Hacking"): boarders must break closed doors of a level 2+
 // door system; a broken door stays open 7 s. Hacked doors = level 3 blast doors against the
-// ship's own crew. Seconds for one crewman (fight x1) by blast level: UNVERIFIED.
-constexpr float kDoorBreak[5] = {0, 0, 6, 10, 14};
+// ship's own crew. Seconds for one crewman (fight x1) by blast level: wiki "Door System" hits on
+// Normal difficulty (8 / 12 / 18) at about one hit per second.
+constexpr float kDoorBreak[5] = {0, 0, 8, 12, 18};
 constexpr float kDoorBrokenTime = 7.0f;
 
 // ---- Hazard tuning. ALL UNVERIFIED approximations (docs/mechanics/hazards.md). ----
@@ -37,7 +38,8 @@ constexpr float kFireSysDamage = 0.08f;    // system bars/s per burning tile in 
 constexpr float kFightRate = 30.0f;        // fire strength/s removed per crew
 constexpr float kBreachRepair = 20.0f;     // breach points/s per crew
 constexpr float kSysRepair = 0.18f;        // bars/s per crew (one bar ~5.5 s)
-constexpr float kMedbayHealPerBar = 6.4f;  // hp/s per powered medbay bar
+constexpr float kMedbayHealPerBar = 6.4f;  // hp/s, a level-1 medbay (nano medbay base)
+constexpr float kMedbayHacked = 13.0f;     // hp/s a hacked medbay drains
 
 // ---- Combat tuning. ALL UNVERIFIED (docs/mechanics/combat.md). ----
 constexpr float kShieldRechargeTime = 2.0f;   // s per layer
@@ -46,7 +48,7 @@ constexpr float kCrewDamagePerPoint = 15.0f;  // hp per point of personnel damag
 constexpr float kIonTime = 5.0f;              // s per ion bar
 constexpr float kIonIntruder = 3.0f;          // s per ion bar added by an ion intruder drone
 // Clone bay by level (wiki): clone time, hp healed per jump. A clone bay without power (or
-// hacked) erases the last queued clone every kCloneLoss s. All UNVERIFIED.
+// hacked) erases the last queued clone every kCloneLoss s. Wiki "Clone Bay".
 constexpr float kCloneTime[4] = {12, 12, 9, 7};
 constexpr float kCloneJumpHeal[4] = {0, 8, 16, 25};
 constexpr float kCloneLoss = 3.0f;
@@ -55,7 +57,7 @@ constexpr float kSabotage = 0.12f;            // system bars/s per intruder with
 constexpr float kDefaultStun = 3.0f;
 constexpr float kCloakPerLevel = 5.0f;        // s of cloak per cloaking level
 constexpr float kBatteryTime = 30.0f;
-constexpr float kShieldDrainHacked = 1.0f;    // s per layer lost while shields are hacked
+constexpr float kShieldDrainHacked = 2.0f;    // s per layer lost while shields are hacked (wiki "Hacking")
 constexpr float kHullRepairInterval = 3.0f;   // hull repair drone
 constexpr int kHullRepairMax = 5;
 constexpr int kEngineEvasion[9] = {0, 5, 10, 15, 20, 25, 28, 31, 35};
@@ -78,7 +80,7 @@ float chargeTime(data::SystemId id, int level) {
     switch (id) {
         case data::SYS_TELEPORTER: return level >= 3 ? 10.0f : level == 2 ? 15.0f : 20.0f;
         case data::SYS_CLOAKING: return 20.0f;
-        case data::SYS_HACKING: return 15.0f;
+        case data::SYS_HACKING: return 20.0f;  // wiki "Hacking": 20 s between pulses
         case data::SYS_BATTERY: return 20.0f;
         case data::SYS_MIND: return 20.0f;
         default: return 10.0f;
@@ -102,7 +104,7 @@ RaceTraits raceTraits(const std::string& r) {
     if (r == "engi") { t.repairMul = 2.0f; t.fightMul = 0.5f; }
     else if (r == "mantis") { t.repairMul = 0.5f; t.moveMul = 1.2f; t.fightMul = 1.5f; }
     else if (r == "rock") { t.maxHp = 150; t.fireImmune = true; t.moveMul = 0.5f; }
-    else if (r == "crystal") { t.maxHp = 125; t.moveMul = 0.8f; t.suffocateMul = 0.5f; }  // 0.5 UNVERIFIED
+    else if (r == "crystal") { t.maxHp = 125; t.moveMul = 0.8f; t.suffocateMul = 0.5f; }  // wiki "Crystal"
     else if (r == "energy") { t.maxHp = 70; t.powers = true; }  // zoltan
     else if (r == "slug") { t.maxHp = 100; }
     else if (r == "anaerobic") { t.needsO2 = false; t.drainsO2 = true; }  // lanius
@@ -152,7 +154,7 @@ bool Ship::init(const data::ShipBlueprint& bp, const data::ShipLayout& layout, c
                 drones_.push_back(ds);
             }
         for (const std::string& a : bp.augments)
-            if (a == "ENERGY_SHIELD") superShield_ = superShieldMax_ = 5;  // UNVERIFIED layer count
+            if (a == "ENERGY_SHIELD") superShield_ = superShieldMax_ = 5;  // wiki "Zoltan Shield": 5
     }
     crew_.clear();
     clones_.clear();
@@ -679,6 +681,8 @@ bool Ship::setDronePowered(int i, bool on) {
         d.timer = 0;
         d.uses = 0;
         d.room = -1;
+        d.at = -1;
+        d.travel = 0;
         d.angle = float(i) * 2.1f;
         if (d.bp->kind == data::DroneType::Shield && superShieldMax_ < 2) superShieldMax_ = 2;
     }
@@ -1106,7 +1110,7 @@ void Ship::tickIntruders(float dt) {
         Crew& c = crew_[size_t(i)];
         if (!c.alive || !hostile(c) || c.stun > 0 || c.moving || c.fighting) continue;
         // Ion intruder: keeps the system it stands in ionized (defenders or not), then moves on
-        // once it is fully ionized. UNVERIFIED rate (kIonIntruder s per bar).
+        // once it is fully ionized. Rate: wiki 3 ion per 8.2-10 s pulse, averaged.
         auto target = [&](const SystemState& s) {
             return c.traits.ionizer ? s.ion < s.capacity - s.damage : s.damage < s.capacity;
         };
@@ -1150,6 +1154,32 @@ void Ship::tickIntruders(float dt) {
     }
 }
 
+// Internal drones walk to their target room at crew walking speed (no <speed> in their
+// blueprints; UNVERIFIED), Drone Reactor Booster (DRONE_SPEED) +25 %. True once there.
+bool Ship::droneArrive(DroneState& d, float dt) {
+    if (d.room < 0) return false;
+    if (d.at == d.room) return true;
+    if (d.travel <= 0) {  // start the walk
+        float x0, y0, x1, y1;
+        const SystemState* bay = system(data::SYS_DRONES);
+        const int from = d.at >= 0 ? d.at : bay ? bay->room : d.room;
+        if (!roomCenterPx(from, x0, y0) || !roomCenterPx(d.room, x1, y1)) {
+            d.at = d.room;
+            return true;
+        }
+        d.travel = (fabsf(x1 - x0) + fabsf(y1 - y0)) / (kWalkSpeed * (1.0f + augValue("DRONE_SPEED", 0.25f)));
+        if (d.travel <= 0) {
+            d.at = d.room;
+            return true;
+        }
+    }
+    d.travel -= dt;
+    if (d.travel > 0) return false;
+    d.travel = 0;
+    d.at = d.room;
+    return true;
+}
+
 void Ship::tickInternalDrones(float dt) {
     for (DroneState& d : drones_) {
         if (!d.deployed || !d.powered) continue;
@@ -1176,10 +1206,12 @@ void Ship::tickInternalDrones(float dt) {
                     const SystemState* s = systemInRoom(d.room);
                     if (!s || s->damage <= 0) d.room = -1;
                 }
-                if (d.room < 0)
+                if (d.room < 0) {
                     for (const SystemState& s : systems_)
                         if (s.damage > 0) { d.room = s.room; break; }
-                if (d.room < 0) break;
+                    d.travel = 0;  // new target: walk there
+                }
+                if (d.room < 0 || !droneArrive(d, dt)) break;
                 for (SystemState& s : systems_)
                     if (s.room == d.room && s.damage > 0) {
                         s.repairProgress += kSysRepair * 2.0f * dt;
@@ -1195,8 +1227,9 @@ void Ship::tickInternalDrones(float dt) {
                     d.room = -1;
                     for (const Crew& c : crew_)
                         if (c.alive && hostile(c)) { d.room = c.room; break; }
+                    if (d.room != d.at) d.travel = 0;  // new target: walk there
                 }
-                if (d.room >= 0) damageCrewInRoom(d.room, kCrewDps * 1.5f * dt, true);
+                if (d.room >= 0 && droneArrive(d, dt)) damageCrewInRoom(d.room, kCrewDps * 1.5f * dt, true);
                 break;
             }
             case data::DroneType::Shield:
@@ -1467,9 +1500,10 @@ void Ship::tickCrewHazards(float dt) {
     const SystemState* med = system(data::SYS_MEDBAY);  // the clone bay heals on jumps only
     const float o2Masks = 1.0f - augValue("O2_MASKS", 0.5f);       // half damage from low oxygen
     const float nano = augValue("NANO_MEDBAY", 0.25f);             // heal outside the medbay
-    // Slug Repair Gel / Fire Suppression: breaches / fires fix themselves (rates UNVERIFIED:
-    // gel = value x one crewman, suppression = one crewman per burning tile).
-    const float gel = augValue("SLUG_GEL", 0.25f), ext = hasAugment("FIRE_EXTINGUISHERS") ? 1.0f : 0.0f;
+    // Slug Repair Gel / Fire Suppression: breaches / fires fix themselves (wiki "Augmentations":
+    // gel = 75 % of a crewman (1 - value), suppression = a Crystal crewman (83 %) per burning tile).
+    const float gel = hasAugment("SLUG_GEL") ? 1.0f - augValue("SLUG_GEL", 0.25f) : 0.0f;
+    const float ext = hasAugment("FIRE_EXTINGUISHERS") ? 0.83f : 0.0f;
     if (gel > 0 || ext > 0)
         for (TileState& t : tiles_) {
             if (gel > 0 && t.breach > 0) t.breach = fmaxf(0.0f, t.breach - kBreachRepair * gel * dt);
@@ -1483,11 +1517,13 @@ void Ship::tickCrewHazards(float dt) {
         const TileState* t = tileMut(c.tileX, c.tileY);
         if (t && t->fire > 0 && !c.traits.fireImmune) c.hp -= kFireDps * dt;
         if (med && med->power > 0 && c.room == med->room && !c.traits.drone) {
-            float heal = kMedbayHealPerBar * float(med->power) * dt * (med->id == data::SYS_CLONEBAY ? 0.25f : 1.0f);
-            if (med->hacked > 0) c.hp -= heal;  // hacked medbay hurts
+            // wiki "Medbay": 6.4 / 9.6 / 19.2 hp/s by power; hacked: 13 hp/s damage
+            static const float kMedRate[4] = {0, 6.4f, 9.6f, 19.2f};
+            float heal = kMedRate[med->power > 3 ? 3 : med->power] * dt;
+            if (med->hacked > 0) c.hp -= kMedbayHacked * dt;
             else if (!hostile(c)) c.hp += heal;
         } else if (nano > 0 && !hostile(c) && !c.traits.drone) {
-            c.hp += kMedbayHealPerBar * nano * dt;  // UNVERIFIED rate: a level-1 medbay x value
+            c.hp += kMedbayHealPerBar * nano * dt;  // wiki: 1.6 hp/s = level-1 medbay x value
         }
         if (c.hp > c.traits.maxHp) c.hp = c.traits.maxHp;
         if (c.hp <= 0) {
@@ -1716,9 +1752,13 @@ void Ship::onJump() {
     }
     const SystemState* s = system(data::SYS_CLONEBAY);
     if (!s) return;
-    while (!clones_.empty()) reviveClone();  // the queue doesn't outlive a jump (UNVERIFIED)
-    cloneT_ = cloneLoss_ = 0;
-    const int lvl = s->capacity - s->damage > 3 ? 3 : s->capacity - s->damage;  // no power needed
+    // A working bay finishes its queue; an offline one keeps it (loss progress carries over, wiki).
+    if (s->power > 0 && s->usable() > 0 && s->hacked <= 0) {
+        while (!clones_.empty()) reviveClone();
+        cloneT_ = cloneLoss_ = 0;
+    }
+    const int left = s->capacity - s->damage - s->ion;  // no power needed; fully ionized: no heal
+    const int lvl = left > 3 ? 3 : left;
     if (lvl <= 0) return;
     for (Crew& c : crew_)
         if (c.alive && !hostile(c) && !c.traits.drone) c.hp = fminf(c.traits.maxHp, c.hp + kCloneJumpHeal[lvl]);
@@ -1804,7 +1844,7 @@ void Ship::resetForCombat() {
     if (hasAugment("WEAPON_PREIGNITE"))  // Weapon Pre-Igniter: powered weapons start the fight charged
         for (WeaponState& w : weapons_) {
             if (!w.powered) continue;
-            if (w.bp->chargeLevels > 1) w.chargedLevels = w.bp->chargeLevels;
+            if (w.bp->chargeLevels > 1) w.chargedLevels = 1;  // wiki: charge weapons get one shot
             else w.charge = w.cooldown();
         }
 }
