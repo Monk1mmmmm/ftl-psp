@@ -18,14 +18,21 @@ Sources: weapon/drone/ship XML (stats), public FTL wiki / modding docs (rules), 
 | `hullBust`: double hull damage on rooms without a system | wiki |
 | `fireChance` / `breachChance` / `stunChance`: ×10 % per hit; `stun` = forced stun seconds (default 3 s) | XML + UNVERIFIED default |
 | Evasion: every projectile except bombs and beams rolls against target evasion | wiki |
-| Shields: a projectile hitting ≥1 layer pops exactly one layer and does nothing else (regardless of damage). Missiles and bombs bypass; `sp` ≥ layers bypasses | wiki |
+| Shields: a projectile hitting ≥1 layer pops exactly one layer and does nothing else (regardless of damage) | wiki |
+| Shield piercing (`pierces()`): only bombs always bypass. Every other shot, missiles included, passes only when `sp` ≥ shield layers (all real missile blueprints: sp 5; Crystal shards: sp 1 = one layer only) | XML + wiki |
 | Ion: each `ion` point locks one bar of the hit system for 5 s (timer refreshes on each hit). Ion hitting shields pops a layer **and** ionizes the shield system | wiki, timing UNVERIFIED |
-| Beams: never miss (60 % blocked while target cloaked, UNVERIFIED); damage per room = `damage − shield layers at first contact`; each room hit once; don't pop layers; zero-damage beams (fire/bio) blocked by any layer | wiki |
+| Beams: never miss (60 % blocked while target cloaked, UNVERIFIED); `sp` cancels layers: layers = max(0, layers at first contact − `sp`); damage per room = `damage − layers`; each room hit once; don't pop layers; zero-damage beams (fire/bio) blocked by any remaining layer. Federation artillery: sp 5 | wiki + XML |
 | Beam geometry: starts at the chosen room's center, sweeps `length` original px toward the second chosen room over 1 s | UNVERIFIED |
 | Flak (`BURST`): each real `<projectile>` (fake="false") is a piece landing uniformly within `radius` px; pieces outside rooms miss; each piece rolls evasion/shields separately | XML + wiki |
 | Chain (`<boost>` cooldown): cooldown −`amount` per volley, up to `count` volleys; reset when depowered | XML |
-| Charge (`chargeLevels`): stores up to N volleys, fires them all when full | XML, firing rule UNVERIFIED |
+| Chain (`<boost>` damage): each consecutive volley adds `amount` × boost (up to `count`) to ion for ion weapons (Chain Ion), else to damage; applies to shield ionization and the Zoltan shield too | XML + wiki |
+| Charge (`chargeLevels` > 1): stores up to N volleys. Aimed with ≥ 1 stored: fires the stored volleys now. Aimed while empty: waits for a full charge | XML, firing rule UNVERIFIED |
 | Bombs: teleport (0.8 s), no evasion roll, ignore normal shields, blocked by Zoltan shield | wiki |
+| Heal / repair bombs (bomb with `damage` ≤ 0, `ion` ≤ 0 and negative `persDamage` or `sysDamage`): aimed at a room on the own ship (green marker), land after 0.8 s, no flight | XML + wiki |
+
+Weapons depowered by system damage or ion (`WeaponState::autoOff`) re-power by themselves in slot order
+once the system's usable power and the reactor allow (a weapon that doesn't fit holds back the later
+ones). Weapons the player turned off stay off. UNVERIFIED.
 
 ## Defenses
 
@@ -34,7 +41,7 @@ Sources: weapon/drone/ship XML (stats), public FTL wiki / modding docs (rules), 
 | Shield layers | `power / 2`; recharge 2 s per layer (manned ×1.1) |
 | Evasion | engines power → 0,5,10,15,20,25,28,31,35 %; +5 manned pilot, +5 manned engines; unmanned pilot: level 1 = 0, level 2 = 50 %, level 3 = 80 % (autopilot); 0 if engines/pilot unpowered or hacked; cloak +60 |
 | Crewless (AUTO) ships count all stations as manned |
-| Zoltan shield (`ENERGY_SHIELD` aug) | 5 layers at fight start, no regen (UNVERIFIED); absorbs `damage` (min 1) from any projectile, whole beams, hack/boarding drones, blocks teleporting |
+| Zoltan shield (`ENERGY_SHIELD` aug) | 5 layers at fight start, no regen (UNVERIFIED); each projectile hit or beam takes max(damage, ion) + chain boost, min 1 (heal / repair bombs: 0, UNVERIFIED); absorbs whole beams, hack/boarding drones, blocks teleporting |
 | Shield drone (`SHIELD`) | +1 Zoltan layer per `cooldown`, max 2 (UNVERIFIED) |
 
 ## Projectile paths
@@ -57,15 +64,20 @@ shots of a volley can come from other directions.
 
 Deploying costs one drone part; a deployed drone survives depower/repower until destroyed.
 Drone power comes from the drones system like weapons.
+`BOSS_DEFENSE_2` (no `<target>`, `<level>2</level>`) is parsed as a Defense Mk II that also shoots lasers
+(`parseDrone`, UNVERIFIED).
+A drone shot down while still powered is rebuilt and relaunched after 10 s for 1 drone part (boarding
+drones excluded; timing UNVERIFIED).
 
 | Type | Behaviour (UNVERIFIED rates) |
 |---|---|
 | COMBAT | orbits enemy, fires its `weaponBlueprint` every `30 / speed` s (speed 15 → 2 s) at AI-picked rooms |
-| DEFENSE | shoots one incoming projectile per `cooldown`: target MISSILES = missiles, `drone_targetable` weapons, hacking & boarding drones; LASERS also lasers/flak (50 % hit); DRONES (anti-drone) destroys enemy combat drones |
+| DEFENSE | shoots one incoming projectile per `cooldown`: target MISSILES = missiles, `drone_targetable` weapons, hacking & boarding drones; LASERS also lasers/flak (50 % hit); DRONES (anti-drone) destroys enemy Combat, Defense and Shield drones, one per shot |
 | SHIP_REPAIR | +1 hull per 3 s, 5 hull then used up |
 | REPAIR (internal) | repairs damaged systems at 2× crew rate (no pathing yet, marker in room) |
 | BATTLE (internal) | 9 hp/s to intruders in its room |
 | BOARDER | launched (2 s) at a random system room, breaches it, then acts as a 150 hp fire-immune intruder (1.2× melee); lost when killed or depowered |
+| BOARDER (`BOARDER_ION`) | lands as race `drone_boarder_ion`: 150 hp, never fights crew (defenders can kill it). Adds 1 ion bar every 3 s (`kIonIntruder`) to the system in its room, defenders or not. Once that system is fully ionized it walks to the nearest system that isn't; with nowhere to go it stays and refreshes the ion. UNVERIFIED |
 
 ## Hacking (AE)
 
@@ -93,7 +105,8 @@ Battery: +2 reactor per battery level for 30 s, recharge 20 s; when it ends, sys
 
 Every 0.5 s: power shields, weapons (borrowing medbay/oxygen power when safe), engines, drones, other
 systems; retarget weapons whose target system is destroyed (lasers prefer shields, missiles prefer weapons,
-ion always shields); cloak when a player volley is >90 % charged; hack shields (else weapons) and pulse when
+ion always shields); aim heal / repair bombs at the own room with the highest score (crew HP missing +
+40 per system damage point) if ≥ 30, else hold; cloak when a player volley is >90 % charged; hack shields (else weapons) and pulse when
 ready; board with 2 crew when ≥3 crew and the teleporter is charged. Crew: everyone but the pilot rushes
 intruders; hurt crew (<35 %) go to the medbay; idle crew repair unattended damaged systems then return.
 The same AI can drive the player ship (Developer menu / `FTLPSP_AUTOPLAY=1`) for automated tests.

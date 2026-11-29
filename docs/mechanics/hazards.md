@@ -34,7 +34,7 @@ crystal 125 hp, move ×0.8; zoltan ("energy") 70 hp; lanius ("anaerobic") no O2 
 | pulsar | every 18–22 s: Zoltan shield −1, else one shield layer popped + shield ion, else 2 ion on a random system (both ships) |
 | storm | ion storm: reactor output halved for both ships during the fight |
 | PDS | anti-ship battery: every 9–12 s a 2-damage shot (fire/breach 20 %) at `target` (default player) |
-| nebula | no effect yet (sensors are not simulated) |
+| nebula | no periodic effect; sensors blind (docs/mechanics/sensors.md), jumping into one slows the Rebel fleet (docs/mechanics/events.md) |
 
 Rendering: rooms tint red as O2 drops; fire `fire_large` and breach `breach` anims per tile; crew health bar above
 the head when hurt; dead crew disappear (death anim TODO).

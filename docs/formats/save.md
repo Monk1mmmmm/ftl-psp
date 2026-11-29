@@ -61,6 +61,8 @@ run <seed> <scrap> <fuel> <sector> <jumps> <beacon> <fleetX> <pending 0/1/2>
 rng <state> <inc>                run RNG (PCG32)
 sector_name <name>
 used_sector <name>*  used_unique <event>*  cargo <item>*
+pending_quest <eventIndex>       0..n: quest events waiting for room in a later sector
+map_revealed                     only if <reveal_map/> revealed the current sector
 stats <14 flags> <nebulaJumps> <blueChoices> <crewKilledShips> <rockShipsDestroyed>
                                  achievement progress (game::RunStats, field order as in run.h)
 final <flagship> <flagNext> <flagTimer> <baseTurns> <bossPhase> <bossCrew> <won>

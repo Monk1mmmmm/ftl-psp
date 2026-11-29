@@ -24,6 +24,7 @@ struct Projectile {
     int artRoom = -1;    // artillery shot: room of the gun on the shooter (render origin)
     int droneSlot = -1;  // launching drone (render origin)
     int targetRoom = -1;
+    int boost = 0;         // chain damage weapons (Chain Ion): extra damage / ion of this shot
     float tx = 0, ty = 0;  // aim point in target-ship grid px
     float t = 0;           // seconds since launch
     float outTime = 0.5f, inTime = 0.6f;  // leave own ship, approach target
@@ -53,6 +54,7 @@ public:
         active_ = false;
         result_ = Result::None;
         proj_.clear();
+        ownBombs_.clear();
         surge_ = Surge::None;
         surgeDrones_.clear();
     }
@@ -155,6 +157,13 @@ private:
     Result result_ = Result::None;
     core::Rng rng_;
     std::vector<Projectile> proj_;
+    // Heal / repair bombs on the firing ship: no flight path, land after kBombTime.
+    struct OwnBomb {
+        int side = 0, room = -1;
+        const data::WeaponBlueprint* bp = nullptr;
+        float t = 0;
+    };
+    std::vector<OwnBomb> ownBombs_;
     std::vector<Event> events_;
     float aiTimer_[2] = {0, 0};
     float aiBoardWait_[2] = {0, 0};

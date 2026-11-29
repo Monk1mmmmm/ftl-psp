@@ -159,6 +159,9 @@ void Blueprints::parseWeapon(const core::XmlNode* n) {
         if (t && strcmp(t, "cooldown") == 0) {
             if (const char* a = b->childText("amount")) w.boostAmount = float(atof(a));
             w.boostCount = b->childInt("count");
+        } else if (t && strcmp(t, "damage") == 0) {  // Chain Ion: +amount damage (ion for ion weapons) per volley
+            w.boostDamage = b->childInt("amount");
+            w.boostCount = b->childInt("count");
         }
     }
     w.cost = n->childInt("cost");
@@ -202,6 +205,9 @@ void Blueprints::parseDrone(const core::XmlNode* n) {
     d.target = str(n->childText("target", "MISSILES"));
     d.power = n->childInt("power", 1);
     d.level = n->childInt("level");
+    // BOSS_DEFENSE_2 has no <target>; its <level>2</level> and desc ("can also shoot down incoming
+    // lasers") make it a Mark II. UNVERIFIED.
+    if (d.kind == DroneType::Defense && d.level >= 2 && !n->childText("target")) d.target = "LASERS";
     if (const char* c = n->childText("cooldown")) d.cooldown = float(atof(c)) / 1000.0f;
     if (const char* s = n->childText("speed")) d.speed = float(atof(s));
     d.cost = n->childInt("cost");

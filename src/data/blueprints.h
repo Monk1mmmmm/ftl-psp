@@ -52,11 +52,16 @@ struct WeaponBlueprint {
     std::string explosion;     // impact anim (may be "explosion_random")
     int chargeLevels = 0;      // AE charge weapons: volleys stored
     float boostAmount = 0;     // chain weapons: cooldown reduction per volley
+    int boostDamage = 0;       // chain damage weapons: damage (ion, for ion weapons) added per volley
     int boostCount = 0;        // max boosts
     bool hullBust = false;     // double hull damage on rooms without systems
     bool lockdown = false;
     bool droneTargetable = false;
     int cost = 0, rarity = 0;
+    // Heal / repair bombs (negative crew or system damage): aimed at your own ship.
+    bool support() const {
+        return kind == WeaponType::Bomb && damage <= 0 && ion <= 0 && (persDamage < 0 || sysDamage < 0);
+    }
     // Sound names (data/sounds.xml); one is picked at random per event.
     std::vector<std::string> launchSounds, hitShipSounds, hitShieldSounds, missSounds;
 };

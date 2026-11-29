@@ -16,8 +16,23 @@ constexpr float kHackFlight = 2.5f;
 constexpr float kBoarderFlight = 2.0f;
 constexpr float kDefenseLaserHit = 0.5f; // DEFENSE_2 chance to shoot down a laser
 constexpr float kCombatDroneInterval = 30.0f;  // s = this / drone speed (speed 15 -> 2 s)
+constexpr float kDroneRebuild = 10.0f;  // s before a shot-down (still powered) drone relaunches
 constexpr float kHackDuration[4] = {0, 4, 7, 10};
 constexpr int T = data::kTile;
+
+// Shield piercing: bombs teleport past shields; everything else (missiles too: their blueprints
+// have sp 5, Crystal shards sp 1) passes when its sp covers every layer.
+bool pierces(const data::WeaponBlueprint& w, int layers) {
+    return w.kind == data::WeaponType::Bomb || w.sp >= layers;
+}
+
+// Points a hit takes off a Zoltan super shield: its damage, or its ion for ion weapons (+ chain
+// boost); at least 1, except support bombs (heal / repair) that do nothing to it. UNVERIFIED.
+int superShieldHit(const data::WeaponBlueprint& w, int boost) {
+    int d = (w.damage > w.ion ? w.damage : w.ion) + boost;
+    if (d > 0) return d;
+    return w.persDamage < 0 || w.sysDamage < 0 ? 0 : 1;
+}
 
 bool interceptable(const Projectile& p, const std::string& target) {
     if (p.kind == ProjKind::HackDrone || p.kind == ProjKind::BoarderDrone) return true;
@@ -38,6 +53,7 @@ void Battle::start(Ship* player, Ship* enemy, uint64_t seed, const data::Bluepri
     result_ = Result::None;
     rng_ = core::Rng(seed, 77);
     proj_.clear();
+    ownBombs_.clear();
     events_.clear();
     shotSeq_ = 0;
     stats_[0] = stats_[1] = SideStats{};
@@ -71,15 +87,19 @@ void Battle::fireReady(int s) {
     for (int i = 0; i < int(ws.size()); ++i) {
         WeaponState& w = ws[size_t(i)];
         if (w.shotsLeft > 0) continue;
-        if (!w.powered || !w.charged() || w.targetRoom < 0) continue;
+        const bool ready = w.charged() || (w.early && w.chargedLevels > 0);
+        if (!w.powered || !ready || w.targetRoom < 0) continue;
         if (w.bp->missiles > 0 && !sh->useMissiles(w.bp->missiles)) continue;
         int volleys = w.bp->chargeLevels > 1 ? (w.chargedLevels > 0 ? w.chargedLevels : 1) : 1;
         w.shotsLeft = (w.bp->kind == data::WeaponType::Beam ? 1 : (w.bp->shots > 0 ? w.bp->shots : 1)) * volleys;
         w.shotTimer = 0;
         w.charge = 0;
         w.chargedLevels = 0;
+        w.early = false;
         w.volleyRoom = w.targetRoom;
         w.volleyRoom2 = w.targetRoom2;
+        w.volleyOwn = w.targetOwn;
+        w.volleyBoost = w.bp->boostDamage * w.boost;
         if (w.bp->boostCount > 0 && w.boost < w.bp->boostCount) ++w.boost;
         if (!ai_[s] && !sh->autofire()) w.targetRoom = w.targetRoom2 = -1;  // manual: one volley per target
     }
@@ -189,9 +209,7 @@ bool Battle::shieldStops(const Projectile& p) const {
     if (p.kind != ProjKind::Shot || !p.bp || p.targetRoom < 0) return false;
     const Ship* target = side(1 - p.fromSide);
     if (target->superShield() > 0) return true;
-    const data::WeaponBlueprint& w = *p.bp;
-    const bool bypass = w.kind == data::WeaponType::Missile || w.kind == data::WeaponType::Bomb || w.sp >= target->shieldLayers();
-    return !bypass && target->shieldLayers() > 0;
+    return target->shieldLayers() > 0 && !pierces(*p.bp, target->shieldLayers());
 }
 
 void Battle::spawnVolleyShots(int s, float dt) {
@@ -209,7 +227,17 @@ void Battle::spawnVolleyShots(int s, float dt) {
             ++st.missileShots;
         if (w.bp->name.compare(0, 9, "ARTILLERY") == 0) ++st.artilleryShots;
         pushEvent(Event::Fired, s, -1, 0, 0, w.bp);
+        if (w.volleyOwn) {
+            OwnBomb b;
+            b.side = s;
+            b.room = w.volleyRoom;
+            b.bp = w.bp;
+            ownBombs_.push_back(b);
+            continue;
+        }
+        const size_t n0 = proj_.size();
         spawnShot(s, w.bp, w.volleyRoom, w.volleyRoom2, i, -1);
+        for (size_t k = n0; k < proj_.size(); ++k) proj_[k].boost = w.volleyBoost;
     }
     Ship* sh = side(s);
     for (WeaponState& a : sh->artilleryMut()) {
@@ -260,7 +288,7 @@ void Battle::resolve(Projectile& p) {
         }
         target->breachRoom(p.targetRoom);
         Crew c;
-        c.race = "drone_boarder";
+        c.race = d.bp->name == "BOARDER_ION" ? "drone_boarder_ion" : "drone_boarder";
         c.traits = raceTraits(c.race);
         c.hp = c.traits.maxHp;
         c.owner = p.fromSide;
@@ -287,23 +315,21 @@ void Battle::resolve(Projectile& p) {
         return;
     }
     if (target->superShield() > 0) {
-        int d = w.damage > 0 ? w.damage : 1;
-        target->setSuperShield(target->superShield() - d, target->superShieldMax());
+        target->setSuperShield(target->superShield() - superShieldHit(w, p.boost), target->superShieldMax());
         p.hit = false;
         pushEvent(Event::ShieldHit, ts, p.targetRoom, p.hx, p.hy, &w);
         return;
     }
-    bool bypass = w.kind == data::WeaponType::Missile || bomb || w.sp >= target->shieldLayers();
-    if (!bypass && target->shieldLayers() > 0) {
+    if (target->shieldLayers() > 0 && !pierces(w, target->shieldLayers())) {
         target->popShield();
         if (w.ion > 0)
-            if (const SystemState* sh = target->system(data::SYS_SHIELDS)) target->ionize(sh->room, w.ion);
+            if (const SystemState* sh = target->system(data::SYS_SHIELDS)) target->ionize(sh->room, w.ion + p.boost);
         p.hit = false;
         pushEvent(Event::ShieldHit, ts, p.targetRoom, p.hx, p.hy, &w);
         return;
     }
     p.hit = true;
-    target->takeHit(p.targetRoom, w);
+    target->takeHit(p.targetRoom, w, -1, p.boost);
     pushEvent(Event::HullHit, ts, p.targetRoom, p.tx, p.ty, &w);
 }
 
@@ -337,13 +363,15 @@ void Battle::tickBeam(Projectile& p, float dt) {
         if (idx < 0 || idx >= 64 || (p.roomsHit >> idx) & 1u) continue;
         p.roomsHit |= uint64_t(1) << idx;
         if (target->superShield() > 0) {  // Zoltan shield absorbs the whole beam
-            target->setSuperShield(target->superShield() - (w.damage > 0 ? w.damage : 1), target->superShieldMax());
+            target->setSuperShield(target->superShield() - superShieldHit(w, 0), target->superShieldMax());
             p.blocked = true;
             pushEvent(Event::ShieldHit, 1 - p.fromSide, room, x, y, &w);
             return;
         }
         if (p.layersAtContact < 0) p.layersAtContact = target->shieldLayers();
-        int layers = p.layersAtContact;
+        // sp cancels layers (Federation artillery beam: sp 5 = full damage through any shield).
+        int layers = p.layersAtContact - w.sp;
+        if (layers < 0) layers = 0;
         int eff = w.damage - layers;
         if (layers > 0 && eff <= 0) {  // fully blocked by shields
             p.blocked = true;
@@ -368,6 +396,16 @@ void Battle::tickDrones(int s, float dt) {
     for (int i = 0; i < int(ds.size()); ++i) {
         DroneState& d = ds[size_t(i)];
         if (d.flash > 0) d.flash -= dt;
+        if (d.powered && !d.deployed && !disabled && d.bp->kind != data::DroneType::Boarder) {
+            // Shot down while powered: rebuilt and relaunched after kDroneRebuild s for a drone part.
+            d.timer += dt;
+            if (d.timer >= kDroneRebuild && own->useDronePart()) {
+                d.deployed = true;
+                d.timer = 0;
+                d.angle = float(i) * 2.1f;
+            }
+            continue;
+        }
         if (!d.deployed || !d.powered || disabled) continue;
         d.angle += dt * 0.6f;
         switch (d.bp->kind) {
@@ -388,13 +426,18 @@ void Battle::tickDrones(int s, float dt) {
                 d.timer -= dt;
                 if (d.timer > 0) break;
                 if (d.bp->target == "DRONES") {  // anti-drone: shoot an enemy space drone
-                    for (DroneState& od : other->dronesMut())
-                        if (od.deployed && od.powered && (od.bp->kind == data::DroneType::Combat)) {
+                    for (DroneState& od : other->dronesMut()) {
+                        const data::DroneType k = od.bp->kind;
+                        if (od.deployed && od.powered &&
+                            (k == data::DroneType::Combat || k == data::DroneType::Defense || k == data::DroneType::Shield)) {
                             od.deployed = false;
+                            od.timer = 0;  // rebuild countdown
                             d.timer = d.bp->cooldown > 0.5f ? d.bp->cooldown : 0.5f;
                             d.flash = 0.2f;
                             break;
                         }
+                    }
+                    if (d.timer > 0) break;  // one target per shot
                 }
                 for (Projectile& p : proj_) {
                     if (p.fromSide == s || p.resolved || p.destroyed) continue;
@@ -731,6 +774,27 @@ void Battle::ai(int s, float dt) {
     auto& ws = sh->weaponsMut();
     for (WeaponState& w : ws) {
         if (!w.powered) continue;
+        if (w.bp->support()) {  // heal / repair bomb: own room with the most hurt crew / damage, else hold
+            int best = -1;
+            float score = 0;
+            for (int r = 0; r < sh->layout().roomCount; ++r) {
+                const int id = sh->layout().rooms[r].id;
+                float v = 0;
+                if (w.bp->persDamage < 0)
+                    for (int k = 0; k < sh->crewCount(); ++k) {
+                        const Crew& c = sh->crew(k);
+                        if (c.alive && c.room == id && !sh->hostile(c)) v += c.traits.maxHp - c.hp;
+                    }
+                if (w.bp->sysDamage < 0)
+                    if (const SystemState* q = sh->systemInRoom(id)) v += 40.0f * float(q->damage);
+                if (v > score + 0.5f) {
+                    score = v;
+                    best = id;
+                }
+            }
+            sh->setWeaponTarget(int(&w - ws.data()), score >= 30.0f ? best : -1, -1, true);
+            continue;
+        }
         bool sysGone = false;
         if (w.targetRoom >= 0)
             if (const SystemState* t = other->systemInRoom(w.targetRoom)) sysGone = t->damage >= t->capacity && w.bp->ion == 0;
@@ -1144,6 +1208,21 @@ void Battle::tick(float dt) {
             bool on = hack_[s].attached && st.room == hack_[s].room;
             if (st.hackAttached != on) side(1 - s)->systemMut(st.id)->hackAttached = on;
         }
+    }
+    for (size_t i = 0; i < ownBombs_.size();) {
+        OwnBomb& b = ownBombs_[i];
+        b.t += dt;
+        if (b.t < kBombTime) {
+            ++i;
+            continue;
+        }
+        Ship* sh = side(b.side);
+        float gx = 0, gy = 0;
+        if (sh->roomCenterPx(b.room, gx, gy)) {
+            sh->takeHit(b.room, *b.bp);
+            pushEvent(Event::HullHit, b.side, b.room, gx, gy, b.bp);
+        }
+        ownBombs_.erase(ownBombs_.begin() + long(i));
     }
     for (Projectile& p : proj_) {
         p.t += dt;

@@ -57,6 +57,7 @@ data::WeaponBlueprint weapon(data::WeaponType k, int dmg, float cd = 5) {
     w.cooldown = cd;
     w.power = 1;
     w.missiles = k == data::WeaponType::Missile ? 1 : 0;
+    w.sp = k == data::WeaponType::Missile ? 5 : 0;  // as every missile blueprint in the game data
     w.length = 120;
     return w;
 }
@@ -181,6 +182,24 @@ void testCombat() {
         f.run(8);
         CCHECK(f.b.system(data::SYS_SHIELDS)->ion == 0);  // wore off (no further shots: manual fire)
     }
+    {  // weapons cut by ion come back when it wears off; ones the player turned off stay off
+        static data::WeaponBlueprint big = weapon(data::WeaponType::Laser, 1, 10);
+        big.power = 4;
+        Fight f;
+        f.init(0);
+        f.addWeapon(f.a, &big);
+        f.addWeapon(f.a, &big);
+        CCHECK(f.a.setWeaponPowered(0, true) && f.a.setWeaponPowered(1, true));
+        f.a.ionize(1, 1);  // weapons 8 -> 7 usable: slot 1 loses power
+        f.run(0.1f);
+        CCHECK(f.a.weapons()[0].powered && !f.a.weapons()[1].powered);
+        f.run(6);
+        CCHECK(f.a.weapons()[1].powered);
+        CCHECK(f.a.setWeaponPowered(1, false));
+        f.a.ionize(1, 1);
+        f.run(6);
+        CCHECK(f.a.weapons()[0].powered && !f.a.weapons()[1].powered);
+    }
     {  // beam: damage minus shield layers, once per room crossed
         static data::WeaponBlueprint beam = weapon(data::WeaponType::Beam, 2, 4);
         beam.length = 60;  // room centers 70 px apart: start in room 0, end inside room 1
@@ -239,6 +258,117 @@ void testCombat() {
         f.run(6);
         CCHECK(f.b.hull() == 20);
     }
+    {  // Crystal shards: MISSILES type with sp 1 pierce one layer only, not two
+        static data::WeaponBlueprint shard = weapon(data::WeaponType::Missile, 2, 4);
+        shard.sp = 1;
+        shard.missiles = 0;
+        Fight f;
+        f.init(4);
+        f.run(5);
+        CCHECK(f.b.shieldLayers() == 2);
+        f.addWeapon(f.a, &shard);
+        f.a.setWeaponTarget(0, 1);
+        f.run(5.5f);
+        CCHECK(f.b.hull() == 20);  // stopped by the second layer
+        Fight g;
+        g.init(2);
+        g.run(3);
+        CCHECK(g.b.shieldLayers() == 1);
+        g.addWeapon(g.a, &shard);
+        g.a.setWeaponTarget(0, 1);
+        g.run(5.5f);
+        CCHECK(g.b.hull() == 18);  // through one layer
+    }
+    {  // beams: sp cancels layers (Federation artillery beam, sp 5)
+        static data::WeaponBlueprint beam = weapon(data::WeaponType::Beam, 1, 4);
+        beam.sp = 5;
+        beam.length = 20;  // stays inside one room
+        Fight f;
+        f.init(4);
+        f.run(5);
+        f.addWeapon(f.a, &beam);
+        f.a.setWeaponTarget(0, 1, 1);
+        f.run(6);
+        CCHECK(f.b.hull() == 19);
+    }
+    {  // charge weapons: aimed with one stored volley, they fire it instead of waiting for all 3
+        static data::WeaponBlueprint cg = weapon(data::WeaponType::Laser, 1, 2);
+        cg.chargeLevels = 3;
+        Fight f;
+        f.init(0);
+        f.addWeapon(f.a, &cg);
+        f.run(2.5f);
+        CCHECK(f.a.weapons()[0].chargedLevels == 1);
+        f.a.setWeaponTarget(0, 1);
+        f.run(1.5f);
+        CCHECK(f.b.hull() == 19);
+        CCHECK(f.a.weapons()[0].chargedLevels == 0);
+        // aimed while empty: waits for the full 3 volleys
+        f.a.setWeaponTarget(0, 1);
+        f.run(5);
+        CCHECK(f.b.hull() == 19);
+        f.run(2.5f);
+        CCHECK(f.b.hull() == 16);
+    }
+    {  // Chain Ion: <boost><type>damage: +1 ion per volley in a row
+        static data::WeaponBlueprint chain = weapon(data::WeaponType::Laser, 0, 2);
+        chain.ion = 1;
+        chain.boostDamage = 1;
+        chain.boostCount = 3;
+        Fight f;
+        f.init(0);
+        f.addWeapon(f.a, &chain);
+        f.a.setAutofire(true);
+        f.a.setWeaponTarget(0, 1);
+        f.run(3.3f);  // fires at 2 s, ~1.1 s flight
+        CCHECK(f.b.system(data::SYS_WEAPONS)->ion == 1);
+        f.run(2.0f);
+        CCHECK(f.b.system(data::SYS_WEAPONS)->ion == 1 + 2);
+        CCHECK(f.a.weapons()[0].boost == 2);
+    }
+    {  // heal bomb: lands on the firing ship's own room, heals there, enemy untouched
+        static data::WeaponBlueprint heal = weapon(data::WeaponType::Bomb, 0, 3);
+        heal.persDamage = -10;
+        heal.missiles = 1;
+        CCHECK(heal.support());
+        Fight f;
+        f.init(0);
+        f.run(0.5f);
+        const int room = f.a.crew(0).room;
+        f.a.damageCrewInRoom(room, 60);
+        const float hp0 = f.a.crew(0).hp;
+        f.b.damageCrewInRoom(f.b.crew(0).room, 60);
+        const float ehp0 = f.b.crew(0).hp;
+        f.addWeapon(f.a, &heal);
+        f.a.setWeaponTarget(0, room, -1, true);
+        f.run(4.5f);
+        CCHECK(f.a.crew(0).hp > hp0 + 50);
+        CCHECK(f.b.crew(0).hp <= ehp0);
+        CCHECK(f.b.hull() == 20);
+    }
+    {  // anti-drone: shoots down a combat drone; it stays powered and relaunches for a drone part
+        static data::DroneBlueprint anti, comb;
+        anti.name = "AD";
+        anti.kind = data::DroneType::Defense;
+        anti.target = "DRONES";
+        anti.cooldown = 30;
+        comb.name = "C";
+        comb.kind = data::DroneType::Combat;
+        Fight f;
+        f.init(0);
+        game::DroneState ds;
+        ds.bp = &anti;
+        f.a.dronesMut().push_back(ds);
+        ds.bp = &comb;
+        f.b.dronesMut().push_back(ds);
+        CCHECK(f.a.setDronePowered(0, true));
+        CCHECK(f.b.setDronePowered(0, true));
+        CCHECK(f.b.droneParts() == 4);
+        f.run(0.5f);
+        CCHECK(!f.b.drones()[0].deployed && f.b.drones()[0].powered);
+        f.run(10);
+        CCHECK(f.b.drones()[0].deployed && f.b.droneParts() == 3);
+    }
     {  // boarding: teleported crew fight natives; sabotage when alone
         Fight f;
         f.init(0);
@@ -255,6 +385,26 @@ void testCombat() {
         f.run(40);
         CCHECK(f.b.intruderCount() == 0);
         CCHECK(f.b.nativeCount() >= 1);
+    }
+    {  // ion intruder: ionizes the system it stands in, deals no damage, ignores crew
+        Fight f;
+        f.init(0);
+        game::Crew c;
+        c.race = "drone_boarder_ion";
+        c.traits = game::raceTraits(c.race);
+        c.hp = c.traits.maxHp;
+        c.owner = 0;
+        c.uid = 4242;
+        const int idx = f.b.addCrew(c, 4);
+        CCHECK(idx >= 0);
+        const float hp0 = f.b.crew(0).hp;
+        f.run(10);
+        const game::SystemState* d = f.b.system(data::SYS_DRONES);
+        CCHECK(d->ion >= 3 && d->damage == 0);
+        for (int i = 0; i < f.b.crewCount(); ++i)
+            if (!f.b.hostile(f.b.crew(i))) f.b.moveCrew(i, 4);
+        f.run(20);
+        CCHECK(f.b.crew(0).hp >= hp0 - 1);  // natives took no hits from it
     }
     {  // battle AI vs AI is deterministic and ends
         static data::WeaponBlueprint laser = weapon(data::WeaponType::Laser, 1, 4);

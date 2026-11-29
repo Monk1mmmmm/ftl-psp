@@ -428,6 +428,15 @@ void RunUi::updateMap(game::Run& run, const plat::InputState& in) {
         run.openSectorSelect();
         return;
     }
+    // At a store SQUARE opens it, so the distress call / wait moves to TRIANGLE there (without it
+    // a ship with no fuel and no scrap could never leave).
+    const bool altWait = run.canOpenStore() && !run.atExit();
+    if (altWait && in.pressed & BTN_TRIANGLE && run.fuel <= 0) run.waitForRescue();
+    else if (altWait && in.pressed & BTN_TRIANGLE && run.canWait()) {
+        run.waitTurn();
+        if (run.phase() != P::Map) mapOpen = false;
+        return;
+    }
     if (in.pressed & BTN_SQUARE && run.canOpenStore()) {
         mapOpen = false;
         sel_ = 0;
@@ -565,8 +574,9 @@ void RunUi::drawMap(const game::Run& run, gfx::QuadBatch& qb, const game::Ship& 
     for (int i = 0; i < int(bs.size()); ++i) {
         const game::Beacon& b = bs[size_t(i)];
         float x = mx(b.x), y = my(b.y);
-        const char* tag = i == fs ? "FLAGSHIP" : b.base ? "FED BASE" : b.exit ? "EXIT" : b.store ? "STORE"
-                          : b.quest ? "QUEST" : b.distress ? "DISTRESS" : nullptr;
+        const bool k = run.known(i);  // contents hidden until scouted / revealed
+        const char* tag = i == fs ? "FLAGSHIP" : b.base ? "FED BASE" : b.exit ? "EXIT" : b.quest ? "QUEST"
+                          : !k ? nullptr : b.store ? "STORE" : b.distress ? "DISTRESS" : nullptr;
         const uint32_t tc = i == fs ? rgba(255, 90, 70) : b.exit ? rgba(255, 210, 60) : rgba(120, 230, 140);
         if (tag) small->draw(x - float(small->measure(tag)) / 2, y + 4, tag, tc);
     }
@@ -591,10 +601,12 @@ void RunUi::drawMap(const game::Run& run, gfx::QuadBatch& qb, const game::Ship& 
     }
     const bool combat = run.phase() == game::Run::Phase::Combat;
     char hint[160];
-    snprintf(hint, sizeof hint, "{DPAD} Choose beacon  {X} %s  {O} Close%s%s", combat ? "Jump away (escape)" : "Jump (1 fuel)",
+    const char* alt = !run.canOpenStore() || run.atExit() ? ""
+                      : run.fuel <= 0 ? "  {TRI} Distress call" : run.canWait() ? "  {TRI} Wait" : "";
+    snprintf(hint, sizeof hint, "{DPAD} Choose beacon  {X} %s  {O} Close%s%s%s", combat ? "Jump away (escape)" : "Jump (1 fuel)",
              run.atExit() && !combat ? "  {TRI} Next sector" : "",
              run.canOpenStore() ? "  {SQ} Store" : run.fuel <= 0 && !combat ? "  {SQ} Distress call"
-                                                   : run.canWait() ? "  {SQ} Wait" : "");
+                                                   : run.canWait() ? "  {SQ} Wait" : "", alt);
     qb.rect(0, plat::kScreenH - 16, plat::kScreenW, 16, rgba(0, 0, 0, 220));
     qb.flush();
     icons->drawRich(*small, 6, plat::kScreenH - 17, hint, rgba(225, 225, 230));

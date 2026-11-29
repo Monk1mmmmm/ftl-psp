@@ -69,6 +69,8 @@ public:
     // Resources (missiles / drone parts live on the ship).
     int scrap = 0, fuel = 0, sector = 1;
     std::vector<std::string> cargo;  // weapons / drones that didn't fit
+    static constexpr int kCargoMax = 4;
+    bool cargoFull() const { return int(cargo.size()) >= kCargoMax; }
 
     // ---- Map ----
     const std::vector<Beacon>& beacons() const { return beacons_; }
@@ -81,6 +83,10 @@ public:
     bool canJump(int b) const;
     bool jump(int b);
     bool atExit() const { return cur_ >= 0 && beacons_[size_t(cur_)].exit; }
+    // Beacon contents (store / distress tags; quests are always marked) are known when visited, one jump from a
+    // visited beacon, or after an event <reveal_map/> (rest of the sector). UNVERIFIED.
+    bool known(int b) const;
+    bool mapRevealed() const { return mapRevealed_; }
     bool inNebula() const { return cur_ >= 0 && beacons_[size_t(cur_)].nebula; }  // sensors blind
     const std::string& sectorTitle() const { return sectorTitle_; }
     const std::string& sectorName() const { return sectorName_; }  // sectorDescription name
@@ -209,6 +215,8 @@ private:
     void previewChoice(const data::ChoiceDef& c, ChoiceView& v) const;
     void setupEncounter(const std::string& shipName, bool hostile);
     void genStore();
+    bool canInstall(const data::ShipSystemDef& d) const;
+    int questBeacon();  // random beacon that can take a quest, -1 = none
     int scrapReward(int tier);                  // tier 0 low, 1 medium, 2 high (sector + difficulty)
     int resourceReward(char kind, int tier);    // kind 'f' fuel, 'm' missiles, 'd' drone parts
     void finalTurn();                         // one Last Stand turn: rebels advance, flagship moves
@@ -232,15 +240,18 @@ private:
     std::vector<Beacon> beacons_;
     int cur_ = -1;
     float fleetX_ = -0.1f;
+    bool mapRevealed_ = false;
     std::string sectorName_, sectorTitle_;
     std::vector<std::string> usedSectors_, usedUnique_;
     std::vector<std::string> nextSectors_;
+    std::vector<int> pendingQuests_;  // quest events waiting for room in a later sector
     // dialog
     int evIdx_ = -1;
     std::string evText_, evSummary_;
     std::vector<ChoiceView> choices_;
     std::vector<int> pendingRolls_;  // the chosen choice's rolled amounts, used by the next enterEvent
     bool pendingStore_ = false;
+    bool pendingSecret_ = false;  // <secretSector/>: jump to the hidden sector when the dialog ends
     bool inCombatDialog_ = false;
     // encounter
     const data::ShipEventDef* encounter_ = nullptr;

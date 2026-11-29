@@ -31,6 +31,7 @@ struct RaceTraits {
     bool needsO2 = true;
     bool drainsO2 = false;  // lanius
     bool drone = false;     // boarding / internal drone: no O2, no healing
+    bool ionizer = false;   // ion intruder drone: ionizes systems, never fights crew
 };
 RaceTraits raceTraits(const std::string& race);
 
@@ -58,6 +59,7 @@ struct Crew {
     bool moving = false;
     bool manning = false;  // standing at a station of a powered-or-not system
     float stun = 0;        // seconds stunned (no move/work/fight)
+    float ionAcc = 0;      // ion intruder drone: time toward its next ion bar
     float animTime = 0;
     int droneSlot = -1;    // boarding drone: owner's drone slot
     // Mind control (AE): while `mind`, `owner` is the controlling side and the crewman acts for it
@@ -122,6 +124,10 @@ struct WeaponState {
     int boost = 0;          // chain weapons: volleys fired in a row
     int chargedLevels = 0;  // AE charge weapons: stored volleys
     int volleyRoom = -1, volleyRoom2 = -1;  // target of the volley in progress
+    int volleyBoost = 0;    // chain damage weapons: boost of the volley in progress
+    bool early = false;     // charge weapons: targeted with >= 1 stored volley -> fire what is stored
+    bool targetOwn = false, volleyOwn = false;  // support bombs: target room is on the firing ship
+    bool autoOff = false;   // depowered by damage / ion (not by the player): re-powered when it can
     int sys = -1;           // artillery gun: index of its system in Ship::systems(), -1 = normal weapon
     float cooldown() const {
         if (!bp) return 1;
@@ -171,10 +177,16 @@ public:
     bool moveCrewToTile(int crew, int tx, int ty);  // false if the tile is taken / unreachable
     // Weapons (power is drawn from the weapons system, which draws from the reactor).
     bool setWeaponPowered(int i, bool on);
-    void setWeaponTarget(int i, int roomId, int room2 = -1) {
+    // own: room on this ship (heal / repair bombs, WeaponBlueprint::support()).
+    void setWeaponTarget(int i, int roomId, int room2 = -1, bool own = false) {
         if (i >= 0 && i < int(weapons_.size())) {
-            weapons_[i].targetRoom = roomId;
-            weapons_[i].targetRoom2 = room2;
+            WeaponState& w = weapons_[i];
+            w.targetRoom = roomId;
+            w.targetRoom2 = room2;
+            w.targetOwn = own;
+            // Charge weapons fire the stored volleys if aimed while partly charged, else wait for
+            // a full charge (UNVERIFIED, docs/mechanics/combat.md).
+            w.early = roomId >= 0 && w.bp && w.bp->chargeLevels > 1 && w.chargedLevels > 0;
         }
     }
     void setAutofire(bool on) { autofire_ = on; }
@@ -233,7 +245,8 @@ public:
     bool destroyed() const { return hull_ <= 0; }
     // Applies a projectile hit to a room (hull, system, crew, ion, stun, fire/breach rolls).
     // hullDamage: false for beams after the first point of a room etc. Returns hull damage done.
-    int takeHit(int roomId, const data::WeaponBlueprint& w, int damageOverride = -1);
+    // boost: chain damage weapons, added to ion (ion weapons) or damage.
+    int takeHit(int roomId, const data::WeaponBlueprint& w, int damageOverride = -1, int boost = 0);
     void damageCrewInRoom(int roomId, float hp, bool hostileOnly = false);
     void ionize(int roomId, int bars);
     void stunRoom(int roomId, float seconds);
@@ -266,6 +279,7 @@ public:
     // Upgrades: +1 capacity (false at max); install a not-yet-installed blueprint system.
     bool upgradeSystem(data::SystemId id);
     bool installSystem(const data::ShipSystemDef& def, int level);
+    const data::ShipBlueprint* blueprint() const { return bp_; }
     void upgradeReactor(int n = 1) { reactorMax_ += n; }
     int reactorBase() const { return reactorMax_; }
     // FTL drive: charges during combat with engines powered and a pilot (or autopilot).

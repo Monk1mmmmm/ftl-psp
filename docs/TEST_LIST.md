@@ -2,6 +2,39 @@
 
 Newest first. Each item: commit, what to check. Copy `build/psp/EBOOT.PBP` (and `out/FTLPSP.PAK` when noted).
 
+## Cargo cap, quest carry-over, ion drone, store soft-lock — copy EBOOT.PBP (untested on hardware)
+
+- Cargo holds 4. A weapon / drone reward with no slot and full cargo says "(cargo full, sold +N)" and
+  scrap goes up; buying one in a store says "Cargo is full." and costs nothing.
+- Quest with no free beacon: "Quest: will appear in the next sector"; it is marked on the next map, also
+  after save / continue in between. Never on the Federation base.
+- Store soft-lock: at a store beacon with 0 fuel (not the exit), □ still opens the store and △ is the
+  distress call (hint "Distress call"). Last Stand, store beacon with fuel: △ = Wait.
+- Weapons knocked out by damage or ion come back by themselves once repaired / ion wears off, in slot
+  order. Weapons you turned off stay off.
+- Ion boarding drone (`BOARDER_ION`): doesn't fight your crew, ionizes the system it stands in (1 bar
+  every 3 s), then walks to another one. Your crew can kill it.
+- Flagship's Mk II defense drone (`BOSS_DEFENSE_2`) also shoots at lasers.
+
+## Weapon / drone rules, Crystal sector, map reveal — copy EBOOT.PBP (untested on hardware)
+
+- Crystal weapons (shards): stopped by 2 or more shield layers, pass through 1. Normal missiles still
+  go through shields.
+- Federation Artillery Beam: full damage through any shields.
+- Charge weapons: aim with at least one shot stored and it fires what is stored at once; aim while
+  empty and it waits for the full charge.
+- Chain Ion on autofire: each volley in a row ionizes more (also the shield system on shield hits).
+- Heal / repair bombs: R+key, then a room on your own ship (green marker); it lands there after a
+  moment and costs a missile. Aiming at an enemy room says "Aim this bomb at a room on your own ship".
+- Anti-drone drone: shoots down enemy combat, defense and shield drones. A shot-down drone that is
+  still powered comes back after ~10 s and uses a drone part.
+- Event that opens the Crystal sector: after the dialog you are in the hidden sector, sector number +1.
+- Star map: STORE / DISTRESS tags only on beacons you visited or next to them; QUEST / EXIT always.
+  An event that reveals the map ("Sector map revealed") shows them all, also after save / continue.
+- Upgrade offers in choice previews show only what you can actually get (nothing if the system is
+  missing or maxed).
+- Augment reward with 3 augments already: "Augment: <name> (no slot, sold +N)" and scrap goes up by N.
+
 ## Event fixes: reactor gifts, unaffordable trades — copy EBOOT.PBP (PAK unchanged)
 
 - Events that "upgrade your reactor" (helping an engineer / miners, the Rock slug, Engi virus,

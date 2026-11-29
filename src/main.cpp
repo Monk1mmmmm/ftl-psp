@@ -769,14 +769,19 @@ struct ShipViewer {
     }
 
     // ---- Sensor vision (docs/mechanics/sensors.md; render only) ----
-    // Sensors level >= 1: all own rooms visible, else only rooms with own crew. Level >= 2: enemy
-    // interior visible, else only enemy rooms where our crew are. Nebula beacons blind sensors.
+    // Effective level 1: all own rooms visible, else only rooms with own crew. 2: enemy interior
+    // visible, else only enemy rooms where our crew are. 3: enemy weapon charge. 4: enemy power.
+    // Manning adds one level (so 4 needs a manned level 3). Nebulas and hacking blind (0); the
+    // flagship limits sensors to 2.
     int sensorLevel() const {
         if (runMode && run.active() && run.inNebula()) return 0;
         const game::SystemState* s = sim.system(data::SYS_SENSORS);
-        if (!s) return 0;
+        if (!s || s->hacked > 0) return 0;
         int p = s->power < s->usable() ? s->power : s->usable();
-        return p > 0 ? p : 0;
+        if (p <= 0) return 0;
+        if (s->manned && !s->hackAttached) ++p;  // a hacking drone removes the manning bonus
+        if (p > 2 && enemyOk && enemyBp.name.compare(0, 5, "BOSS_") == 0) p = 2;
+        return p;
     }
     static void hiddenRooms(const game::Ship& sh, std::vector<char>& out) {
         const data::ShipLayout& L = sh.layout();
@@ -803,6 +808,44 @@ struct ShipViewer {
             hiddenRooms(enemy, visTmp);
             enemyView.setHiddenRooms(visTmp);
         }
+    }
+
+    // Sensors 4: power pips under each enemy system icon, one per installed bar (green = powered,
+    // grey = unpowered, blue = ionized, red = damaged).
+    void drawEnemyPower() {
+        for (const game::SystemState& s : enemy.systems()) {
+            float wx, wy;
+            if (s.capacity <= 0 || !enemyView.roomCenter(s.room, wx, wy)) continue;
+            const int usable = s.usable();
+            const int on = s.subsystem ? usable : s.power < usable ? s.power : usable;
+            const int pitch = s.capacity > 5 ? 2 : 3;  // long bars stay inside a 2-tile room
+            const int w = s.capacity * pitch - 1;
+            const int x = int(eview.sx(wx)) - w / 2, y = int(eview.sy(wy)) + 5;
+            batch.rect(x - 1, y - 1, w + 2, 5, rgba(0, 0, 0, 220));
+            for (int i = 0; i < s.capacity; ++i) {
+                const uint32_t col = i >= s.capacity - s.damage ? rgba(240, 60, 50)
+                                     : i >= s.capacity - s.damage - s.ion ? rgba(90, 150, 255)
+                                     : i < on ? rgba(110, 230, 90) : rgba(110, 110, 120);
+                batch.rect(x + i * pitch, y, pitch - 1, 3, col);
+            }
+        }
+        batch.flush();
+    }
+
+    // Sensors 3: enemy weapon charge, one bar per weapon (top = first), above the hull bar.
+    void drawEnemyCharge() {
+        const auto& ws = enemy.weapons();
+        const int n = int(ws.size());
+        if (n <= 0) return;
+        const int x = kEnemyPanelX + 4, y = kEnemyPanelY + kEnemyPanelH - 22 - n * 6;
+        batch.rect(x - 1, y - 1, 36, n * 6 + 1, rgba(0, 0, 0, 200));
+        for (int i = 0; i < n; ++i) {
+            const game::WeaponState& w = ws[size_t(i)];
+            const uint32_t col = !w.powered ? rgba(110, 110, 120) : w.charged() ? rgba(90, 230, 90) : rgba(240, 200, 60);
+            batch.rect(x, y + i * 6, 34, 4, rgba(50, 55, 60));
+            batch.rect(x, y + i * 6, int(34 * w.chargeFrac()), 4, col);
+        }
+        batch.flush();
     }
 
     // ---- Visual effects (render only, not part of the sim) ----
@@ -1073,6 +1116,10 @@ struct ShipViewer {
             case ui::Cmd::TargetRoom:
                 switch (aim) {
                     case Aim::Weapon:
+                        if (targeting >= 0 && sim.weapons()[size_t(targeting)].bp->support()) {
+                            say("Aim this bomb at a room on your own ship");
+                            return;
+                        }
                         if (targeting >= 0 && sim.weapons()[size_t(targeting)].bp->kind == data::WeaponType::Beam) {
                             aimRoom1 = c.a;
                             aim = Aim::Beam2;
@@ -1179,6 +1226,12 @@ struct ShipViewer {
                     mindAt(0, c.a);
                     break;
                 }
+                if (aim == Aim::Weapon && targeting >= 0 && sim.weapons()[size_t(targeting)].bp->support()) {
+                    sim.setWeaponTarget(targeting, c.a, -1, true);  // heal / repair bomb on our own room
+                    aim = Aim::None;
+                    targeting = -1;
+                    break;
+                }
                 for (int i = 0; i < sim.crewCount(); ++i) any |= ship.selected(i) && orderable(i);
                 if (any) {
                     for (int i = 0; i < sim.crewCount(); ++i)
@@ -1262,7 +1315,10 @@ struct ShipViewer {
         }
         input.setCursorSpeed(settings ? settings->cursorPxPerFrame() : 2.5f);
         input.setSystemsMode(settings && settings->selectPowerBars);
-        input.setTargeting(aim != Aim::None);
+        // Heal / repair bombs aim at our own rooms: D-pad keeps its normal own-ship focus.
+        const bool ownAim = aim == Aim::Weapon && targeting >= 0 && targeting < int(sim.weapons().size()) &&
+                            sim.weapons()[size_t(targeting)].bp->support();
+        input.setTargeting(aim != Aim::None && !ownAim);
         if (runMode && events) {
             if (!runStarted || runUi.wantNewRun) startRun();
             {  // checkpoints: back on the map, ship-screen changes, jumps (Run::snapshot)
@@ -2581,13 +2637,17 @@ struct ShipViewer {
 
     // Marks each weapon's target room on the enemy ship (numbered by slot).
     void drawTargetMarkers() {
-        if (!enemyOk || zoom) return;
+        if (!enemyOk) return;
         const auto& ws = sim.weapons();
         for (int i = 0; i < int(ws.size()); ++i) {
             float wx, wy;
-            if (ws[size_t(i)].targetRoom < 0 || !enemyView.roomCenter(ws[size_t(i)].targetRoom, wx, wy)) continue;
-            int x = int(eview.sx(wx)) - 4 + i * 2, y = int(eview.sy(wy)) - 4 + i * 2;
-            uint32_t c = ws[size_t(i)].powered ? rgba(255, 90, 60) : rgba(150, 150, 150);
+            const bool own = ws[size_t(i)].targetOwn;  // heal / repair bomb on our ship
+            if (ws[size_t(i)].targetRoom < 0 || (zoom && !own)) continue;
+            if (own ? !ship.roomCenter(ws[size_t(i)].targetRoom, wx, wy)
+                    : !enemyView.roomCenter(ws[size_t(i)].targetRoom, wx, wy)) continue;
+            const auto& vw = own ? view : eview;
+            int x = int(vw.sx(wx)) - 4 + i * 2, y = int(vw.sy(wy)) - 4 + i * 2;
+            uint32_t c = !ws[size_t(i)].powered ? rgba(150, 150, 150) : own ? rgba(90, 230, 120) : rgba(255, 90, 60);
             batch.rect(x, y, 8, 1, c);
             batch.rect(x, y + 7, 8, 1, c);
             batch.rect(x, y, 1, 8, c);
@@ -2846,6 +2906,11 @@ struct ShipViewer {
             drawFx();
             drawStatusHud();
             if (enemyOk && !zoom) {
+                if (!enemy.destroyed()) {
+                    const int lvl = sensorLevel();
+                    if (lvl >= 4) drawEnemyPower();
+                    if (lvl >= 3) drawEnemyCharge();
+                }
                 drawHullAndShields(kEnemyPanelX + 4, kEnemyPanelY + kEnemyPanelH - 18, enemy, true);
                 if (enemy.ftlCharge() < 1.0f && small) {  // enemy charging its FTL drive to escape
                     const int bx = kEnemyPanelX + kEnemyPanelW - 74, by = kEnemyPanelY + kEnemyPanelH - 12;

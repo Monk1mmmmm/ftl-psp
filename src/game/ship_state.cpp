@@ -39,6 +39,7 @@ constexpr float kShieldRechargeTime = 2.0f;   // s per layer
 constexpr float kMannedChargeBonus = 0.10f;   // weapons charge faster when manned
 constexpr float kCrewDamagePerPoint = 15.0f;  // hp per point of personnel damage
 constexpr float kIonTime = 5.0f;              // s per ion bar
+constexpr float kIonIntruder = 3.0f;          // s per ion bar added by an ion intruder drone
 constexpr float kCrewDps = 6.0f;              // melee hp/s
 constexpr float kSabotage = 0.12f;            // system bars/s per intruder with no defenders
 constexpr float kDefaultStun = 3.0f;
@@ -96,6 +97,9 @@ RaceTraits raceTraits(const std::string& r) {
     else if (r == "slug") { t.maxHp = 100; }
     else if (r == "anaerobic") { t.needsO2 = false; t.drainsO2 = true; }  // lanius
     else if (r == "drone_boarder") { t.maxHp = 150; t.needsO2 = false; t.drone = true; t.fireImmune = true; t.fightMul = 1.2f; }
+    else if (r == "drone_boarder_ion") {  // BOARDER_ION. UNVERIFIED stats
+        t.maxHp = 150; t.needsO2 = false; t.drone = true; t.fireImmune = true; t.fightMul = 0; t.ionizer = true;
+    }
     return t;
 }
 
@@ -620,6 +624,7 @@ bool Ship::setWeaponPowered(int i, bool on) {
     if (i < 0 || i >= int(weapons_.size())) return false;
     WeaponState& w = weapons_[size_t(i)];
     if (!setSlotPowered(data::SYS_WEAPONS, w.bp->power, w.powered, on)) return false;
+    w.autoOff = false;  // the player's choice from now on
     if (!on) {
         w.boost = 0;
         w.chargedLevels = 0;
@@ -784,10 +789,20 @@ void Ship::tickCombatSystems(float dt) {
             if (weapons_[size_t(i)].powered) {
                 demand -= weapons_[size_t(i)].bp->power;
                 weapons_[size_t(i)].powered = false;
+                weapons_[size_t(i)].autoOff = true;
                 weapons_[size_t(i)].boost = 0;
                 weapons_[size_t(i)].chargedLevels = 0;
             }
         ws->power = demand;
+        // Repaired / ion worn off: weapons the system cut come back in slot order. UNVERIFIED.
+        for (size_t i = 0; i < weapons_.size(); ++i) {
+            WeaponState& w = weapons_[i];
+            if (!w.autoOff || w.powered) continue;
+            if (ws->power + w.bp->power > ws->usable() || reactorFree() < w.bp->power) break;
+            ws->power += w.bp->power;
+            w.powered = true;
+            w.autoOff = false;
+        }
     }
     if (SystemState* ds = systemMut(data::SYS_DRONES)) {
         int demand = 0;
@@ -880,8 +895,13 @@ void Ship::stunRoom(int roomId, float seconds) {
         }
 }
 
-int Ship::takeHit(int roomId, const data::WeaponBlueprint& w, int damageOverride) {
+int Ship::takeHit(int roomId, const data::WeaponBlueprint& w, int damageOverride, int boost) {
     int dmg = damageOverride >= 0 ? damageOverride : w.damage;
+    int ion = w.ion;
+    if (boost > 0) {
+        if (ion > 0) ion += boost;
+        else dmg += boost;
+    }
     int hullDmg = dmg;
     if (w.hullBust && !systemInRoom(roomId)) hullDmg *= 2;
     hull_ -= hullDmg;
@@ -890,7 +910,7 @@ int Ship::takeHit(int roomId, const data::WeaponBlueprint& w, int damageOverride
     if (sysDmg != 0) damageSystemInRoom(roomId, sysDmg);
     int pers = dmg + w.persDamage;
     if (pers != 0) damageCrewInRoom(roomId, kCrewDamagePerPoint * float(pers));
-    ionize(roomId, w.ion);
+    ionize(roomId, ion);
     if (w.stun > 0) stunRoom(roomId, w.stun);
     else if (w.stunChance > 0 && rng_.below(10) < uint32_t(w.stunChance)) stunRoom(roomId, kDefaultStun);
     if (w.fireChance > 0 && rng_.below(10) < uint32_t(w.fireChance)) startFire(roomId);
@@ -981,7 +1001,7 @@ void Ship::tickFights(float dt) {
     for (size_t i = 0; i < crew_.size(); ++i) {
         Crew& c = crew_[i];
         c.fighting = false;
-        if (!c.alive || c.stun > 0 || c.moving) continue;
+        if (!c.alive || c.stun > 0 || c.moving || c.traits.ionizer) continue;
         Crew* target = nullptr;
         for (Crew& o : crew_)
             if (o.alive && o.owner != c.owner && o.room == c.room) {
@@ -1002,11 +1022,27 @@ void Ship::tickIntruders(float dt) {
     for (int i = 0; i < int(crew_.size()); ++i) {
         Crew& c = crew_[size_t(i)];
         if (!c.alive || !hostile(c) || c.stun > 0 || c.moving || c.fighting) continue;
-        // Sabotage the system in this room while no defenders are present.
+        // Ion intruder: keeps the system it stands in ionized (defenders or not), then moves on
+        // once it is fully ionized. UNVERIFIED rate (kIonIntruder s per bar).
+        auto target = [&](const SystemState& s) {
+            return c.traits.ionizer ? s.ion < s.capacity - s.damage : s.damage < s.capacity;
+        };
         SystemState* here = nullptr;
         for (SystemState& s : systems_)
-            if (s.room == c.room && s.damage < s.capacity) here = &s;
-        if (here) {
+            if (s.room == c.room && target(s)) here = &s;
+        if (c.traits.ionizer) {
+            c.ionAcc += dt;
+            if (c.ionAcc >= kIonIntruder) {
+                c.ionAcc = 0;
+                if (here) ionize(c.room, 1);
+                else  // keep an already fully ionized system from wearing off
+                    for (SystemState& s : systems_)
+                        if (s.room == c.room && s.ion > 0) s.ionTimer = kIonTime;
+            }
+            if (here) continue;
+        }
+        // Sabotage the system in this room while no defenders are present.
+        if (here && !c.traits.ionizer) {
             here->damageAcc += kSabotage * c.traits.fightMul * dt;
             while (here->damageAcc >= 1.0f && here->damage < here->capacity) {
                 here->damageAcc -= 1.0f;
@@ -1018,7 +1054,7 @@ void Ship::tickIntruders(float dt) {
         float cx = c.x, cy = c.y, best = 1e9f;
         int bestRoom = -1;
         for (const SystemState& s : systems_) {
-            if (s.damage >= s.capacity) continue;
+            if (!target(s)) continue;
             float rx, ry;
             if (!roomCenterPx(s.room, rx, ry)) continue;
             float d = fabsf(rx - cx) + fabsf(ry - cy);

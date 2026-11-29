@@ -12,6 +12,7 @@ int g_fail = 0, g_pass = 0;
 void testSim();
 void testCombat();
 void testRun();
+void testRunFixes();
 void testMeta();
 #define CHECK(cond)                                                       \
     do {                                                                  \
@@ -133,6 +134,7 @@ int main() {
     testSim();
     testCombat();
     testRun();
+    testRunFixes();
     testMeta();
     testPcgReference();
     testRange();

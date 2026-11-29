@@ -32,9 +32,11 @@ Event children (all optional):
 | `weapon/drone/augment name` | item: blueprint name, `RANDOM`, or blueprintList |
 | `boarders min max class breach` | intruders beam aboard (`breach` ignored) |
 | `environment type target` | nebula / asteroid / sun / pulsar / storm / PDS |
-| `store`, `repair`, `distressBeacon`, `reveal_map`, `secretSector` | flags |
+| `store`, `repair`, `distressBeacon` | flags |
+| `reveal_map` | flag: reveals the sector's beacon tags (docs/mechanics/events.md) |
+| `secretSector` | flag: after the dialog, jump to the hidden Crystal sector (docs/mechanics/events.md) |
 | `modifyPursuit amount` | rebel fleet +N jumps (negative = delay) |
-| `status type target system amount` | system limits at this beacon (limit/divide/loss/clear); player side implemented |
+| `status type target system amount` | system limits at this beacon (limit/divide/loss/clear); player and enemy |
 | `quest event=` | places that event at a random unvisited beacon |
 | `unlockShip id`, `upgrade system amount` | ship unlock (M7), system upgrade (`reactor` = reactor bars, max 25) |
 | `fleet`, ship `crew` / `weaponOverride` | not used yet (fleet background art; enemy crew races; forced enemy weapon) |

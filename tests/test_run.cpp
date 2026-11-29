@@ -3,6 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "core/pak.h"
 #include "core/rng.h"
 #include "core/serial.h"
 #include "core/xml.h"
@@ -800,5 +801,172 @@ void testRun() {
         RCHECK(prof.unlocked("PLAYER_SHIP_MANTIS"));
         run.crewDied();
         RCHECK(run.phase() == game::Run::Phase::GameOver);
+    }
+    {  // secretSector, reveal_map, upgrade previews, augment sold without a slot
+        static data::EventDb db5, db6;  // db6: no CRYSTAL_HOME
+        const char* events =
+            "<FTL><event name=\"START_BEACON\"><text>Start.</text>"
+            "<choice><text>Map</text><event><text>m</text><reveal_map/>"
+            "<choice><text>Again</text><event><text>m2</text><reveal_map/></event></choice></event></choice>"
+            "<choice><text>Secret</text><event><text>s</text><secretSector/>"
+            "<status type=\"limit\" target=\"player\" system=\"shields\" amount=\"1\"/></event></choice>"
+            "<choice><text>Sh</text><event><text>u</text><upgrade system=\"shields\" amount=\"10\"/></event></choice>"
+            "<choice><text>Eng</text><event><text>u</text><upgrade system=\"engines\" amount=\"1\"/></event></choice>"
+            "<choice><text>Re</text><event><text>u</text><upgrade system=\"reactor\" amount=\"100\"/></event></choice>"
+            "<choice><text>Aug</text><event><text>g</text><augment name=\"TEST_AUG\"/></event></choice>"
+            "</event>"
+            "<event name=\"CRYSTAL_START\"><text>Crystals.</text></event>"
+            "<sectorDescription name=\"CIVILIAN_SECTOR\"><startEvent>START_BEACON</startEvent></sectorDescription>";
+        auto load = [](data::EventDb& d, const std::string& x) {
+            core::XmlDoc doc;
+            char* buf = static_cast<char*>(malloc(x.size()));
+            memcpy(buf, x.data(), x.size());
+            doc.parse(buf, x.size());
+            d.addDocument(doc.ftl());
+            d.link();
+        };
+        load(db5, std::string(events) +
+                      "<sectorDescription name=\"CRYSTAL_HOME\"><startEvent>CRYSTAL_START</startEvent></sectorDescription></FTL>");
+        load(db6, std::string(events) + "</FTL>");
+
+        // Augments only come from a PAK: write a one-entry uncompressed one (docs/formats/pak.md).
+        static data::Blueprints bps;
+        {
+            const char* xml = "<FTL><augBlueprint name=\"TEST_AUG\"><cost>50</cost></augBlueprint></FTL>";
+            const char name[] = "data/blueprints.xml";
+            const uint32_t len = uint32_t(strlen(xml));
+            const uint32_t head[7] = {1, 1, 32, 32 + 24, uint32_t(sizeof name), 0, 0};
+            const core::PakEntry e = {core::fnv1a32(name), 0, uint32_t(32 + 24 + sizeof name), len, len, core::PAK_DATA, 0};
+            const char* path = "test_run_aug.pak";
+            FILE* f = fopen(path, "wb");
+            RCHECK(f != nullptr);
+            if (f) {
+                fwrite("FPAK", 1, 4, f);
+                fwrite(head, sizeof head, 1, f);
+                fwrite(&e, sizeof e, 1, f);
+                fwrite(name, 1, sizeof name, f);
+                fwrite(xml, 1, len, f);
+                fclose(f);
+            }
+            core::Pak pak;
+            RCHECK(pak.open(path));
+            bps.load(pak);
+            pak.close();
+            remove(path);
+        }
+        RCHECK(bps.augment("TEST_AUG") && bps.augment("TEST_AUG")->cost == 50);
+        data::ShipBlueprint bp;
+        data::ShipLayout L;
+        makeShip(bp, L);
+        enum { MAP, SECRET, SH, ENG, REACTOR, AUG };
+
+        {  // previews: only what can be applied
+            game::Ship ship;
+            ship.init(bp, L);
+            game::Run run;
+            run.start(bps, db5, text, &ship, 11);
+            RCHECK(run.choices().size() == 6);
+            const int sh = ship.systemMax(data::SYS_SHIELDS) - ship.system(data::SYS_SHIELDS)->capacity;
+            char want[32];
+            snprintf(want, sizeof want, "Shields +%d", sh);
+            RCHECK(sh > 0 && sh < 10 && run.choices()[SH].preview == want);
+            RCHECK(run.choices()[ENG].preview.empty());  // not installed
+            snprintf(want, sizeof want, "Reactor +%d", 25 - ship.reactorBase());
+            RCHECK(run.choices()[REACTOR].preview == want);
+        }
+        {  // previews at the caps: nothing
+            game::Ship ship;
+            ship.init(bp, L);
+            while (ship.upgradeSystem(data::SYS_SHIELDS)) {}
+            while (ship.reactorBase() < 25) ship.upgradeReactor(1);
+            game::Run run;
+            run.start(bps, db5, text, &ship, 11);
+            RCHECK(run.choices()[SH].preview.empty() && run.choices()[REACTOR].preview.empty());
+        }
+        for (int have = 2; have <= 3; ++have) {  // augment: kept with a free slot, else sold at half price
+            game::Ship ship;
+            ship.init(bp, L);
+            for (int i = 0; i < have; ++i) ship.augments().push_back("OTHER");
+            game::Run run;
+            run.start(bps, db5, text, &ship, 11);
+            const int scrap0 = run.scrap;
+            run.choose(AUG);
+            RCHECK(ship.augments().size() == 3);
+            RCHECK(run.scrap == scrap0 + (have == 3 ? 25 : 0));
+            RCHECK(run.eventSummary() ==
+                   (have == 3 ? "Augment: TEST_AUG (no slot, sold {SCRAP}+25)" : "Augment: TEST_AUG"));
+        }
+        {  // reveal_map: known beacons, saved, reset by the next sector
+            game::Ship ship;
+            ship.init(bp, L);
+            game::Run run;
+            run.shipName = "TEST";
+            run.start(bps, db5, text, &ship, 11);
+            auto rule = [&]() {  // visited / current / linked to a visited beacon
+                bool ok = true;
+                for (int i = 0; i < int(run.beacons().size()); ++i) {
+                    const game::Beacon& b = run.beacons()[size_t(i)];
+                    bool want = b.visited || i == run.current();
+                    for (int l : b.links) want |= run.beacons()[size_t(l)].visited;
+                    ok &= run.known(i) == want;
+                }
+                return ok;
+            };
+            auto allKnown = [](const game::Run& r) {
+                bool ok = !r.beacons().empty();
+                for (int i = 0; i < int(r.beacons().size()); ++i) ok &= r.known(i);
+                return ok;
+            };
+            RCHECK(!run.mapRevealed() && rule() && !allKnown(run));
+            RCHECK(!run.known(-1) && !run.known(int(run.beacons().size())));
+            run.choose(MAP);
+            RCHECK(run.mapRevealed() && allKnown(run) && run.eventSummary() == "Sector map revealed");
+            run.choose(0);  // a second reveal says nothing
+            RCHECK(run.mapRevealed() && run.eventSummary().empty());
+            run.choose(0);
+            RCHECK(run.phase() == game::Run::Phase::Map);
+            run.snapshot();
+            game::Ship ship2;
+            ship2.init(bp, L);
+            game::Run run2;
+            RCHECK(run2.restore(run.saveBlob, bps, db5, text, &ship2));
+            RCHECK(run2.mapRevealed() && allKnown(run2));
+            run2.start(bps, db5, text, &ship2, 11);  // new sector map
+            RCHECK(!run2.mapRevealed() && !allKnown(run2));
+        }
+        {  // secretSector: jump to CRYSTAL_HOME once the dialog ends
+            game::Ship ship;
+            ship.init(bp, L);
+            game::Run run;
+            run.shipName = "TEST";
+            run.start(bps, db5, text, &ship, 11);
+            run.choose(SECRET);
+            RCHECK(run.eventSummary().find("  Course set for a hidden sector") != std::string::npos);
+            RCHECK(run.sector == 1 && run.sectorName() == "CIVILIAN_SECTOR");  // not yet
+            RCHECK(ship.powerLimit(data::SYS_SHIELDS) == 1);
+            run.choose(0);
+            RCHECK(run.sector == 2 && run.sectorName() == "CRYSTAL_HOME");
+            RCHECK(run.phase() == game::Run::Phase::Event && run.eventText() == "Crystals.");
+            RCHECK(ship.powerLimit(data::SYS_SHIELDS) == -1 && !run.mapRevealed() && run.saveReady);
+            game::Ship ship2;
+            ship2.init(bp, L);
+            game::Run run2;
+            RCHECK(run2.restore(run.saveBlob, bps, db5, text, &ship2));
+            RCHECK(run2.sector == 2 && run2.sectorName() == "CRYSTAL_HOME" && run2.eventText() == "Crystals.");
+            run.choose(0);  // jumps only once
+            RCHECK(run.phase() == game::Run::Phase::Map && run.sector == 2);
+        }
+        for (int k = 0; k < 2; ++k) {  // not from sector 7, nor without the hidden sector's description
+            game::Ship ship;
+            ship.init(bp, L);
+            game::Run run;
+            run.start(bps, k ? db6 : db5, text, &ship, 11);
+            const int sec = k ? 1 : 7;
+            run.sector = sec;
+            run.choose(SECRET);
+            RCHECK(run.eventSummary().find("hidden sector") == std::string::npos);
+            run.choose(0);
+            RCHECK(run.phase() == game::Run::Phase::Map && run.sector == sec && run.sectorName() == "CIVILIAN_SECTOR");
+        }
     }
 }

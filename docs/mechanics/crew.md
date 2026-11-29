@@ -9,5 +9,7 @@ Implementation: `src/game/ship_state.cpp`.
 - Walk speed: 60 grid px/s (~1.7 tiles/s). UNVERIFIED — tune against PC.
 - Player doors auto-open while crew pass (0.6 s), independent of player-forced open state.
 - Manning: crew standing on a station tile faces the station direction and plays `<race>_type_<dir>`.
-  Stations: pilot, engines, weapons, shields, sensors, doors. (manning bonuses not implemented yet)
+  Stations: pilot, engines, weapons, shields, sensors, doors. Bonuses (docs/mechanics/combat.md): pilot +5 evasion
+  (and full engine evasion), engines +5 evasion, weapons +10 % charge speed, shields ×1.1 recharge. None for
+  sensors / doors; no crew skills.
 - Initial crew placement: pilot, engines, weapons, shields stations, then one per other room. Placeholder.
