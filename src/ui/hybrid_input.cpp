@@ -9,7 +9,7 @@ const char* cmdName(Cmd c) {
         "None", "TogglePause", "OpenMenu", "ToggleZoom", "SelectCrew", "SelectAllCrew", "Deselect", "MoveCrew",
         "PowerUp", "PowerDown", "ToggleWeapon", "ToggleDrone", "ToggleAutofire", "TargetRoom", "ToggleDoor",
         "OpenAllDoors", "CloseAllDoors", "ReturnToStations", "Jump", "Cloak", "TeleportSend", "Hack",
-        "MindControl", "Battery", "RoomAction", "SaveStations",
+        "MindControl", "Battery", "RoomAction", "SaveStations", "CrewPower",
     };
     unsigned i = unsigned(c);
     return i < sizeof kNames / sizeof kNames[0] ? kNames[i] : "?";
@@ -195,6 +195,11 @@ void HybridInput::update(const plat::InputState& in, const TargetSet& targets, C
         }
     }
 
+    if (L && (in.pressed & BTN_SELECT)) {  // L then Select: crew power (no menu on release)
+        selectChord_ = true;
+        out.push(Cmd::CrewPower, h && h->kind == TargetKind::Crew ? h->id : -1,
+                 h && h->kind == TargetKind::Room ? h->id : -1);
+    }
     if (S) {  // Select held: system power
         // System ids = data::SystemId: shields 0, engines 1, oxygen 2, medbay 5.
         if (in.pressed & BTN_TRIANGLE) out.push(Cmd::PowerUp, 0);

@@ -560,6 +560,91 @@ void testCombat() {
         // crystal: half suffocation damage
         CCHECK(game::raceTraits("crystal").suffocateMul == 0.5f);
     }
+    {  // Crystal lockdown power: seals the own room for 12 s, 50 s recharge, recharged by a jump
+        Fight f;
+        f.init(0);
+        const int ci = f.a.addCrewMember("crystal");
+        CCHECK(ci >= 0);
+        CCHECK(!f.a.crystalLockdown(0));  // human
+        const int room = f.a.crew(ci).room;
+        CCHECK(f.a.crystalLockdown(ci));
+        CCHECK(f.a.roomLocked(room) && f.a.roomLockdown(room) == game::kCrystalLockTime);
+        CCHECK(!f.a.crystalLockdown(ci));  // recharging
+        f.run(13);
+        CCHECK(!f.a.roomLocked(room) && !f.a.crystalLockdown(ci));
+        f.run(38);
+        CCHECK(f.a.crystalLockdown(ci));
+        f.a.onJump();
+        CCHECK(f.a.crew(ci).lockdownCd == 0);
+        // AI: an enemy Crystal facing two intruders seals the room
+        Fight g;
+        g.init(0);
+        const int ei = g.b.addCrewMember("crystal");
+        const int er = g.b.crew(ei).room;
+        for (int k = 0; k < 2; ++k) {
+            game::Crew in = g.a.crew(k);
+            in.uid = 900 + k;
+            CCHECK(g.b.addCrew(in, er) >= 0);
+        }
+        g.battle.setAi(1, true);
+        g.run(1);
+        CCHECK(g.b.roomLocked(er));
+    }
+    {  // augments: pre-igniter, replicator, drones lost on a jump (+ recovery arm), backup DNA,
+       // O2 masks, armor rolls
+        static data::WeaponBlueprint laser = weapon(data::WeaponType::Laser, 1, 10);
+        Fight f;
+        f.init(0);
+        f.addWeapon(f.a, &laser);
+        CCHECK(f.a.setWeaponPowered(0, true));
+        f.a.augments().push_back("WEAPON_PREIGNITE");
+        f.a.resetForCombat();
+        CCHECK(f.a.weapons()[0].charged());
+        // Explosive Replicator keeps about half the missiles
+        static data::WeaponBlueprint ms = weapon(data::WeaponType::Missile, 1, 0.5f);
+        Fight m;
+        m.init(0);
+        m.a.addMissiles(100);
+        const int m0 = m.a.missiles();
+        m.a.augments().push_back("EXPLOSIVE_REPLICATOR");
+        m.addWeapon(m.a, &ms);
+        CCHECK(m.a.setWeaponPowered(0, true));
+        m.a.setAutofire(true);
+        m.a.setWeaponTarget(0, 1);
+        m.run(30);
+        const int used = m0 - m.a.missiles();
+        int shots = m.battle.stats(0).missileShots;
+        CCHECK(shots > 20 && used > shots / 4 && used < shots * 3 / 4);
+        // drones: a jump takes deployed drones; the next fight relaunches powered ones for a part
+        static data::DroneBlueprint def;
+        def.name = "D";
+        def.kind = data::DroneType::Defense;
+        Fight d;
+        d.init(0);
+        game::DroneState dst;
+        dst.bp = &def;
+        d.a.dronesMut().push_back(dst);
+        CCHECK(d.a.setDronePowered(0, true));
+        const int p0 = d.a.droneParts();
+        d.a.onJump();
+        CCHECK(!d.a.drones()[0].deployed && d.a.drones()[0].powered && d.a.droneParts() == p0);
+        d.battle.start(&d.a, &d.b, 3);
+        CCHECK(d.a.drones()[0].deployed && d.a.droneParts() == p0 - 1);
+        d.a.augments().push_back("DRONE_RECOVERY");
+        d.a.onJump();
+        CCHECK(d.a.droneParts() == p0);
+        // Backup DNA: an unpowered clone bay keeps its clones
+        Fight c;
+        c.init(0);
+        data::ShipSystemDef cb;
+        cb.id = data::SYS_CLONEBAY;
+        cb.room = 2;
+        CCHECK(c.a.installSystem(cb, 1));
+        c.a.augments().push_back("BACKUP_DNA");
+        c.a.crewMut(0).hp = 0;
+        c.run(5);
+        CCHECK(c.a.cloneCount() == 1);
+    }
     {  // battle AI vs AI is deterministic and ends
         static data::WeaponBlueprint laser = weapon(data::WeaponType::Laser, 1, 4);
         static data::WeaponBlueprint missile = weapon(data::WeaponType::Missile, 2, 8);

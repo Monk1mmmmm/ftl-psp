@@ -454,6 +454,20 @@ void ShipView::draw(const View& v, gfx::QuadBatch& qb, const Ship& ship) const {
     }
     qb.flush();
 
+    // Crystal lockdown: translucent light-blue coating over the sealed room.
+    for (int i = 0; i < layout_.roomCount; ++i) {
+        const data::Room& r = layout_.rooms[i];
+        if (ship.roomLockdown(r.id) <= 0) continue;
+        int x = int(lroundf(v.sx(gx + r.x * data::kTile))), y = int(lroundf(v.sy(gy + r.y * data::kTile)));
+        int w = int(lroundf(r.w * T)), h = int(lroundf(r.h * T));
+        qb.rect(x, y, w, h, rgba(110, 200, 255, 110));
+        qb.rect(x + 1, y + 1, w - 2, 2, rgba(200, 240, 255, 200));
+        qb.rect(x + 1, y + h - 3, w - 2, 2, rgba(200, 240, 255, 200));
+        qb.rect(x + 1, y + 3, 2, h - 6, rgba(200, 240, 255, 200));
+        qb.rect(x + w - 3, y + 3, 2, h - 6, rgba(200, 240, 255, 200));
+    }
+    qb.flush();
+
     // Walls: room outlines.
     const int wall = v.scale >= 0.7f ? 2 : 1;
     for (int i = 0; i < layout_.roomCount; ++i) {
@@ -541,7 +555,7 @@ void ShipView::draw(const View& v, gfx::QuadBatch& qb, const Ship& ship) const {
     const float k = v.scale >= 0.7f ? 2.0f : 1.0f;
     for (int i = 0; i < ship.crewCount(); ++i) {
         const Crew& c = ship.crew(i);
-        if (!c.alive || hiddenRoom(c.room)) continue;
+        if (!c.alive || (hiddenRoom(c.room) && !(lifeforms_ && c.owner != 0 && !c.traits.drone))) continue;
         static const std::string kFemale = "female";
         const RaceGfx* rg = race(c.female ? kFemale : c.race);
         const bool busy = c.manning || c.fighting || (c.working && !c.moving);

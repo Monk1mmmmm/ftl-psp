@@ -8,7 +8,7 @@ Event semantics follow the XML (docs/formats/events.md); everything else is **UN
 | Start | 16 fuel, 10 scrap, ship blueprint missiles/drone parts; sector 1 = CIVILIAN_SECTOR |
 | Map | 6×4 grid, 3 random cells removed (~21 beacons), jittered; links between beacons closer than 1.65 cells (max 5 links), then joined until connected. Start = leftmost, exit = rightmost |
 | Beacon events | sector description counts (`min..max`) shuffled over beacons; rest = `NOTHING`; exit = `FINISH_BEACON` (`_NEBULA` in nebula sectors); `unique` events at most once per run |
-| Jump | 1 fuel, only along links. Revisiting a beacon: empty (store stays) |
+| Jump | 1 fuel, only along links (`FTL_JUMPER`: docs/mechanics/augments.md). Revisiting a beacon: empty (store stays) |
 | Rebel fleet | starts left of the map, advances 1/7.5 of the map width per jump (jumping into a nebula beacon: ½ of that, ⅘ in a nebula sector; FTL wiki, exact numbers UNVERIFIED), `modifyPursuit` ±1 step. Beacons left of the line are overtaken: arriving there starts a fight with an elite rebel (`LONG_FLEET`). The map shows the next-jump position as a fainter band up to a dashed "WARNING" line with arrows (for the selected beacon), and rings beacons that will be overtaken. Our own text: the original hardcodes this |
 | Out of fuel | Star map □ (△ on a non-exit store beacon): distress call → +1–3 fuel, fleet advances one step |
 | Quests | `<quest>` goes on a random beacon that is not visited, exit, store, quest or Federation base. None free: carried to the next sector (retried each new sector while there is no room). From sector 7 on it is lost instead; pending ones are dropped in the Last Stand. UNVERIFIED |

@@ -18,6 +18,7 @@ constexpr float kLinkDist = 1.65f;      // in cell units
 constexpr float kFleetStep = 1.0f / 7.5f;  // map width per jump
 constexpr int kStartFuel = 16;  // all difficulties; starting scrap depends on difficulty
 constexpr float kOutcomeDelay = 2.8f;  // s between a fight's end and its dialog (explosion)
+constexpr int kRepairArmHull = 2;      // FTL wiki "Augmentations": hull per scrap pickup
 // Last Stand (FTL wiki "Rebel Flagship" / "The Last Stand"; docs/mechanics/flagship.md).
 constexpr int kBossCrew = 11;       // phase 1: 11 humans (not in the blueprint)
 constexpr int kFlagshipEvery = 2;   // player turns per flagship jump
@@ -315,6 +316,31 @@ bool Run::known(int b) const {
     return false;
 }
 
+bool Run::scanned(int b) const {
+    if (!player_ || !player_->hasAugment("ADV_SCANNERS") || b < 0 || b >= int(beacons_.size()) || overtaken(b))
+        return false;
+    for (int l : beacons_[size_t(b)].links)
+        if (beacons_[size_t(l)].visited) return true;
+    return false;
+}
+
+bool Run::scanShip(int b) const {
+    if (!scanned(b)) return false;
+    const Beacon& x = beacons_[size_t(b)];
+    if (x.visited || x.event < 0) return false;
+    // Only a ship the arrival event itself loads; ships from later choices are not detected.
+    const data::EventDef& e = ev_->event(x.event);
+    return e.hasShip && !e.shipLoad.empty();
+}
+
+const char* Run::scanHazard(int b) const {
+    if (!scanned(b)) return "";
+    const Beacon& x = beacons_[size_t(b)];
+    const std::string* env = &x.env;  // set once visited
+    if (!x.visited && x.event >= 0) env = &ev_->event(x.event).environment;
+    return *env == "nebula" ? "" : env->c_str();
+}
+
 void Run::genSector(const std::string& name) {
     sectorName_ = name;
     mapRevealed_ = false;
@@ -421,7 +447,8 @@ void Run::genSector(const std::string& name) {
     }
     cur_ = start;
     beacons_[size_t(start)].visited = true;
-    fleetX_ = -0.12f;
+    // Distraction Buoys: the fleet starts <value> (1) jumps further back (not in the Last Stand).
+    fleetX_ = -0.12f - kFleetStep * player_->augValue("FLEET_DISTRACTION", 1.0f);
     flagship_ = flagNext_ = -1;
     if (name == "FINAL") {
         // No exit: the Federation base sits a little right of centre, the flagship starts at the
@@ -488,13 +515,14 @@ float Run::fleetStep(int to) const {
     return kFleetStep * (nebulaSector ? 0.8f : 0.5f);
 }
 
-bool Run::canJump(int b) const {
-    if (b < 0 || b >= int(beacons_.size()) || cur_ < 0 || fuel <= 0) return false;
-    if (phase_ != Phase::Map) return false;
+bool Run::reachable(int b) const {
+    if (b < 0 || b >= int(beacons_.size()) || cur_ < 0 || b == cur_) return false;
     for (int l : beacons_[size_t(cur_)].links)
         if (l == b) return true;
-    return false;
+    return beacons_[size_t(b)].visited && player_->hasAugment("FTL_JUMPER");
 }
+
+bool Run::canJump(int b) const { return phase_ == Phase::Map && fuel > 0 && reachable(b); }
 
 bool Run::jump(int b) {
     if (!canJump(b)) return false;
@@ -516,9 +544,7 @@ bool Run::jump(int b) {
 
 bool Run::fleeTo(int b) {
     if (phase_ != Phase::Combat || !player_->ftlReady() || fuel <= 0) return false;
-    bool linked = false;
-    for (int l : beacons_[size_t(cur_)].links) linked |= l == b;
-    if (!linked) return false;
+    if (!reachable(b)) return false;
     if (bossFight_) {  // the flagship repairs; its crew is replaced only in phase 1 (FTL wiki)
         bossFight_ = false;
         bossCrew_ = bossPhase_ == 1 ? kBossCrew : bossCrewNow_;
@@ -961,6 +987,28 @@ void Run::giveItem(const std::string& what, char kind, std::string& summary) {
     summary += buf;
 }
 
+int Run::collectScrap(int amount, std::string& note) {
+    if (amount <= 0) return 0;
+    // Percentages add up and the result is rounded down (FTL wiki). Recovery arms stack. Repair
+    // Arm neither repairs nor takes its cut at full hull (wiki).
+    auto percent = [&](const char* aug, float fallback) { return int(player_->augValue(aug, fallback) * 100.0f + 0.5f); };
+    int pct = 100;
+    for (const std::string& a : player_->augments())
+        if (a == "SCRAP_COLLECTOR") pct += percent("SCRAP_COLLECTOR", 0.10f);
+    const bool repair = player_->hasAugment("REPAIR_ARM") && player_->hull() < player_->hullMax();
+    if (repair) pct -= percent("REPAIR_ARM", 0.15f);
+    const int got = amount * pct / 100;
+    scrap += got;
+    if (repair) {
+        const int before = player_->hull();
+        player_->repairHull(kRepairArmHull);
+        char buf[48];
+        snprintf(buf, sizeof buf, "  Repair Arm: hull +%d", player_->hull() - before);
+        note += buf;
+    }
+    return got;
+}
+
 void Run::reward(const std::string& level0, const std::string& type, std::string& summary) {
     std::string level = level0;
     if (level == "RANDOM") {
@@ -1010,7 +1058,8 @@ void Run::reward(const std::string& level0, const std::string& type, std::string
     } else {
         sc = scrapReward(t);
     }
-    scrap += sc;
+    std::string armNote;
+    sc = collectScrap(sc, armNote);
     fuel += fu;
     player_->addMissiles(mi);
     player_->addDroneParts(dr);
@@ -1019,6 +1068,7 @@ void Run::reward(const std::string& level0, const std::string& type, std::string
     if (fu) { snprintf(buf, sizeof buf, "  {FUEL}+%d", fu); summary += buf; }
     if (mi) { snprintf(buf, sizeof buf, "  {MISSILES}+%d", mi); summary += buf; }
     if (dr) { snprintf(buf, sizeof buf, "  {DRONES}+%d", dr); summary += buf; }
+    summary += armNote;
 }
 
 void Run::enterEvent(int idx) {
@@ -1042,6 +1092,7 @@ void Run::enterEvent(int idx) {
     const std::vector<int> rolls = std::move(pendingRolls_);
     pendingRolls_.clear();
     const bool preRolled = rolls.size() == e.items.size();
+    std::string armNote;
     for (size_t k = 0; k < e.items.size(); ++k) {
         const data::ItemMod& m = e.items[k];
         // A cost larger than what you have only happens with steal="true": it takes what is there.
@@ -1052,7 +1103,9 @@ void Run::enterEvent(int idx) {
             fuel = after = fuel + v < 0 ? 0 : fuel + v;
         } else if (m.type == "scrap") {
             before = scrap;
-            scrap = after = scrap + v < 0 ? 0 : scrap + v;
+            if (v > 0) collectScrap(v, armNote);
+            else scrap = scrap + v < 0 ? 0 : scrap + v;
+            after = scrap;
         } else if (m.type == "missiles") {
             before = player_->missiles();
             player_->addMissiles(v);
@@ -1069,6 +1122,7 @@ void Run::enterEvent(int idx) {
                                               : m.type == "scrap" ? "{SCRAP}" : "{MISSILES}", after - before);
         summary += buf;
     }
+    summary += armNote;
     if (!e.rewardType.empty()) reward(e.rewardLevel, e.rewardType, summary);
     for (const data::EventDamage& d : e.damage) {
         if (d.amount > 0) player_->damageHull(d.amount);

@@ -2,6 +2,45 @@
 
 Newest first. Each item: commit, what to check. Copy `build/psp/EBOOT.PBP` (and `out/FTLPSP.PAK` when noted).
 
+## Combat / ship augments, drones lost on jump — copy EBOOT.PBP (untested on hardware)
+
+- Drones: after a jump the deployed drones are gone; at the next fight the powered ones launch again and
+  each uses a drone part (no part: it switches off). With the Drone Recovery Arm the parts come back on
+  the jump.
+- Rock Plating / Titanium System Casing / Reverse Ion Field: some hits do no hull damage / no system
+  damage / no ion.
+- Automated Reloader, Shield Charge Booster, FTL Booster, Battery Charger: visibly a bit (battery: much)
+  faster. FTL Jammer: an escaping enemy takes twice as long.
+- Emergency Respirators: suffocation half as fast. Nanobots: crew slowly heal anywhere. Slug Repair Gel /
+  Fire Suppression: breaches / fires go away on their own. Crew stims: crew walk faster.
+- Explosive Replicator: about every other missile is not used up (you still need one).
+- Defense Scrambler: enemy defense drones never fire.
+- Hacking Stun: crew in the hacked room freeze during the pulse. Reconstructive Teleport: teleported crew
+  arrive at full health. Backup DNA Bank: an unpowered clone bay keeps its waiting crew.
+- Weapon Pre-Igniter: powered weapons are ready as the fight starts.
+- Crystal Vengeance: now and then a shard flies back when your hull is hit.
+- Firing while cloaked (not beams) shortens the cloak by 2 s; not with Stealth Weapons.
+
+## Clone bay, doors, lockdown, Zoltan power — copy EBOOT.PBP (untested on hardware)
+
+- Clone bay ship: a crew member who dies comes back in the clone bay room at full health after
+  12 / 9 / 7 s (level 1 / 2 / 3). Also one who dies aboard the enemy or goes down with it.
+- Unpower the clone bay (or get it hacked) with dead crew waiting: they are lost one by one, ~3 s each,
+  newest first.
+- Jump: waiting clones come back; hurt crew heal 8 / 16 / 25 hp even with the bay unpowered. No
+  healing in the clone bay during fights. All crew dead is still GAME OVER.
+- Boarders with your doors at level 2+ (level 1 manned counts) stop and hack at closed doors; the door
+  then stays open 7 s. Higher levels hold longer.
+- Door system hacked: your crew have to break doors, boarders walk through; opening / closing says
+  "Door system offline" (also with the door system destroyed).
+- Lockdown bomb hit, or a hacking drone attached to a system: nobody walks in or out of that room
+  (bomb: 10 s). There is no wall graphic yet.
+- Zoltan walking into a system room: +1 power bar without using the reactor (weapons / drones: free
+  power only, you power the slot). Walking out with a full reactor drops that bar; the weapon comes
+  back when power allows.
+- Crystal crew suffocate half as fast.
+- Zoltan Shield augment picked up or bought mid-run: green shield pips from the next fight.
+
 ## Cargo cap, quest carry-over, ion drone, store soft-lock — copy EBOOT.PBP (untested on hardware)
 
 - Cargo holds 4. A weapon / drone reward with no slot and full cargo says "(cargo full, sold +N)" and

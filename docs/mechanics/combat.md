@@ -28,6 +28,7 @@ Sources: weapon/drone/ship XML (stats), public FTL wiki / modding docs (rules), 
 | Chain (`<boost>` damage): each consecutive volley adds `amount` × boost (up to `count`) to ion for ion weapons (Chain Ion), else to damage; applies to shield ionization and the Zoltan shield too | XML + wiki |
 | Charge (`chargeLevels` > 1): stores up to N volleys. Aimed with ≥ 1 stored: fires the stored volleys now. Aimed while empty: waits for a full charge | XML, firing rule UNVERIFIED |
 | Bombs: teleport (0.8 s), no evasion roll, ignore normal shields, blocked by Zoltan shield | wiki |
+| Lockdown (`<lockdown>`, `BOMB_LOCK`): a hit seals the room for 12 s (wiki: same as the Crystal power) (docs/mechanics/crew.md); a hacking drone attached to a system seals its room too. `BOMB_LOCK` on the own ship: not implemented | XML + game tooltip, time from wiki |
 | Heal / repair bombs (bomb with `damage` ≤ 0, `ion` ≤ 0 and negative `persDamage` or `sysDamage`): aimed at a room on the own ship (green marker), land after 0.8 s, no flight | XML + wiki |
 
 Weapons depowered by system damage or ion (`WeaponState::autoOff`) re-power by themselves in slot order
@@ -41,7 +42,7 @@ ones). Weapons the player turned off stay off. UNVERIFIED.
 | Shield layers | `power / 2`; recharge 2 s per layer (manned ×1.1) |
 | Evasion | engines power → 0,5,10,15,20,25,28,31,35 %; +5 manned pilot, +5 manned engines; unmanned pilot: level 1 = 0, level 2 = 50 %, level 3 = 80 % (autopilot); 0 if engines/pilot unpowered or hacked; cloak +60 |
 | Crewless (AUTO) ships count all stations as manned |
-| Zoltan shield (`ENERGY_SHIELD` aug) | 5 layers at fight start, no regen (UNVERIFIED); each projectile hit or beam takes max(damage, ion) + chain boost, min 1 (heal / repair bombs: 0, UNVERIFIED); absorbs whole beams, hack/boarding drones, blocks teleporting |
+| Zoltan shield (`ENERGY_SHIELD` aug) | 5 layers at fight start (also when the augment was gained mid-run: from the next fight), no regen (UNVERIFIED); each projectile hit or beam takes max(damage, ion) + chain boost, min 1 (heal / repair bombs: 0, UNVERIFIED); absorbs whole beams, hack/boarding drones, blocks teleporting |
 | Shield drone (`SHIELD`) | +1 Zoltan layer per `cooldown`, max 2 (UNVERIFIED) |
 
 ## Projectile paths
@@ -62,7 +63,10 @@ shots of a volley can come from other directions.
 
 ## Drones
 
-Deploying costs one drone part; a deployed drone survives depower/repower until destroyed.
+Deploying costs one drone part; a deployed drone survives depower/repower until destroyed or until a jump.
+A jump loses every deployed drone (`Ship::onJump`; the Drone Recovery Arm refunds their parts). Drones left
+powered relaunch at the next fight (`Battle::start`) for a part each, or switch off if there is none
+(boarding drones don't auto-relaunch there). UNVERIFIED.
 Drone power comes from the drones system like weapons.
 `BOSS_DEFENSE_2` (no `<target>`, `<level>2</level>`) is parsed as a Defense Mk II that also shoots lasers
 (`parseDrone`, UNVERIFIED).
@@ -141,5 +145,5 @@ crew `amount` + up to sector/2 extra (≤ `max`). Real FTL scaling also depends 
 
 ## Not implemented yet
 
-Lockdown (crystal), drone pathing inside ships, defense-drone accuracy vs fast lasers beyond a
-flat roll, crew skills, enemy surrender/escape (M6), sounds (M8), explosions/hit flashes.
+`BOMB_LOCK` own-ship targeting, drone pathing inside ships, defense-drone
+accuracy vs fast lasers beyond a flat roll, crew skills.

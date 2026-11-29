@@ -61,7 +61,7 @@ while the player's drone is attached; doors while there are intruders. (Not mode
 queue, artillery about to fire, doors because of fires.)
 
 ## Not implemented / unknown
-- Door strength by difficulty (doors are not breakable yet).
+- Door strength by difficulty (breakable doors: docs/mechanics/crew.md, same on all difficulties).
 - Easy: no anti-ship battery at the exit beacon (anti-ship batteries at overtaken beacons are not
   implemented).
 - Score (×1 / ×1.25 / ×1.5) — there is no score screen yet.

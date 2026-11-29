@@ -121,6 +121,7 @@ const char* facingName(Facing f) {
 bool Ship::init(const data::ShipBlueprint& bp, const data::ShipLayout& layout, const data::Blueprints* bps) {
     layout_ = layout;
     bp_ = &bp;
+    bps_ = bps;
     weaponSlots_ = bp.weaponSlots > 0 ? bp.weaponSlots : 4;
     droneSlots_ = bp.droneSlots > 0 ? bp.droneSlots : 2;
     augments_ = bp.augments;
@@ -518,6 +519,7 @@ void Ship::updateManning(Crew& c) {
 }
 
 void Ship::tick(float dt) {
+    crewStims_ = augValue("CREW_STIMS", 0.25f);
     for (RoomState& r : rooms_)
         if (r.lockdown > 0) r.lockdown -= dt;
     const SystemState* dsys = system(data::SYS_DOORS);
@@ -543,6 +545,7 @@ void Ship::tick(float dt) {
     for (Crew& c : crew_) {
         if (!c.alive) continue;
         c.animTime += dt;
+        if (c.lockdownCd > 0) c.lockdownCd = fmaxf(0.0f, c.lockdownCd - dt);
         if (c.stun > 0) {
             c.stun -= dt;
             continue;
@@ -575,7 +578,7 @@ void Ship::tick(float dt) {
                 if (!door.locked) door.passTimer = kDoorPassTime;
             }
         }
-        float step = kWalkSpeed * c.traits.moveMul * dt;
+        float step = kWalkSpeed * c.traits.moveMul * (hostile(c) ? 1.0f : 1.0f + crewStims_) * dt;
         if (dist <= step) {
             c.x = tx;
             c.y = ty;
@@ -783,7 +786,9 @@ void Ship::tickSystemsState(float dt) {
         }
         if (isActivated(s.id)) {
             int level = s.subsystem ? s.usable() : s.power;
-            if (level > 0 && s.active <= 0 && s.hacked <= 0) s.charge = fminf(1.0f, s.charge + dt / chargeTime(s.id, level));
+            // BATTERY_BOOSTER: the battery's lock (recharge) time is halved.
+            const float ct = chargeTime(s.id, level) * (s.id == data::SYS_BATTERY && hasAugment("BATTERY_BOOSTER") ? 0.5f : 1.0f);
+            if (level > 0 && s.active <= 0 && s.hacked <= 0) s.charge = fminf(1.0f, s.charge + dt / ct);
             else if (level <= 0) s.charge = 0;
         }
         if (s.subsystem) {
@@ -840,7 +845,7 @@ void Ship::tickCombatSystems(float dt) {
             --shieldLayers_;
         }
     } else if (shieldLayers_ < smax) {
-        float rate = sh && sh->manned ? 1.1f : 1.0f;
+        float rate = (sh && sh->manned ? 1.1f : 1.0f) * (1.0f + augValue("SHIELD_RECHARGE", 0.15f));
         shieldCharge_ += dt * rate / kShieldRechargeTime;
         if (shieldCharge_ >= 1.0f) {
             shieldCharge_ = 0;
@@ -890,10 +895,12 @@ void Ship::tickCombatSystems(float dt) {
         const SystemState* pil = system(data::SYS_PILOT);
         bool piloted = pil && pil->power > 0 && pil->hacked <= 0 && (pil->manned || automated_ || pil->usable() >= 2);
         if (eng && eng->power > 0 && eng->hacked <= 0 && piloted)
-            ftlCharge_ = fminf(1.0f, ftlCharge_ + dt * (1.0f + 0.25f * float(eng->power - 1)) / 40.0f);
+            ftlCharge_ = fminf(1.0f, ftlCharge_ + dt * (1.0f + 0.25f * float(eng->power - 1)) *
+                                                (1.0f + augValue("FTL_BOOSTER", 0.25f)) / (40.0f * ftlJam_));
     }
     bool hacked = ws && ws->hacked > 0;
-    float rate = 1.0f + (ws && (ws->manned || automated_) ? kMannedChargeBonus : 0.0f);
+    float rate = (1.0f + (ws && (ws->manned || automated_) ? kMannedChargeBonus : 0.0f)) *
+                 (1.0f + augValue("AUTO_COOLDOWN", 0.10f));  // Automated Re-loader
     for (WeaponState& w : weapons_) {
         if (!w.powered) {
             w.charge = fmaxf(0.0f, w.charge - dt * 2.0f);
@@ -973,12 +980,15 @@ int Ship::takeHit(int roomId, const data::WeaponBlueprint& w, int damageOverride
     }
     int hullDmg = dmg;
     if (w.hullBust && !systemInRoom(roomId)) hullDmg *= 2;
+    if (hullDmg > 0 && augRoll("ROCK_ARMOR", 0.15f)) hullDmg = 0;  // systems still take the hit
     hull_ -= hullDmg;
     if (hull_ < 0) hull_ = 0;
     int sysDmg = dmg + w.sysDamage;
+    if (sysDmg > 0 && systemInRoom(roomId) && augRoll("SYSTEM_CASING", 0.15f)) sysDmg = 0;
     if (sysDmg != 0) damageSystemInRoom(roomId, sysDmg);
     int pers = dmg + w.persDamage;
     if (pers != 0) damageCrewInRoom(roomId, kCrewDamagePerPoint * float(pers));
+    if (ion > 0 && augRoll("ION_ARMOR", 0.5f)) ion = 0;
     ionize(roomId, ion);
     if (w.stun > 0) stunRoom(roomId, w.stun);
     else if (w.stunChance > 0 && rng_.below(10) < uint32_t(w.stunChance)) stunRoom(roomId, kDefaultStun);
@@ -1215,6 +1225,15 @@ TileState* Ship::tileMut(int tx, int ty) {
 
 const TileState* Ship::tile(int tx, int ty) const { return const_cast<Ship*>(this)->tileMut(tx, ty); }
 
+bool Ship::crystalLockdown(int i) {
+    if (i < 0 || i >= int(crew_.size())) return false;
+    Crew& c = crew_[size_t(i)];
+    if (!c.alive || c.race != "crystal" || c.stun > 0 || c.lockdownCd > 0 || roomIndex(c.room) < 0) return false;
+    lockRoom(c.room, kCrystalLockTime);
+    c.lockdownCd = kCrystalRecharge;
+    return true;
+}
+
 void Ship::lockRoom(int roomId, float seconds) {
     const int i = roomIndex(roomId);
     if (i >= 0 && rooms_[size_t(i)].lockdown < seconds) rooms_[size_t(i)].lockdown = seconds;
@@ -1442,16 +1461,29 @@ void Ship::tickJobs(float dt) {
 
 void Ship::tickCrewHazards(float dt) {
     const SystemState* med = system(data::SYS_MEDBAY);  // the clone bay heals on jumps only
+    const float o2Masks = 1.0f - augValue("O2_MASKS", 0.5f);       // half damage from low oxygen
+    const float nano = augValue("NANO_MEDBAY", 0.25f);             // heal outside the medbay
+    // Slug Repair Gel / Fire Suppression: breaches / fires fix themselves (rates UNVERIFIED:
+    // gel = value x one crewman, suppression = one crewman per burning tile).
+    const float gel = augValue("SLUG_GEL", 0.25f), ext = hasAugment("FIRE_EXTINGUISHERS") ? 1.0f : 0.0f;
+    if (gel > 0 || ext > 0)
+        for (TileState& t : tiles_) {
+            if (gel > 0 && t.breach > 0) t.breach = fmaxf(0.0f, t.breach - kBreachRepair * gel * dt);
+            if (ext > 0 && t.fire > 0) t.fire = fmaxf(0.0f, t.fire - kFightRate * ext * dt);
+        }
     for (Crew& c : crew_) {
         if (!c.alive) continue;
         float o2 = roomOxygen(c.room);
-        if (c.traits.needsO2 && o2 < kSuffocateBelow) c.hp -= kSuffocateDps * c.traits.suffocateMul * dt;
+        if (c.traits.needsO2 && o2 < kSuffocateBelow)
+            c.hp -= kSuffocateDps * c.traits.suffocateMul * (hostile(c) ? 1.0f : o2Masks) * dt;
         const TileState* t = tileMut(c.tileX, c.tileY);
         if (t && t->fire > 0 && !c.traits.fireImmune) c.hp -= kFireDps * dt;
         if (med && med->power > 0 && c.room == med->room && !c.traits.drone) {
             float heal = kMedbayHealPerBar * float(med->power) * dt * (med->id == data::SYS_CLONEBAY ? 0.25f : 1.0f);
             if (med->hacked > 0) c.hp -= heal;  // hacked medbay hurts
             else if (!hostile(c)) c.hp += heal;
+        } else if (nano > 0 && !hostile(c) && !c.traits.drone) {
+            c.hp += kMedbayHealPerBar * nano * dt;  // UNVERIFIED rate: a level-1 medbay x value
         }
         if (c.hp > c.traits.maxHp) c.hp = c.traits.maxHp;
         if (c.hp <= 0) {
@@ -1560,6 +1592,17 @@ bool Ship::hasAugment(const char* n) const {
     return false;
 }
 
+bool Ship::augRoll(const char* n, float fallback) {
+    const float p = augValue(n, fallback);
+    return p > 0 && rng_.below(1000) < uint32_t(p * 1000.0f);
+}
+
+float Ship::augValue(const char* n, float fallback) const {
+    if (!hasAugment(n)) return 0;
+    const data::ItemInfo* a = bps_ ? bps_->augment(n) : nullptr;
+    return a && a->hasValue ? a->value : fallback;
+}
+
 int Ship::systemMax(data::SystemId id) const {
     if (bp_)
         if (const data::ShipSystemDef* d = bp_->system(id))
@@ -1646,7 +1689,7 @@ void Ship::tickClones(float dt) {
             cloneT_ = 0;
             reviveClone();
         }
-    } else {  // off / hacked: the newest clone is erased every kCloneLoss s
+    } else if (!hasAugment("BACKUP_DNA")) {  // off / hacked: the newest clone is erased every kCloneLoss s
         cloneLoss_ += dt;
         if (cloneLoss_ >= kCloneLoss) {
             cloneLoss_ = 0;
@@ -1657,6 +1700,16 @@ void Ship::tickClones(float dt) {
 }
 
 void Ship::onJump() {
+    for (Crew& c : crew_) c.lockdownCd = 0;  // wiki: recharged by a jump (not for crew in the clone bay)
+    // Drones don't survive a jump: powered ones relaunch at the next fight for a new part
+    // (Battle::start). Drone Recovery Arm: the parts of retrieved drones come back.
+    const bool recover = hasAugment("DRONE_RECOVERY");
+    for (DroneState& d : drones_) {
+        if (!d.deployed) continue;
+        d.deployed = false;
+        d.timer = 0;
+        if (recover) ++droneParts_;
+    }
     const SystemState* s = system(data::SYS_CLONEBAY);
     if (!s) return;
     while (!clones_.empty()) reviveClone();  // the queue doesn't outlive a jump (UNVERIFIED)
@@ -1744,6 +1797,12 @@ void Ship::resetForCombat() {
     for (int i = int(crew_.size()) - 1; i >= 0; --i)
         if (!crew_[size_t(i)].alive || hostile(crew_[size_t(i)])) crew_.erase(crew_.begin() + i);
     if (hasAugment("ENERGY_SHIELD")) superShield_ = superShieldMax_ = 5;  // also when gained mid-run
+    if (hasAugment("WEAPON_PREIGNITE"))  // Weapon Pre-Igniter: powered weapons start the fight charged
+        for (WeaponState& w : weapons_) {
+            if (!w.powered) continue;
+            if (w.bp->chargeLevels > 1) w.chargedLevels = w.bp->chargeLevels;
+            else w.charge = w.cooldown();
+        }
 }
 
 void Ship::nameCrew(Crew& c) {
@@ -1780,6 +1839,7 @@ void Ship::saveState(core::SaveWriter& w) const {
 }
 
 bool Ship::loadState(core::SaveReader& r, const data::Blueprints& bps) {
+    bps_ = &bps;
     weapons_.clear();
     drones_.clear();
     crew_.clear();

@@ -271,6 +271,10 @@ bool Blueprints::load(const core::Pak& pak) {
             it.cost = n->childInt("cost");
             it.rarity = n->childInt("rarity");
             it.maxPower = n->childInt("maxPower");
+            if (const char* v = n->childText("value")) {
+                it.value = float(atof(v));
+                it.hasValue = true;
+            }
             if (const core::XmlNode* uc = n->first("upgradeCost"))
                 for (const core::XmlNode* l = uc->first("level"); l; l = l->nextNamed("level")) it.upgradeCost.push_back(atoi(l->text));
             m[nm] = it;

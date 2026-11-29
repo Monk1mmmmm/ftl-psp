@@ -789,14 +789,36 @@ struct ShipViewer {
         for (int c = 0; c < sh.crewCount(); ++c) {
             const game::Crew& cr = sh.crew(c);
             if (!cr.alive || cr.owner != 0) continue;
-            for (int i = 0; i < L.roomCount; ++i)
-                if (L.rooms[i].id == cr.room) out[size_t(i)] = 0;
+            const data::Room* in = L.room(cr.room);
+            const bool slug = cr.race == "slug";
+            for (int i = 0; i < L.roomCount; ++i) {
+                const data::Room& r = L.rooms[i];
+                if (r.id == cr.room || (slug && in && roomsTouch(*in, r))) out[size_t(i)] = 0;
+            }
         }
+    }
+    // Share at least one tile edge (door or not).
+    static bool roomsTouch(const data::Room& a, const data::Room& b) {
+        const int ox = (a.x + a.w < b.x + b.w ? a.x + a.w : b.x + b.w) - (a.x > b.x ? a.x : b.x);
+        const int oy = (a.y + a.h < b.y + b.h ? a.y + a.h : b.y + b.h) - (a.y > b.y ? a.y : b.y);
+        return (ox == 0 && oy > 0) || (oy == 0 && ox > 0);
+    }
+    // A living Slug of ours, on either ship, senses enemy lifeforms on both.
+    bool slugSense() const {
+        for (int k = 0; k < (enemyOk ? 2 : 1); ++k) {
+            const game::Ship& sh = k ? enemy : sim;
+            for (int c = 0; c < sh.crewCount(); ++c)
+                if (sh.crew(c).alive && sh.crew(c).owner == 0 && sh.crew(c).race == "slug") return true;
+        }
+        return false;
     }
     std::vector<char> visTmp;
     void updateVision() {
         static const std::vector<char> kAll;
         const int lvl = sensorLevel();
+        const bool sense = slugSense();
+        ship.setLifeforms(sense);
+        enemyView.setLifeforms(sense);
         if (lvl >= 1) ship.setHiddenRooms(kAll);
         else {
             hiddenRooms(sim, visTmp);
@@ -1045,7 +1067,7 @@ struct ShipViewer {
     void mindAt(int onShip, int room) {
         aim = Aim::None;
         targeting = -1;
-        if (onShip == 1 && sensorLevel() < 2) {  // needs sight of the room (own crew there counts)
+        if (onShip == 1 && sensorLevel() < 2 && !slugSense()) {  // needs sight of the room (own crew there counts)
             bool seen = false;
             for (int i = 0; i < enemy.crewCount(); ++i) seen |= enemy.crew(i).alive && enemy.crew(i).owner == 0 && enemy.crew(i).room == room;
             if (!seen) {
@@ -1061,6 +1083,22 @@ struct ShipViewer {
             case M::NoTarget: say("No enemy crew to control there"); break;
             case M::Shielded: say("Blocked by the enemy's Zoltan shield"); break;
         }
+    }
+
+    // Crystal lockdown: all selected Crystals, else the one under the cursor (crew or room).
+    void crewPower(int hoverCrew, int hoverRoom) {
+        bool anySel = false;
+        for (int i = 0; i < sim.crewCount(); ++i) anySel |= ship.selected(i) && orderable(i) && sim.crew(i).race == "crystal";
+        int found = 0, fired = 0;
+        for (int i = 0; i < sim.crewCount(); ++i) {
+            if (!orderable(i) || sim.crew(i).race != "crystal") continue;
+            if (anySel ? !ship.selected(i) : i != hoverCrew && sim.crew(i).room != hoverRoom) continue;
+            ++found;
+            if (sim.crystalLockdown(i)) ++fired;
+            if (!anySel && fired) break;  // one is enough for a hovered room
+        }
+        if (fired) say(text.get("button_lockdown"));
+        else say(found ? "Not Ready: Lockdown power charging" : "Select a Crystal crew member");
     }
 
     void apply(const ui::Command& c) {
@@ -1252,6 +1290,7 @@ struct ShipViewer {
                 }
                 break;
             }
+            case ui::Cmd::CrewPower: crewPower(c.a, c.b); break;
             case ui::Cmd::ToggleDoor:
                 if (!sim.toggleDoor(c.a)) {
                     say("Door system offline");
@@ -1956,6 +1995,11 @@ struct ShipViewer {
         }
     }
 
+    static void lockdownText(const game::Crew& c, char* out, size_t n) {
+        if (c.lockdownCd > 0) snprintf(out, n, "LOCKDOWN %ds", int(ceilf(c.lockdownCd)));
+        else snprintf(out, n, "LOCKDOWN ready");
+    }
+
     // Context-sensitive hint line (rich text with button icons).
     void hintText(char* out, size_t n) const {
         using namespace plat;
@@ -1965,7 +2009,15 @@ struct ShipViewer {
         if (L && R) { snprintf(out, n, "{X} Jump  {SQ} Open doors  {O} Close doors  {TRI} Stations (hold: save)\n{UP} Cloak  {DOWN} Teleport  {LEFT} Hack  {RIGHT} Mind  {START} Battery"); return; }
         // R stays one line: the weapon bar under it is what you look at while holding R.
         if (R) { snprintf(out, n, "{X}{O}{SQ}{TRI} Weapons  {UP}{RIGHT}{DOWN} Drones  {LEFT} Autofire  {START} Zoom"); return; }
-        if (L) { snprintf(out, n, "{X}{O}{SQ}{TRI} Crew 1-4  {DPAD} Crew 5-8\n{START} All crew  Tap {L}: D-pad mode"); return; }
+        if (L) {
+            char lk[48] = "";
+            for (int i = 0; i < sim.crewCount(); ++i)  // selected Crystal first, else the first one
+                if (orderable(i) && sim.crew(i).race == "crystal" && (!lk[0] || ship.selected(i)))
+                    lockdownText(sim.crew(i), lk, sizeof lk);
+            snprintf(out, n, "{X}{O}{SQ}{TRI} Crew 1-4  {DPAD} Crew 5-8\n{START} All crew  %s%s  Tap {L}: D-pad mode",
+                     lk[0] ? "{SELECT} " : "", lk);
+            return;
+        }
         switch (aim) {
             case Aim::Weapon: snprintf(out, n, "{X} Fire at room  {DPAD} Enemy rooms  {O} Cancel  {R}+same key: power off"); return;
             case Aim::Beam2: snprintf(out, n, "{X} Beam sweeps toward this room  {DPAD} Enemy rooms  {O} Cancel"); return;
@@ -1995,8 +2047,11 @@ struct ShipViewer {
                     const game::Crew& c = sim.crew(t.id);
                     const data::ItemInfo* ci = bps.crew(c.race.c_str());
                     const char* race = ci && !ci->titleId.empty() ? text.get(ci->titleId.c_str()) : c.race.c_str();
-                    snprintf(out, n, "{X} Select %s (%s, %d/%d HP)  {O} Deselect%s", c.name.empty() ? race : c.name.c_str(),
-                             race, int(c.hp + 0.5f), int(c.traits.maxHp), tail);
+                    char lk[48] = "";
+                    if (c.race == "crystal") lockdownText(c, lk, sizeof lk);
+                    snprintf(out, n, "{X} Select %s (%s, %d/%d HP)  %s%s%s", c.name.empty() ? race : c.name.c_str(),
+                             race, int(c.hp + 0.5f), int(c.traits.maxHp), lk[0] ? "{L}+{SELECT} " : "{O} Deselect", lk,
+                             tail);
                     return;
                 }
                 snprintf(out, n, "{X} Select crew  {O} Deselect  {DPAD} %s%s", mode, tail);
@@ -2087,6 +2142,7 @@ struct ShipViewer {
             "#CREW (HOLD {L})",
             "{L}+{X}{O}{SQ}{TRI} Select crew 1-4",
             "{L}+{DPAD} Select crew 5-8     {L}+{START} Select all",
+            "{L}+{SELECT} Crystal lockdown (selected / hovered)",
             "#WEAPONS (HOLD {R})",
             "{R}+{X}{O}{SQ}{TRI} Weapon 1-4",
             "{R}+{UP}{RIGHT}{DOWN} Drone 1-3     {R}+{LEFT} Autofire",
@@ -2254,6 +2310,21 @@ struct ShipViewer {
                 if (kAct[k] == data::SYS_HACKING && battle.hackAttached(0)) snprintf(b2 + strlen(b2), sizeof b2 - strlen(b2), "*");
                 small->draw(float(lx), float(ly), b2, st->charge >= 1.0f ? rgba(120, 230, 120) : rgba(170, 175, 190));
                 ly += small->lineHeight() - 2;
+            }
+            // Clone bay queue: "Cloning N" + progress of the next clone (red while it can't run).
+            if (s.cloneCount() > 0) {
+                const game::SystemState* cb = s.system(data::SYS_CLONEBAY);
+                const bool on = cb && cb->power > 0 && cb->usable() > 0 && cb->hacked <= 0;
+                const uint32_t col = on ? rgba(120, 230, 120) : rgba(255, 90, 70);
+                char b3[24];
+                snprintf(b3, sizeof b3, "Cloning %d", s.cloneCount());
+                const int bx = lx + small->measure(b3) + 4;
+                batch.rect(lx - 2, ly, bx + 43 - lx, small->lineHeight() - 1, rgba(0, 0, 0, 190));
+                batch.rect(bx - 1, ly + 2, 42, 6, rgba(0, 0, 0, 220));
+                batch.rect(bx, ly + 3, 40, 4, rgba(50, 55, 60));
+                batch.rect(bx, ly + 3, int(40 * s.cloneFrac()), 4, col);
+                batch.flush();
+                small->draw(float(lx), float(ly), b3, col);
             }
         }
     }

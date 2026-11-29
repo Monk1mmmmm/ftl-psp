@@ -126,6 +126,7 @@ private:
     void drawGibs(const View& v) const;
 
     std::vector<char> hidden_;  // per layout room index: no sensor vision (dark, crew/fires hidden)
+    bool lifeforms_ = false;    // Slug telepathy: enemy crew show even in dark rooms
     bool hiddenRoom(int roomId) const;
     bool hiddenTile(const Ship& ship, int tx, int ty) const;
 
@@ -133,6 +134,7 @@ public:
     float destroyedTime() const { return destroyedT_; }
     // Sensor vision (main.cpp computes the rule): one flag per layout room index; empty = all visible.
     void setHiddenRooms(const std::vector<char>& h) { hidden_ = h; }
+    void setLifeforms(bool on) { lifeforms_ = on; }
 };
 
 }  // namespace game

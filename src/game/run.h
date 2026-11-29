@@ -80,6 +80,9 @@ public:
     float fleetStep(int to = -1) const;
     float fleetNextX(int to = -1) const { return fleetX_ + fleetStep(to); }
     bool overtaken(int b) const { return b >= 0 && (beacons_[size_t(b)].x < fleetX_ || beacons_[size_t(b)].rebel); }
+    // Run augments (docs/mechanics/augments.md). reachable: linked to the current beacon, or visited
+    // before with FTL_JUMPER (ignores phase and fuel; canJump / fleeTo check those).
+    bool reachable(int b) const;
     bool canJump(int b) const;
     bool jump(int b);
     bool atExit() const { return cur_ >= 0 && beacons_[size_t(cur_)].exit; }
@@ -87,6 +90,10 @@ public:
     // visited beacon, or after an event <reveal_map/> (rest of the sector). UNVERIFIED.
     bool known(int b) const;
     bool mapRevealed() const { return mapRevealed_; }
+    // ADV_SCANNERS: beacons next to a visited one show ship presence and hazards.
+    bool scanned(int b) const;
+    bool scanShip(int b) const;
+    const char* scanHazard(int b) const;  // <environment type> except nebula (drawn anyway); "" = none
     bool inNebula() const { return cur_ >= 0 && beacons_[size_t(cur_)].nebula; }  // sensors blind
     const std::string& sectorTitle() const { return sectorTitle_; }
     const std::string& sectorName() const { return sectorName_; }  // sectorDescription name
@@ -213,6 +220,9 @@ private:
     void enterEvent(int idx);
     void endDialog();
     void arrive();
+    // Every scrap gain except store sales: SCRAP_COLLECTOR / REPAIR_ARM. Returns the scrap added;
+    // `note` gets the Repair Arm line.
+    int collectScrap(int amount, std::string& note);
     void reward(const std::string& level, const std::string& type, std::string& summary);
     void giveItem(const std::string& what, char kind, std::string& summary);  // kind 'w','d','a'
     void removeItem(const std::string& name, std::string& summary);

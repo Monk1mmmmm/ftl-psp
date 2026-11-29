@@ -21,6 +21,7 @@ Implementation: `src/ui/hybrid_input.cpp` → `ui::Cmd` commands (game logic nev
 | L + ✕ ○ □ △ | Select crew 1–4 |
 | L + ↑ → ↓ ← | Select crew 5–8 |
 | L + Start | Select all crew |
+| L + Select | Crystal lockdown: selected Crystals, else the Crystal under the cursor (crew or room) |
 
 ## R held — weapons & drones
 | Button | Action |
@@ -59,7 +60,7 @@ Start + Select = quit (dev builds).
 | Screen | Controls |
 |---|---|
 | Event dialog | ↑↓ choose, ✕ confirm, L/R scroll long text. Blue choices need something you have |
-| Star map (L+R+✕) | D-pad picks a connected beacon, ✕ jump (1 fuel), △ next sector at the exit, □ distress call when out of fuel (Last Stand with fuel: □ wait a turn), ○ close. At a store beacon □ opens the store, and on a non-exit one △ = distress call (0 fuel) or wait. In a fight it opens only when the FTL drive is charged: ✕ escapes |
+| Star map (L+R+✕) | D-pad picks a connected beacon (with Adv. FTL Navigation also visited ones), ✕ jump (1 fuel), △ next sector at the exit, □ distress call when out of fuel (Last Stand with fuel: □ wait a turn), ○ close. At a store beacon □ opens the store, and on a non-exit one △ = distress call (0 fuel) or wait. In a fight it opens only when the FTL drive is charged: ✕ escapes |
 | Store | ↑↓ choose, ✕ buy (or sell a weapon from the bottom of the list), ○ leave |
 | Sector select | ↑↓ choose, ✕ jump |
 | Game over | ✕ new run |

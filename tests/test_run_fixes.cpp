@@ -1,4 +1,5 @@
 // Run fixes: cargo cap, quest carry-over to the next sector. Synthetic XML only.
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -275,10 +276,141 @@ void testStore() {
     }
 }
 
+// Run augments (docs/mechanics/augments.md).
+void testRunAugments() {
+    static data::EventDb db;
+    loadEvents(db,
+               "<FTL><event name=\"START_BEACON\"><text>s</text>"
+               "<choice><text>pay</text><event><text>p</text><item_modify><item type=\"scrap\" min=\"39\" max=\"39\"/></item_modify></event></choice>"
+               "<choice><text>lose</text><event><text>l</text><item_modify><item type=\"scrap\" min=\"-5\" max=\"-5\"/></item_modify></event></choice>"
+               "<choice req=\"STASIS_POD\"><text>pod</text><event><text>o</text><remove name=\"STASIS_POD\"/></event></choice>"
+               "<choice><text>get</text><event><text>g</text><augment name=\"STASIS_POD\"/></event></choice>"
+               "</event>"
+               "<event name=\"FOE\"><text>f</text><ship load=\"X\" hostile=\"false\"/><environment type=\"asteroid\"/></event>"
+               "<sectorDescription name=\"CIVILIAN_SECTOR\"><startEvent>START_BEACON</startEvent>"
+               "<event name=\"FOE\" min=\"40\" max=\"40\"/></sectorDescription></FTL>");
+    static data::TextDb text;
+    static data::Blueprints bps;
+    loadBlueprints(bps,
+                   "<FTL><augBlueprint name=\"SCRAP_COLLECTOR\"><value>0.10</value></augBlueprint>"
+                   "<augBlueprint name=\"REPAIR_ARM\"><value>0.15</value></augBlueprint>"
+                   "<augBlueprint name=\"FLEET_DISTRACTION\"><value>1.f</value></augBlueprint>"
+                   "<augBlueprint name=\"FTL_JUMPER\"/><augBlueprint name=\"ADV_SCANNERS\"/>"
+                   "<augBlueprint name=\"STASIS_POD\"><cost>30</cost></augBlueprint></FTL>");
+    data::ShipLayout L;
+    L.rooms[L.roomCount++] = data::Room{0, 0, 0, 2, 2};
+    data::ShipBlueprint bp;
+    bp.name = "TEST";
+    bp.health = 30;
+    bp.crewClasses = {"human"};
+    bp.crewCount = 1;
+
+    // Scrap after the start event's choice `c`, from 100, with these augments and hull damage.
+    auto scrapAfter = [&](std::vector<std::string> augs, int damage, int c, int* hull) {
+        game::Ship ship;
+        ship.init(bp, L, &bps);
+        ship.augments() = augs;
+        if (damage) ship.damageHull(damage);
+        game::Run run;
+        run.start(bps, db, text, &ship, 5);
+        run.scrap = 100;
+        run.choose(c);
+        if (hull) *hull = ship.hull();
+        return run.scrap;
+    };
+    int hull = 0;
+    FCHECK(scrapAfter({}, 0, 0, nullptr) == 139);
+    FCHECK(scrapAfter({"SCRAP_COLLECTOR"}, 0, 0, nullptr) == 142);                     // 42.9 rounded down
+    FCHECK(scrapAfter({"SCRAP_COLLECTOR", "SCRAP_COLLECTOR"}, 0, 0, nullptr) == 146);  // 46.8
+    FCHECK(scrapAfter({"SCRAP_COLLECTOR"}, 0, 1, nullptr) == 95);                      // losses unchanged
+    FCHECK(scrapAfter({"REPAIR_ARM"}, 5, 0, &hull) == 133 && hull == 27);              // 33.15, +2 hull
+    FCHECK(scrapAfter({"REPAIR_ARM"}, 0, 0, &hull) == 139 && hull == 30);              // full hull: no cut
+    FCHECK(scrapAfter({"REPAIR_ARM"}, 5, 1, &hull) == 95 && hull == 25);               // not a pickup
+    FCHECK(scrapAfter({"REPAIR_ARM", "SCRAP_COLLECTOR"}, 5, 0, nullptr) == 137);       // 37.05
+
+    {  // stasis pod: given by an event, enables and is consumed by a blue option
+        game::Ship ship;
+        ship.init(bp, L, &bps);
+        game::Run run;
+        run.start(bps, db, text, &ship, 5);
+        FCHECK(run.choices().size() == 3);
+        run.choose(2);
+        FCHECK(ship.hasAugment("STASIS_POD"));
+        run.snapshot(game::Run::Pending::SectorStart);
+        game::Ship s2;
+        s2.init(bp, L, &bps);
+        game::Run r2;
+        FCHECK(r2.restore(run.saveBlob, bps, db, text, &s2));
+        FCHECK(r2.choices().size() == 4);
+        r2.choose(2);
+        FCHECK(!s2.hasAugment("STASIS_POD"));
+    }
+
+    auto fleetAtStart = [&](bool buoys) {
+        game::Ship ship;
+        ship.init(bp, L, &bps);
+        if (buoys) ship.augments() = {"FLEET_DISTRACTION"};
+        game::Run run;
+        run.start(bps, db, text, &ship, 5);
+        const float step = run.fleetStep();
+        return run.fleetX() / step;
+    };
+    FCHECK(fabsf(fleetAtStart(false) - fleetAtStart(true) - 1.0f) < 1e-4f);
+
+    game::Ship ship;
+    ship.init(bp, L, &bps);
+    game::Run run;
+    run.start(bps, db, text, &ship, 5);
+    run.choose(1);
+    run.choose(0);
+    FCHECK(run.phase() == game::Run::Phase::Map);
+    run.fuel = 10;
+
+    const int start = run.current();
+    int next = run.beacons()[size_t(start)].links[0];
+    for (int l : run.beacons()[size_t(start)].links)
+        if (!run.beacons()[size_t(l)].exit) next = l;
+    FCHECK(!run.scanned(next) && !run.scanShip(next) && !*run.scanHazard(next));
+    ship.augments() = {"ADV_SCANNERS"};
+    FCHECK(run.scanShip(next) && std::string(run.scanHazard(next)) == "asteroid");
+    for (int i = 0; i < int(run.beacons().size()); ++i) {
+        bool adjacent = false;
+        for (int l : run.beacons()[size_t(i)].links) adjacent |= l == start;
+        if (!adjacent) FCHECK(!run.scanned(i));
+    }
+
+    // Walk two links away from the start, then jump straight back.
+    auto linkedTo = [&](int a, int b) {
+        for (int l : run.beacons()[size_t(a)].links)
+            if (l == b) return true;
+        return false;
+    };
+    auto go = [&](int b) {
+        FCHECK(run.jump(b));
+        while (run.phase() == game::Run::Phase::Event) run.choose(0);
+    };
+    go(next);
+    FCHECK(!run.scanShip(next));  // visited
+    int far = -1;
+    for (int l : run.beacons()[size_t(next)].links)
+        if (l != start && !linkedTo(l, start)) far = l;
+    FCHECK(far >= 0);
+    if (far < 0) return;
+    go(far);
+    FCHECK(!run.reachable(start) && !run.canJump(start));
+    ship.augments() = {"FTL_JUMPER"};
+    FCHECK(run.reachable(start) && !run.reachable(far));
+    for (int i = 0; i < int(run.beacons().size()); ++i)
+        if (!run.beacons()[size_t(i)].visited && !linkedTo(far, i)) FCHECK(!run.reachable(i));
+    const int fuel0 = run.fuel;
+    FCHECK(run.jump(start) && run.current() == start && run.fuel == fuel0 - 1);
+}
+
 }  // namespace
 
 void testRunFixes() {
     testStore();
+    testRunAugments();
     static data::EventDb db;
     {
         core::XmlDoc doc;

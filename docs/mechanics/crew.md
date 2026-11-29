@@ -7,9 +7,81 @@ Implementation: `src/game/ship_state.cpp`.
 - Destination slot: the room's station slot first (if the room has a manned system and it's free), else first free
   tile row-major. Tiles are reserved by destination so two crew never target the same tile.
 - Walk speed: 60 grid px/s (~1.7 tiles/s). UNVERIFIED — tune against PC.
-- Player doors auto-open while crew pass (0.6 s), independent of player-forced open state.
+- Doors auto-open while crew pass (0.6 s), independent of player-forced open state (exceptions: Doors below).
 - Manning: crew standing on a station tile faces the station direction and plays `<race>_type_<dir>`.
   Stations: pilot, engines, weapons, shields, sensors, doors. Bonuses (docs/mechanics/combat.md): pilot +5 evasion
   (and full engine evasion), engines +5 evasion, weapons +10 % charge speed, shields ×1.1 recharge. None for
   sensors / doors; no crew skills.
 - Initial crew placement: pilot, engines, weapons, shields stations, then one per other room. Placeholder.
+
+## Doors (FTL wiki "Boarding", "Hacking"; times UNVERIFIED)
+
+| Rule | Value / behaviour |
+|---|---|
+| Blast level | door system usable level, +1 if manned; boarders must break closed doors at level 2+ |
+| Break time (one crewman, fight ×1) | level 2 / 3 / 4+: 6 / 10 / 14 s; rate = fight multiplier, floor 0.5; several crew add up |
+| Broken door | stays open 7 s, then closes at full strength |
+| Hacked door system | all doors locked; the ship's own crew must break them as level 3 blast doors; boarders pass |
+| Door control | needs a usable, unhacked door system (ships without one: always allowed); UI "Door system offline" |
+
+- "Boarders" = any crew hostile to the ship.
+- Door strength by difficulty: not modelled.
+
+## Lockdown
+
+- A room is sealed while a lockdown bomb's timer runs (docs/mechanics/combat.md) or a hacking drone is
+  attached to its system (game tooltip "Lockdown a system room...").
+- Sealed: no crew (own or boarders) walks in or out; they wait at the wall.
+- Locked rooms are drawn with a translucent light-blue coating (our own look).
+
+## Race abilities
+
+### Crystal lockdown power (wiki "Crystal"; game text `crew_crystal_power_1`, `button_lockdown`)
+
+`Ship::crystalLockdown`, AI in `Battle::aiCrew`.
+
+| Rule | Value |
+|---|---|
+| Effect | the room the Crystal stands in is sealed (`Ship::lockRoom`) |
+| Duration | 12 s (wiki). The lockdown bomb uses the same 12 s |
+| Recharge | 50 s from activation (wiki); instant on jump (wiki; crew in the clone bay keep theirs) |
+| Not usable | while stunned or recharging; by mind-controlled crew for the player (UNVERIFIED) |
+| AI | any AI-side Crystal (home or boarding) with 2+ hostiles in its room, if not already sealed (our choice) |
+| Controls | L + Select (docs/controls.md); readiness shown in the hint bar |
+
+Not implemented: breaking the coating, blocked manual door control, door health reset; ordering our own
+boarders (so no player lockdown on the enemy ship); recharge is not stored in save files.
+
+### Slug telepathy
+
+See docs/mechanics/sensors.md. Mind control immunity: `crew_slug_power_2`.
+
+## Zoltan power
+
+| Rule | Value / behaviour |
+|---|---|
+| Free bar | each own Zoltan standing (not walking) in a non-subsystem room gives +1 bar, up to the system's usable level; counted in `power`, not in the reactor (`SystemState::zoltan`) |
+| On arrival | other systems get the bar added at once; weapons / drones only get free slot power (nothing is powered automatically) |
+| On leaving | if the reactor can't cover the bar, that system loses power; a weapon cut this way is flagged `autoOff` (re-powers, docs/mechanics/combat.md) |
+
+## Suffocation by race
+
+Crystal crew take 0.5× suffocation damage (factor UNVERIFIED).
+
+## Clone bay (AE; wiki, timings UNVERIFIED)
+
+`Ship::queueClone` / `tickClones` / `reviveClone` / `onJump`, `Battle::handOverDead`.
+
+| Rule | Value / behaviour |
+|---|---|
+| Queue | dead own crew (not drones), cloned one at a time, oldest first |
+| Clone time | 12 / 9 / 7 s by usable level, while powered and unhacked |
+| Revived | full hp, in the clone bay's room (another room if it is full) |
+| Off or hacked | the newest queued clone is erased every 3 s (game text "OFF: Dead crew will die forever") |
+| Died on the other ship, or went down with it | cloned at home (wiki "wristband"; explosion case UNVERIFIED) |
+| Jump | the queue finishes (powered or not, UNVERIFIED); living own crew heal 8 / 16 / 25 hp by undamaged level, no power needed |
+| In combat | no heal |
+| No clone bay | death is permanent; losing the system (swap to medbay) drops the queue |
+| All crew dead | still game over, whatever is queued |
+
+- No skill loss (no skills modelled). The queue is not saved. No HUD for the queue yet.

@@ -16,7 +16,8 @@ constexpr float kHackFlight = 2.5f;
 constexpr float kBoarderFlight = 2.0f;
 constexpr float kDefenseLaserHit = 0.5f; // DEFENSE_2 chance to shoot down a laser
 constexpr float kCombatDroneInterval = 30.0f;  // s = this / drone speed (speed 15 -> 2 s)
-constexpr float kLockdownTime = 10.0f;  // s a lockdown bomb seals the room (UNVERIFIED)
+constexpr float kCloakFirePenalty = 2.0f;  // s of cloak lost per volley fired while cloaked
+constexpr float kLockdownTime = 12.0f;  // s a lockdown bomb seals the room (wiki: same as the Crystal power)
 constexpr float kDroneRebuild = 10.0f;  // s before a shot-down (still powered) drone relaunches
 constexpr float kHackDuration[4] = {0, 4, 7, 10};
 constexpr int T = data::kTile;
@@ -50,6 +51,10 @@ void Battle::start(Ship* player, Ship* enemy, uint64_t seed, const data::Bluepri
     enemy_ = enemy;
     bps_ = bps;
     if (player && enemy) releaseMind();  // left over from an earlier fight
+    if (player && enemy) {  // FTL Jammer: the enemy's FTL charges value (2) times slower
+        enemy->setFtlJam(player->augValue("FTL_JAMMER", 2.0f));
+        player->setFtlJam(enemy->augValue("FTL_JAMMER", 2.0f));
+    }
     active_ = player && enemy;
     result_ = Result::None;
     rng_ = core::Rng(seed, 77);
@@ -57,6 +62,25 @@ void Battle::start(Ship* player, Ship* enemy, uint64_t seed, const data::Bluepri
     ownBombs_.clear();
     events_.clear();
     shotSeq_ = 0;
+    // Drones still powered from the last fight launch now, each for a drone part (else off).
+    if (active_)
+        for (int s = 0; s < 2; ++s) {
+            Ship* sh = side(s);
+            auto& ds = sh->dronesMut();
+            for (int i = 0; i < int(ds.size()); ++i) {
+                DroneState& d = ds[size_t(i)];
+                if (!d.powered || d.deployed || d.bp->kind == data::DroneType::Boarder) continue;
+                if (sh->useDronePart()) {
+                    d.deployed = true;
+                    d.timer = 0;
+                    d.uses = 0;
+                    d.room = -1;
+                    d.angle = float(i) * 2.1f;
+                } else {
+                    sh->setDronePowered(i, false);
+                }
+            }
+        }
     stats_[0] = stats_[1] = SideStats{};
     aiTimer_[0] = aiTimer_[1] = 0;
     aiBoardWait_[0] = aiBoardWait_[1] = 0;
@@ -90,7 +114,10 @@ void Battle::fireReady(int s) {
         if (w.shotsLeft > 0) continue;
         const bool ready = w.charged() || (w.early && w.chargedLevels > 0);
         if (!w.powered || !ready || w.targetRoom < 0) continue;
-        if (w.bp->missiles > 0 && !sh->useMissiles(w.bp->missiles)) continue;
+        if (w.bp->missiles > 0) {  // Explosive Replicator: a chance to keep the missile
+            if (sh->missiles() < w.bp->missiles) continue;
+            if (!sh->augRoll("EXPLOSIVE_REPLICATOR", 0.5f)) sh->useMissiles(w.bp->missiles);
+        }
         int volleys = w.bp->chargeLevels > 1 ? (w.chargedLevels > 0 ? w.chargedLevels : 1) : 1;
         w.shotsLeft = (w.bp->kind == data::WeaponType::Beam ? 1 : (w.bp->shots > 0 ? w.bp->shots : 1)) * volleys;
         w.shotTimer = 0;
@@ -100,6 +127,10 @@ void Battle::fireReady(int s) {
         w.volleyRoom = w.targetRoom;
         w.volleyRoom2 = w.targetRoom2;
         w.volleyOwn = w.targetOwn;
+        // Firing a non-beam weapon while cloaked takes ~2 s off the cloak (wiki "Cloaking");
+        // Stealth Weapons (CLOAK_FIRE) removes the penalty. UNVERIFIED amount.
+        if (sh->cloaked() && w.bp->kind != data::WeaponType::Beam && !sh->hasAugment("CLOAK_FIRE"))
+            if (SystemState* cl = sh->systemMut(data::SYS_CLOAKING)) cl->active = fmaxf(0.0f, cl->active - kCloakFirePenalty);
         w.volleyBoost = w.bp->boostDamage * w.boost;
         if (w.bp->boostCount > 0 && w.boost < w.bp->boostCount) ++w.boost;
         if (!ai_[s] && !sh->autofire()) w.targetRoom = w.targetRoom2 = -1;  // manual: one volley per target
@@ -309,7 +340,7 @@ void Battle::resolve(Projectile& p) {
         pushEvent(Event::Miss, ts, -1, p.tx, p.ty, p.bp);
         return;
     }
-    const bool dodged = !bomb && int(rng_.below(100)) < target->evasion();
+    const bool dodged = !bomb && !p.sure && int(rng_.below(100)) < target->evasion();
     if (!bomb) {  // achievements: failed evasions in a row with max engines
         const SystemState* eng = target->system(data::SYS_ENGINES);
         const bool maxed = eng && eng->power >= target->systemMax(data::SYS_ENGINES);
@@ -323,7 +354,7 @@ void Battle::resolve(Projectile& p) {
         pushEvent(Event::Miss, ts, p.targetRoom, p.tx, p.ty, &w);
         return;
     }
-    if (target->superShield() > 0) {
+    if (target->superShield() > 0 && !(bomb && side(p.fromSide)->hasAugment("ZOLTAN_BYPASS"))) {
         target->setSuperShield(target->superShield() - superShieldHit(w, p.boost), target->superShieldMax());
         p.hit = false;
         pushEvent(Event::ShieldHit, ts, p.targetRoom, p.hx, p.hy, &w);
@@ -332,13 +363,14 @@ void Battle::resolve(Projectile& p) {
     if (target->shieldLayers() > 0 && !pierces(w, target->shieldLayers())) {
         target->popShield();
         if (w.ion > 0)
-            if (const SystemState* sh = target->system(data::SYS_SHIELDS)) target->ionize(sh->room, w.ion + p.boost);
+            if (const SystemState* sh = target->system(data::SYS_SHIELDS))
+                if (!target->augRoll("ION_ARMOR", 0.5f)) target->ionize(sh->room, w.ion + p.boost);
         p.hit = false;
         pushEvent(Event::ShieldHit, ts, p.targetRoom, p.hx, p.hy, &w);
         return;
     }
     p.hit = true;
-    target->takeHit(p.targetRoom, w, -1, p.boost);
+    if (target->takeHit(p.targetRoom, w, -1, p.boost) > 0) crystalVengeance(ts);
     if (w.lockdown) target->lockRoom(p.targetRoom, kLockdownTime);
     pushEvent(Event::HullHit, ts, p.targetRoom, p.tx, p.ty, &w);
 }
@@ -400,7 +432,7 @@ void Battle::tickBeam(Projectile& p, float dt) {
             return n;
         };
         const int before = bio ? living() : 0;
-        target->takeHit(room, w, eff > 0 ? eff : 0);
+        if (target->takeHit(room, w, eff > 0 ? eff : 0) > 0) crystalVengeance(1 - p.fromSide);
         if (bio) {
             p.bioKills += before - living();
             SideStats& st = stats_[p.fromSide];
@@ -449,6 +481,7 @@ void Battle::tickDrones(int s, float dt) {
                 break;
             }
             case data::DroneType::Defense: {
+                if (other->hasAugment("DEFENSE_SCRAMBLER")) break;  // can't target anything
                 d.timer -= dt;
                 if (d.timer > 0) break;
                 if (d.bp->target == "DRONES") {  // anti-drone: shoot an enemy space drone
@@ -574,6 +607,8 @@ bool Battle::hackPulse(int s) {
             m->hacked = kHackDuration[lvl];
             if (m->id == data::SYS_CLOAKING) m->active = 0;
         }
+    if (own->hasAugment("HACKING_STUN"))  // everyone in the room stunned for the pulse
+        other->stunRoom(hk.room, kHackDuration[h->power > 3 ? 3 : h->power]);
     SystemState* hm = own->systemMut(data::SYS_HACKING);
     hm->charge = 0;
     hm->active = kHackDuration[h->power > 3 ? 3 : h->power];
@@ -585,7 +620,9 @@ int Battle::teleportSend(int s, int roomId) {
     Ship* own = side(s);
     Ship* other = side(1 - s);
     int tr = own->teleporterRoom();
-    if (tr < 0 || !own->systemReady(data::SYS_TELEPORTER) || other->superShield() > 0) return 0;
+    // Zoltan Shield Bypass: "crew/bomb teleportation ... work through Super Shields".
+    if (tr < 0 || !own->systemReady(data::SYS_TELEPORTER)) return 0;
+    if (other->superShield() > 0 && !own->hasAugment("ZOLTAN_BYPASS")) return 0;
     if (!other->layout().room(roomId)) return 0;
     int sent = 0;
     for (int i = own->crewCount() - 1; i >= 0; --i) {
@@ -593,6 +630,7 @@ int Battle::teleportSend(int s, int roomId) {
         if (!c.alive || c.owner != s || c.room != tr || c.traits.drone || c.moving) continue;
         if (c.mind && s != 0) continue;  // only the player can teleport mind-controlled crew (wiki)
         Crew moved = own->removeCrew(i);
+        if (own->hasAugment("TELEPORT_HEAL")) moved.hp = moved.traits.maxHp;
         if (other->addCrew(moved, roomId) >= 0) ++sent;
     }
     if (sent) {
@@ -615,6 +653,7 @@ int Battle::teleportRecall(int s) {
         if (!c.alive || c.owner != s || c.traits.drone) continue;
         if (c.mind && s != 0) continue;  // the enemy can't pull over crew it mind-controls (wiki)
         Crew back = other->removeCrew(i);
+        if (own->hasAugment("TELEPORT_HEAL")) back.hp = back.traits.maxHp;
         if (own->addCrew(back, tr) >= 0) ++n;
     }
     if (n) own->consumeCharge(data::SYS_TELEPORTER);
@@ -679,6 +718,18 @@ int Battle::pickTarget(int s, const data::WeaponBlueprint* bp) {
 
 void Battle::aiCrew(int s) {
     Ship* sh = side(s);
+    // Crystal crew (ours at home or boarding) seal a room they share with 2+ hostiles.
+    for (int k = 0; k < 2; ++k) {
+        Ship* at = side(k);
+        for (int i = 0; i < at->crewCount(); ++i) {
+            const Crew& c = at->crew(i);
+            if (!c.alive || c.owner != s || c.mind || c.race != "crystal" || at->roomLockdown(c.room) > 0) continue;
+            int foes = 0;
+            for (int j = 0; j < at->crewCount(); ++j)
+                foes += at->crew(j).alive && at->crew(j).owner != s && at->crew(j).room == c.room;
+            if (foes >= 2) at->crystalLockdown(i);
+        }
+    }
     // 1) intruders: everyone not stunned (except one pilot) goes to the first intruder room.
     int intruderRoom = -1;
     for (int i = 0; i < sh->crewCount() && intruderRoom < 0; ++i)
@@ -1187,6 +1238,29 @@ void Battle::tickSurge(float dt) {
         plat::log("battle: power surge, %d lasers", kSurgeLasers);
     }
     pushEvent(Event::PowerSurge, s, -1, 0, 0, nullptr);
+}
+
+// Crystal Vengeance: each time the ship takes hull damage, a value (10 %) chance to fire a
+// crystal shard back. Shard: 1 damage, pierces any shield, can't be dodged (wiki). UNVERIFIED damage.
+void Battle::crystalVengeance(int hitSide) {
+    Ship* sh = side(hitSide);
+    if (!sh->hasAugment("CRYSTAL_SHARDS") || !sh->augRoll("CRYSTAL_SHARDS", 0.1f)) return;
+    static data::WeaponBlueprint shard;
+    if (shard.name.empty()) {
+        if (const data::WeaponBlueprint* base = bps_ ? bps_->weapon("CRYSTAL_BURST_1") : nullptr) shard = *base;
+        shard.name = "CRYSTAL_SHARD_AUG";
+        shard.kind = data::WeaponType::Missile;  // flies like a crystal; defense drones can shoot it
+        shard.damage = 1;
+        shard.shots = 1;
+        shard.missiles = 0;
+        shard.sp = 10;
+        shard.boostCount = 0;
+        shard.chargeLevels = 0;
+    }
+    const size_t n0 = proj_.size();
+    spawnShot(hitSide, &shard, side(1 - hitSide)->randomRoom(), -1, -1, -1);
+    for (size_t k = n0; k < proj_.size(); ++k) proj_[k].sure = true;
+    ++stats_[hitSide].crystalShards;
 }
 
 // Crew that die aboard the other ship (or go down with it) go to their own clone bay: the

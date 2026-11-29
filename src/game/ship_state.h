@@ -17,6 +17,9 @@
 namespace game {
 
 constexpr int kMaxPath = 64;
+// Crystal lockdown power (FTL wiki "Crystal": coating lasts 12 s, 50 s to recharge, recharged by a jump).
+constexpr float kCrystalLockTime = 12.0f;
+constexpr float kCrystalRecharge = 50.0f;
 
 enum class Facing : uint8_t { Down, Up, Left, Right };
 
@@ -61,6 +64,7 @@ struct Crew {
     bool moving = false;
     bool manning = false;  // standing at a station of a powered-or-not system
     float stun = 0;        // seconds stunned (no move/work/fight)
+    float lockdownCd = 0;  // Crystal lockdown power: seconds until ready again
     float ionAcc = 0;      // ion intruder drone: time toward its next ion bar
     bool cloneSeen = false;  // death already handed to the owner's clone bay (or lost)
     float animTime = 0;
@@ -287,6 +291,9 @@ public:
     int droneSlots() const { return droneSlots_; }
     std::vector<std::string>& augments() { return augments_; }
     bool hasAugment(const char* n) const;
+    // Augment <value> if owned (fallback when the data has none), else 0.
+    float augValue(const char* n, float fallback) const;
+    bool augRoll(const char* n, float fallback);  // owned and its <value> chance comes up
     // Upgrades: +1 capacity (false at max); install a not-yet-installed blueprint system.
     bool upgradeSystem(data::SystemId id);
     bool installSystem(const data::ShipSystemDef& def, int level);
@@ -297,6 +304,7 @@ public:
     int cloneCount() const { return int(clones_.size()); }
     float cloneFrac() const;            // progress of the next clone 0..1 (HUD)
     void onJump();                      // clone bay jump heal; pending clones finish
+    void setFtlJam(float f) { ftlJam_ = f > 1.0f ? f : 1.0f; }
     const data::ShipBlueprint* blueprint() const { return bp_; }
     void upgradeReactor(int n = 1) { reactorMax_ += n; }
     int reactorBase() const { return reactorMax_; }
@@ -359,6 +367,8 @@ public:
     void lockRoom(int roomId, float seconds);
     bool roomLocked(int roomId) const;
     float roomLockdown(int roomId) const;  // crystal lockdown time left (render)
+    // Crystal crew power: seal the room they are in. False if not a Crystal, stunned or recharging.
+    bool crystalLockdown(int crewIndex);
     const TileState* tile(int tx, int ty) const;  // nullptr outside rooms
     int livingCrew() const;
     int reactorFree() const;
@@ -387,6 +397,8 @@ private:
     data::ShipLayout layout_;
     std::vector<Crew> crew_;
     std::vector<Crew> clones_;  // clone bay queue, front = next
+    float crewStims_ = 0;      // CREW_STIMS move bonus, refreshed each tick
+    float ftlJam_ = 1.0f;      // FTL Jammer on the other ship: FTL charges this many times slower
     float cloneT_ = 0, cloneLoss_ = 0;
     void tickClones(float dt);
     void updateZoltanPower();
@@ -421,6 +433,7 @@ private:
     bool ionStorm_ = false;
     std::vector<std::string> augments_;
     const data::ShipBlueprint* bp_ = nullptr;
+    const data::Blueprints* bps_ = nullptr;
     float shieldDrain_ = 0;
     void tickCombatSystems(float dt);
     bool setSlotPowered(data::SystemId sys, int need, bool& flag, bool on);

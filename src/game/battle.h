@@ -42,6 +42,7 @@ struct Projectile {
     uint64_t roomsHit = 0;  // bit per room index already damaged
     bool blocked = false;
     int bioKills = 0;  // Anti-Bio beam: crew this shot has killed (achievements)
+    bool sure = false; // can't be dodged (Crystal Vengeance shard)
     int layersAtContact = -1;  // beam: shield layers when it first touched the hull (fixed for the sweep)
 };
 
@@ -117,6 +118,7 @@ public:
         // Shots in a row this side failed to evade with max-level, fully powered engines.
         int hitStreak = 0, maxHitStreak = 0;
         int bioBeamKills = 0;  // most enemy crew killed by one Anti-Bio beam shot of this side
+        int crystalShards = 0; // Crystal Vengeance shards fired
     };
     const SideStats& stats(int side) const { return stats_[side]; }
 
@@ -147,6 +149,7 @@ private:
     void aiCrew(int side);
     int pickTarget(int side, const data::WeaponBlueprint* bp);
     void checkResult();
+    void crystalVengeance(int hitSide);  // CRYSTAL_SHARDS augment
     void handOverDead();
 
     struct Hack {

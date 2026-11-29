@@ -71,6 +71,8 @@ struct ItemInfo {
     std::string name, titleId, title;
     int cost = 0, rarity = 0;
     int maxPower = 0;              // systems: upgrade cap
+    float value = 0;               // augments: <value> (chance / multiplier, per augment)
+    bool hasValue = false;
     std::vector<int> upgradeCost;  // systems: [0] = cost to reach level 2, ...
 };
 

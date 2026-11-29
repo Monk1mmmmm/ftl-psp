@@ -23,7 +23,7 @@ community-documented behaviour; tune against the PC game.
 | Damage | removes power above (capacity − damage) |
 
 Races (UNVERIFIED): engi repair ×2; mantis repair ×0.5, move ×1.2; rock 150 hp, fire immune, move ×0.5;
-crystal 125 hp, move ×0.8; zoltan ("energy") 70 hp; lanius ("anaerobic") no O2 needed, drains room O2.
+crystal 125 hp, move ×0.8, suffocation damage ×0.5; zoltan ("energy") 70 hp, powers its room (docs/mechanics/crew.md); lanius ("anaerobic") no O2 needed, drains room O2.
 
 ## Beacon hazards in fights (M6, `Battle::tickEnvironment`, ALL UNVERIFIED)
 

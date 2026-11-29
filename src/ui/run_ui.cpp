@@ -421,18 +421,17 @@ void RunUi::updateMap(game::Run& run, const plat::InputState& in) {
     const auto& bs = run.beacons();
     const game::Beacon& cur = bs[size_t(run.current())];
     if (mapSel_ < 0 || mapSel_ >= int(bs.size())) mapSel_ = cur.links.empty() ? run.current() : cur.links[0];
-    bool linked = false;
-    for (int l : cur.links) linked |= l == mapSel_;
-    if (!linked && !cur.links.empty()) mapSel_ = cur.links[0];
-    // D-pad: nearest linked beacon in that direction from the selection.
+    // Selectable: linked beacons, plus visited ones with FTL_JUMPER.
+    if (!run.reachable(mapSel_) && !cur.links.empty()) mapSel_ = cur.links[0];
+    // D-pad: nearest reachable beacon in that direction from the selection.
     int dx = (in.pressed & BTN_RIGHT ? 1 : 0) - (in.pressed & BTN_LEFT ? 1 : 0);
     int dy = (in.pressed & BTN_DOWN ? 1 : 0) - (in.pressed & BTN_UP ? 1 : 0);
     if (dx || dy) {
         const game::Beacon& s = bs[size_t(mapSel_)];
         int best = -1;
         float bestScore = 1e9f;
-        for (int l : cur.links) {
-            if (l == mapSel_) continue;
+        for (int l = 0; l < int(bs.size()); ++l) {
+            if (l == mapSel_ || !run.reachable(l)) continue;
             float vx = (bs[size_t(l)].x - s.x) * kMapW, vy = (bs[size_t(l)].y - s.y) * kMapH;
             float along = vx * float(dx) + vy * float(dy), perp = fabsf(vx * float(dy) - vy * float(dx));
             if (along <= 0) continue;
@@ -539,9 +538,7 @@ void RunUi::drawMap(const game::Run& run, gfx::QuadBatch& qb, const game::Ship& 
     if (fx > 0) qb.rect(int(kMapX) - 6, int(kMapY) - 6, int(fminf(fx, 1.0f) * kMapW) + 6, int(kMapH) + 12, rgba(200, 30, 30, 90));
     // Next jump: where the fleet will be (fainter band up to a dashed "WARNING" line). Follows the
     // selected beacon, since jumping into a nebula slows the fleet.
-    const game::Beacon& here = run.beacons()[size_t(run.current())];
-    int to = -1;
-    for (int l : here.links) if (l == mapSel_) to = l;
+    const int to = run.reachable(mapSel_) ? mapSel_ : -1;
     const float nx = run.fleetNextX(to);
     int warnX = -1;
     if (nx > 0 && fx < 1.0f) {
@@ -590,6 +587,9 @@ void RunUi::drawMap(const game::Run& run, gfx::QuadBatch& qb, const game::Ship& 
                 qb.rect(x + 9 - k, y + k, 1, 1, rgba(255, 60, 50));
             }
         }
+        bool linked = false;
+        for (int l : cur.links) linked |= l == i;
+        if (!linked && run.reachable(i)) frame(qb, x - 4, y - 4, 9, 9, 0, rgba(150, 200, 255));  // FTL_JUMPER
         qb.rect(x - 3, y - 3, 7, 7, rgba(0, 0, 0));
         qb.rect(x - 2, y - 2, 5, 5, c);
         if (i == run.current()) frame(qb, x - 6, y - 6, 13, 13, 0, rgba(255, 210, 60));
@@ -604,6 +604,15 @@ void RunUi::drawMap(const game::Run& run, gfx::QuadBatch& qb, const game::Ship& 
                           : !k ? nullptr : b.store ? "STORE" : b.distress ? "DISTRESS" : nullptr;
         const uint32_t tc = i == fs ? rgba(255, 90, 70) : b.exit ? rgba(255, 210, 60) : rgba(120, 230, 140);
         if (tag) small->draw(x - float(small->measure(tag)) / 2, y + 4, tag, tc);
+        // Long-Ranged Scanners, above the beacon: ship presence and hazard.
+        const std::string hz = run.scanHazard(i);
+        const char* hazard = hz == "asteroid" ? "ASTEROIDS" : hz == "sun" ? "SUN" : hz == "pulsar" ? "PULSAR"
+                             : hz == "storm" ? "ION STORM" : hz == "PDS" ? "ASB" : "";
+        std::string scan = run.scanShip(i) ? "SHIP" : "";
+        if (*hazard) scan += (scan.empty() ? "" : " ") + std::string(hazard);
+        if (!scan.empty())
+            small->draw(x - float(small->measure(scan.c_str())) / 2, y - 5 - float(small->lineHeight()), scan.c_str(),
+                        rgba(255, 170, 60));
     }
     if (warnX >= 0) {
         const char* w = "WARNING";
