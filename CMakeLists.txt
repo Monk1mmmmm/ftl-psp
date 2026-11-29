@@ -46,7 +46,7 @@ set(GAME_SRC
 if(PSP)
   add_executable(ftlpsp ${GAME_SRC} src/platform/psp/platform_psp.cpp)
   target_include_directories(ftlpsp PRIVATE src)
-  target_link_libraries(ftlpsp PRIVATE pspgu pspge pspdisplay pspctrl psprtc pspaudio pspdebug z)
+  target_link_libraries(ftlpsp PRIVATE pspgu pspge pspdisplay pspctrl psprtc pspaudio psputility pspdebug z)
   # XMB art: made locally by tools/pbp_art.py into local/ (gitignored, never committed).
   set(PBP_ART "")
   if(EXISTS "${CMAKE_SOURCE_DIR}/local/ICON0.PNG")

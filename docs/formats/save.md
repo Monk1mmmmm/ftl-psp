@@ -1,7 +1,38 @@
-# Run save file (`run.sav`)
+# Where saves live: PSP savedata
 
-Our own format (not compatible with FTL's `continue.sav`). Stored next to `EBOOT.PBP`
-(`ms0:/PSP/GAME/FTLPSP/run.sav`; desktop: `out/run.sav`, or `FTLPSP_SAVE=<path>`).
+Saves go through the PSP's system savedata utility (`plat::saveStart`, `platform_psp.cpp`), so
+they appear in the XMB under Game ▸ Saved Data with the EBOOT's icon (ICON0) and background
+(PIC1), read from `EBOOT.PBP` itself. Folder `ms0:/PSP/SAVEDATA/FTLP00001<slot>/`, data file
+`DATA.BIN`, firmware encryption without a game key (`secureVersion` 1).
+
+| Slot | Contents | Written | Read |
+|---|---|---|---|
+| `RUN` | the run autosave ("Autosave: <ship> - Sector n") | every checkpoint (below), silently | boot (CONTINUE) |
+| `SLOT1`..`SLOT8` | the player's own saves | Menu ▸ Save game (system save list) | main menu LOAD (system load list, also lists `RUN`) |
+| `PROFILE` | unlocks and achievements | at most every 3 s while something changed, silently | boot |
+
+- One operation at a time, spread over frames (the utility needs a call per frame,
+  `endFrame` makes it); the game keeps drawing. Silent writes do not pause the game; while a
+  list dialog is up the game is paused and gets no input.
+- The run is over (destroyed / flagship beaten): `RUN` is deleted (silent AUTODELETE). Manual
+  slots stay until deleted in the XMB.
+- A save taken with Save game is the last checkpoint, not the current moment (like CONTINUE).
+- Loading a slot makes it the current run: it is written to `RUN` straight away.
+- Description shown in the lists: ship and layout, sector; sector name, difficulty, hull,
+  scrap, fuel, crew, jumps.
+- Old files from before savedata (`run.sav` / `profile.sav` next to the EBOOT) are imported at
+  boot when the slot is empty, and removed once the slot is written. If a savedata write fails,
+  the game writes the old file instead so progress is not lost.
+- The heap leaves 3 MB outside newlib for the utility (`PSP_HEAP_THRESHOLD_SIZE_KB`; its real
+  need is undocumented).
+- Desktop: `out/SAVEDATA/FTLP00001<slot>/DATA.BIN` (+ `PARAM.TXT` with the description),
+  `FTLPSP_SAVEDIR=<dir>` to move it. List dialogs choose by themselves: `FTLPSP_PICKSLOT=<slot>`
+  or `cancel`, else the newest save (load) / the first free slot (save). Tests can still use
+  plain files with `FTLPSP_SAVE=<path>` / `FTLPSP_PROFILE=<path>`.
+
+# Run save (`RUN` slot, formerly `run.sav`)
+
+Our own format (not compatible with FTL's `continue.sav`).
 
 ## When it is written (checkpoints)
 
@@ -50,11 +81,10 @@ ship_end
 end                              missing => file is truncated => ignored (new run)
 ```
 
-# Profile file (`profile.sav`)
+# Profile (`PROFILE` slot, formerly `profile.sav`)
 
-Unlocks, achievements and lifetime counters (docs/mechanics/unlocks.md), next to `EBOOT.PBP`
-(desktop: `FTLPSP_PROFILE=<path>`; not written with `FTLPSP_NOSAVE=1`). Written at most every 3 s while
-something changed. Same line format:
+Unlocks, achievements and lifetime counters (docs/mechanics/unlocks.md) (not written with
+`FTLPSP_NOSAVE=1`). Written at most every 3 s while something changed. Same line format:
 
 ```
 ftlpsp_profile 1

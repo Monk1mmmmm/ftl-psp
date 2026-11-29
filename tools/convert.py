@@ -22,6 +22,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import font  # noqa: E402
 import img  # noqa: E402
+import menu_art  # noqa: E402
 import pak  # noqa: E402
 from ftldat import FtlDat  # noqa: E402
 
@@ -87,6 +88,9 @@ def load_anim_grids(dat: FtlDat) -> dict[str, tuple[int, int]]:
     return grids
 
 
+_SYNTHETIC = set(menu_art.synthetic_names())
+
+
 def _init_worker(dat_path: str) -> None:
     global _worker_dat
     _worker_dat = FtlDat(dat_path)
@@ -95,7 +99,10 @@ def _init_worker(dat_path: str) -> None:
 def _convert_image(job: tuple[str, float, tuple[int, int] | None, str | None]):
     name, scale, grid, preview_dir = job
     try:
-        im = img.load_rgba(_worker_dat.read(name))
+        if name in _SYNTHETIC:  # our own art made from the game's (tools/menu_art.py)
+            im = menu_art.compose(_worker_dat, name)
+        else:
+            im = img.load_rgba(_worker_dat.read(name))
         ow, oh = im.size
         if (ow, oh) == (1280, 720) and grid is None and scale == BASE_SCALE:
             # Full-screen art: fill the PSP screen exactly (480x272, y scale 0.3778).
@@ -181,6 +188,9 @@ def main(argv: list[str]) -> int:
             audio_jobs.append((n, 1, a.audio_rate))  # music: stereo IMA ADPCM (stored, streamed)
         else:
             report["skipped"].append(n)
+    for n in sorted(_SYNTHETIC):
+        if not a.only or fnmatch.fnmatch(n, a.only):
+            img_jobs.append((n, _scale_for(n), None, a.preview))
 
     with ProcessPoolExecutor(max_workers=a.jobs, initializer=_init_worker, initargs=(a.ftl_dat,)) as ex:
         for i, (name, payload, info, err) in enumerate(ex.map(_convert_image, img_jobs, chunksize=8)):

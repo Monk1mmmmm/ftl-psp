@@ -211,15 +211,208 @@ struct ShipViewer {
     float autoTimer = 0;
     float autoDelay = 0.4f;  // autoplay: seconds per overlay decision (FTLPSP_AUTODELAY for screenshots)
 
-    // ---- Save / continue (game/run.h: checkpoints) ----
+    // ---- Save / continue (game/run.h: checkpoints; docs/formats/save.md) ----
+    // Saves go through the platform savedata (on the PSP the system utility: XMB Saved Data).
+    // Slots: RUN = the autosave written at every checkpoint (CONTINUE), SLOT1..8 = the player's
+    // own saves (Menu > Save game, main menu LOAD), PROFILE = unlocks and achievements. One
+    // operation runs at a time across frames; pumpSaves() starts the next queued one.
     bool allowContinue = true;  // boot resumes the saved run (off for seeded test runs)
     bool saveEnabled = true;
     game::Run::Phase lastRunPhase = game::Run::Phase::Event;
+    static constexpr const char* kRunSlot = "RUN";
+    static constexpr const char* kProfileSlot = "PROFILE";
+    static const char* const* loadSlots() {
+        static const char* const k[] = {"RUN", "SLOT1", "SLOT2", "SLOT3", "SLOT4", "SLOT5", "SLOT6", "SLOT7", "SLOT8", nullptr};
+        return k;
+    }
+    static const char* const* saveSlots() { return loadSlots() + 1; }
+    // Tests: FTLPSP_SAVE / FTLPSP_PROFILE=<path> use plain files instead (synchronous).
+    bool runFile() const { return getenv("FTLPSP_SAVE") != nullptr; }
+    bool profileFile() const { return getenv("FTLPSP_PROFILE") != nullptr; }
+    std::string runBlob;             // what the RUN slot holds ("" = no run)
+    std::string runTitle, runDetail;  // its description in the save list
+    std::string continueBlob;        // a save picked with LOAD, resumed by startRun()
+    std::string profileBlob;         // queued profile write
+    std::string listSaveBlob, listSaveTitle, listSaveDetail;
+    bool legacyRun = false, legacyProfile = false;  // old run.sav / profile.sav to remove once saved
+    bool profileFound = false;                      // the PROFILE slot existed at boot
+    enum class SaveJob : uint8_t { None, RunRead, ProfileRead, RunWrite, RunDelete, ProfileWrite, ListLoad, ListSave };
+    SaveJob saveJob = SaveJob::None;
+    bool wantRunWrite = false, wantRunDelete = false, wantProfileWrite = false, wantListLoad = false, wantListSave = false;
+    bool savesBusy() const {
+        return saveJob != SaveJob::None || wantRunWrite || wantRunDelete || wantProfileWrite || wantListLoad || wantListSave;
+    }
+    // The game pauses while a list dialog is up (or about to be).
+    bool saveDialogPending() const {
+        return wantListLoad || wantListSave || saveJob == SaveJob::ListLoad || saveJob == SaveJob::ListSave;
+    }
+    const char* legacyPath(const char* name) const {
+        static char p[256];
+        snprintf(p, sizeof p, "%s%s", plat::dataDir(), name);
+        return p;
+    }
     const char* savePath() const {
         static char p[256];
         if (const char* e = getenv("FTLPSP_SAVE")) return e;
         snprintf(p, sizeof p, "%srun.sav", plat::dataDir());
         return p;
+    }
+    static bool writeFile(const char* path, const std::string& s) {
+        FILE* f = fopen(path, "wb");
+        if (!f) return false;
+        const bool ok = fwrite(s.data(), 1, s.size(), f) == s.size();
+        return fclose(f) == 0 && ok;
+    }
+    // "Kestrel Cruiser A - Sector 3" / difficulty, hull, scrap... (the save list and the XMB).
+    void describeRun(std::string& title, std::string& detail) const {
+        char t[128], d[256];
+        int crew = 0;  // living own crew aboard (not boarders, not the dead awaiting removal)
+        for (int i = 0; i < sim.crewCount(); ++i) crew += sim.crew(i).alive && sim.crew(i).trueOwner() == 0 && !sim.crew(i).traits.drone;
+        snprintf(t, sizeof t, "%s %c - Sector %d", shipClassName(run.shipName), char('A' + game::Profile::layoutOf(run.shipName)),
+                 run.sector);
+        snprintf(d, sizeof d, "%s\n%s\nHull %d/%d  Scrap %d  Fuel %d\nCrew %d  Jumps %d", run.sectorTitle().c_str(),
+                 game::Run::difficultyName(run.difficulty), sim.hull(), sim.hullMax(), run.scrap, run.fuel, crew,
+                 run.jumps);
+        title = t;
+        detail = d;
+    }
+    bool startSave(SaveJob job, plat::SaveOp op, const char* slot, const std::string* data, const std::string& title,
+                   const std::string& detail) {
+        plat::SaveRequest r;
+        r.op = op;
+        if (op == plat::SaveOp::ListLoad) r.slots = loadSlots();
+        else if (op == plat::SaveOp::ListSave) r.slots = saveSlots();
+        else r.slot = slot;
+        if (data) {
+            r.data = data->data();
+            r.size = uint32_t(data->size());
+        }
+        r.title = title.c_str();
+        r.detail = detail.c_str();
+        if (!plat::saveStart(r)) {
+            plat::log("save: could not start op %d (%s)", int(op), slot ? slot : "list");
+            return false;
+        }
+        saveJob = job;
+        return true;
+    }
+    // Every frame: finish the running save operation, start the next queued one.
+    void pumpSaves() {
+        if (saveJob != SaveJob::None) {
+            const plat::SaveStatus st = plat::saveStatus();
+            if (st == plat::SaveStatus::Busy) return;
+            const SaveJob job = saveJob;
+            saveJob = SaveJob::None;
+            finishSave(job, st);
+        }
+        static const std::string kNone;
+        if (wantListLoad) {
+            wantListLoad = false;
+            if (!startSave(SaveJob::ListLoad, plat::SaveOp::ListLoad, nullptr, nullptr, kNone, kNone)) say("Could not open the save list");
+        } else if (wantListSave) {
+            wantListSave = false;
+            if (!startSave(SaveJob::ListSave, plat::SaveOp::ListSave, nullptr, &listSaveBlob, listSaveTitle, listSaveDetail))
+                say("Could not open the save list");
+        } else if (wantRunDelete) {
+            wantRunDelete = false;
+            startSave(SaveJob::RunDelete, plat::SaveOp::Delete, kRunSlot, nullptr, kNone, kNone);
+        } else if (wantRunWrite) {
+            wantRunWrite = false;
+            static std::string title;
+            title = "Autosave: " + runTitle;
+            if (!startSave(SaveJob::RunWrite, plat::SaveOp::Write, kRunSlot, &runBlob, title, runDetail))
+                finishSave(SaveJob::RunWrite, plat::SaveStatus::Failed);
+        } else if (wantProfileWrite) {
+            wantProfileWrite = false;
+            static const std::string title = "Profile", detail = "Unlocked ships and achievements.";
+            if (!startSave(SaveJob::ProfileWrite, plat::SaveOp::Write, kProfileSlot, &profileBlob, title, detail))
+                finishSave(SaveJob::ProfileWrite, plat::SaveStatus::Failed);
+        }
+    }
+    void finishSave(SaveJob job, plat::SaveStatus st) {
+        using S = plat::SaveStatus;
+        uint32_t n = 0;
+        const uint8_t* p = st == S::Done ? plat::saveData(&n) : nullptr;
+        const std::string data = p ? std::string(reinterpret_cast<const char*>(p), n) : std::string();
+        switch (job) {
+            case SaveJob::RunRead:
+                if (!data.empty()) runBlob = data;
+                break;
+            case SaveJob::ProfileRead:
+                if (!data.empty() && profile.load(data)) {
+                    profileFound = true;
+                    plat::log("profile: %d achievements", profile.achievementCount());
+                }
+                break;
+            case SaveJob::RunWrite:
+                if (st != S::Done) {  // keep the progress in the old file next to the EBOOT
+                    plat::log("save: savedata write failed, writing run.sav instead");
+                    legacyRun = writeFile(legacyPath("run.sav"), runBlob) || legacyRun;
+                } else if (legacyRun && remove(legacyPath("run.sav")) == 0) {
+                    legacyRun = false;
+                    plat::log("save: run.sav moved to savedata");
+                }
+                break;
+            case SaveJob::RunDelete:
+                if (legacyRun && remove(legacyPath("run.sav")) == 0) legacyRun = false;
+                break;
+            case SaveJob::ProfileWrite:
+                if (st != S::Done) {
+                    plat::log("save: savedata write failed, writing profile.sav instead");
+                    legacyProfile = writeFile(legacyPath("profile.sav"), profileBlob) || legacyProfile;
+                } else if (legacyProfile && remove(legacyPath("profile.sav")) == 0) {
+                    legacyProfile = false;
+                    plat::log("save: profile.sav moved to savedata");
+                }
+                break;
+            case SaveJob::ListLoad:
+                if (st == S::Done) {
+                    if (game::Run::savedShip(data).empty()) {
+                        say("That save is damaged or from another version");
+                        break;
+                    }
+                    plat::log("save: loading slot %s", plat::saveSlot());
+                    continueBlob = data;
+                    title = menuOpen = false;
+                    pageDepth = 0;
+                    runMode = true;
+                    runStarted = false;
+                    allowContinue = true;  // startRun() resumes continueBlob
+                    loaded = -1;
+                } else if (st == S::NoData) {
+                    say("No saved games");
+                } else if (st == S::Failed) {
+                    say("Could not load the save");
+                }
+                break;
+            case SaveJob::ListSave:
+                if (st == S::Done) say("Game saved");
+                else if (st == S::Failed) say("Could not save the game");
+                break;
+            case SaveJob::None: break;
+        }
+    }
+    // Boot: the profile and the autosave are read before the main menu (a few frames).
+    void waitSaves() {
+        for (int i = 0; i < 1200 && savesBusy(); ++i) {
+            pumpSaves();
+            plat::beginFrame(0xFF000000);
+            plat::endFrame();
+        }
+    }
+    void bootSaves() {
+        static const std::string kNone;
+        if (!runFile()) {
+            if (startSave(SaveJob::RunRead, plat::SaveOp::Read, kRunSlot, nullptr, kNone, kNone)) waitSaves();
+            if (runBlob.empty() && readFile(legacyPath("run.sav"), runBlob)) {  // from before savedata
+                legacyRun = true;
+                plat::log("save: importing run.sav");
+                if (saveEnabled) wantRunWrite = true;  // described when it is resumed (title below)
+                runTitle = shipClassName(game::Run::savedShip(runBlob));
+            }
+        } else {
+            readFile(savePath(), runBlob);
+        }
     }
     static bool readFile(const char* path, std::string& out) {
         FILE* f = fopen(path, "rb");
@@ -234,24 +427,34 @@ struct ShipViewer {
     void writeSave() {
         run.saveReady = false;
         if (!saveEnabled) return;
-        uint64_t t0 = plat::timeUs();
-        FILE* f = fopen(savePath(), "wb");
-        if (!f) {
-            plat::log("save: cannot write %s", savePath());
+        runBlob = run.saveBlob;
+        describeRun(runTitle, runDetail);
+        if (runFile()) {
+            const bool w = writeFile(savePath(), runBlob);
+            plat::log("save: %u bytes%s", unsigned(runBlob.size()), w ? "" : " (WRITE FAILED)");
             return;
         }
-        size_t n = fwrite(run.saveBlob.data(), 1, run.saveBlob.size(), f);
-        fclose(f);
-        plat::log("save: %u bytes%s, %u ms", unsigned(n), n == run.saveBlob.size() ? "" : " (SHORT WRITE)",
-                  unsigned((plat::timeUs() - t0) / 1000));
+        wantRunWrite = true;  // pumpSaves() writes the latest checkpoint
+        wantRunDelete = false;
     }
     void deleteSave() {
-        if (saveEnabled && remove(savePath()) == 0) plat::log("save: deleted (run over)");
+        runBlob.clear();
+        if (!saveEnabled) return;
+        if (runFile()) {
+            if (remove(savePath()) == 0) plat::log("save: deleted (run over)");
+            return;
+        }
+        wantRunWrite = false;
+        wantRunDelete = true;
+        plat::log("save: deleting the autosave (run over)");
     }
-    // Resumes the saved run. False: no / bad save (caller starts a new run).
+    // Resumes a saved run (the autosave, or a save picked with LOAD). False: no / bad save
+    // (caller starts a new run).
     bool continueRun() {
-        std::string blob;
-        if (!events || !readFile(savePath(), blob)) return false;
+        std::string blob = continueBlob.empty() ? runBlob : continueBlob;
+        const bool picked = !continueBlob.empty();
+        continueBlob.clear();
+        if (!events || blob.empty()) return false;
         std::string shipBp = game::Run::savedShip(blob);
         int idx = -1;
         for (int i = 0; i < int(bps.playerShips().size()); ++i)
@@ -281,7 +484,10 @@ struct ShipViewer {
         runSeed = run.seed() + 1;
         lastRunPhase = run.phase();
         ach.reset();
-        say("Run continued");
+        // The resumed run becomes the autosave (CONTINUE), with a proper description.
+        run.saveBlob = blob;
+        writeSave();
+        say(picked ? "Game loaded" : "Run continued");
         return true;
     }
 
@@ -1015,6 +1221,8 @@ struct ShipViewer {
         const int n = int(bps.playerShips().size());
         if (n == 0) return;
         tickAudio(1.0f / 60.0f);
+        pumpSaves();
+        if (saveDialogPending()) return;  // the system save dialog is up: everything waits
         if (title) {
             if (menuOpen) updateMenu();
             else updateTitle();
@@ -1224,7 +1432,7 @@ struct ShipViewer {
         kCursorSpeed, kHintBar, kPowerBars, kControlsHelp, kDevTextures, kDevFonts,
         kDevFire, kDevBreach, kDevDamage, kDevReset, kDevNextEnemy, kDevPrevEnemy,
         kDevSector, kDevAutoplay, kDevRestart, kDevLastStand, kNewRun, kSandbox, kShipScreen, kOpenHangar, kDevOverlay, kSaveStations, kDevKillEnemy,
-        kOpenAchievements, kDevUnlockAll, kDevResetProfile, kMusicVolume, kSoundVolume, kMainMenu, kDifficulty,
+        kOpenAchievements, kDevUnlockAll, kDevResetProfile, kMusicVolume, kSoundVolume, kMainMenu, kDifficulty, kSaveGame,
         kHangarShip0 = 100,  // + player ship index
         kAchievement0 = 300, // + achievement index (info only)
     };
@@ -1295,18 +1503,33 @@ struct ShipViewer {
         profile.setAchievements(achDb);
         ach.bind(&profile, achDb);
         std::string s;
-        if (readFile(profilePath(), s) && profile.load(s))
-            plat::log("profile: %d achievements", profile.achievementCount());
+        if (profileFile()) {
+            if (readFile(profilePath(), s) && profile.load(s))
+                plat::log("profile: %d achievements", profile.achievementCount());
+        } else {
+            static const std::string kNone;
+            if (startSave(SaveJob::ProfileRead, plat::SaveOp::Read, kProfileSlot, nullptr, kNone, kNone)) waitSaves();
+            if (!profileFound && readFile(legacyPath("profile.sav"), s) && profile.load(s)) {  // from before savedata
+                legacyProfile = true;
+                plat::log("save: importing profile.sav (%d achievements)", profile.achievementCount());
+                if (saveEnabled) {
+                    profileBlob = profile.save();
+                    wantProfileWrite = true;
+                }
+            }
+        }
         profile.notes.clear();
+        profile.dirty = false;
     }
     void saveProfile() {
         profile.dirty = false;
         if (!saveEnabled) return;
-        const std::string s = profile.save();
-        if (FILE* f = fopen(profilePath(), "wb")) {
-            fwrite(s.data(), 1, s.size(), f);
-            fclose(f);
+        if (profileFile()) {
+            writeFile(profilePath(), profile.save());
+            return;
         }
+        profileBlob = profile.save();
+        wantProfileWrite = true;
     }
     const char* shipClassName(const std::string& bpName) const {
         const data::ShipBlueprint* sb = bps.ship(bpName.c_str());
@@ -1380,6 +1603,12 @@ struct ShipViewer {
         switch (p) {
             case Page::Main:
                 add(Item::Action, kResume, "Resume");
+                if (runMode && run.active() && !runBlob.empty() && saveEnabled) {
+                    add(Item::Action, kSaveGame, "Save game");
+                    snprintf(out[n - 1].note, sizeof out[n - 1].note, "%s",
+                             "Saves the last checkpoint (your arrival at this beacon) to a save slot. "
+                             "LOAD on the main menu brings it back.");
+                }
                 if (runMode && run.active() && run.phase() == game::Run::Phase::Map)
                     add(Item::Action, kShipScreen, "Ship: upgrades & cargo");
                 add(Item::Action, kSaveStations, "Save crew stations (here)");
@@ -1569,6 +1798,14 @@ struct ShipViewer {
             case kDifficulty:
                 settings->difficulty = (settings->difficulty + (dir ? dir : 1) + 3) % 3;
                 settings->save();
+                break;
+            case kSaveGame:
+                if (runBlob.empty()) break;
+                listSaveBlob = runBlob;
+                listSaveTitle = runTitle;
+                listSaveDetail = runDetail;
+                wantListSave = true;
+                menuOpen = false;
                 break;
             case kDevKillEnemy:
                 if (enemyOk) enemy.damageHull(enemy.hull());
@@ -2472,9 +2709,11 @@ struct ShipViewer {
     }
 
     // ---- Main menu (title screen) ----
-    enum TitleButton { kTContinue, kTNewGame, kTTutorial, kTStats, kTOptions, kTCredits, kTQuit, kTCount };
+    // LOAD is ours (not in the original menu): its art is put together by the converter from
+    // the other buttons' letters (tools/menu_art.py).
+    enum TitleButton { kTContinue, kTLoad, kTNewGame, kTTutorial, kTStats, kTOptions, kTCredits, kTQuit, kTCount };
     static const char* titleArt(int b) {
-        static const char* const k[kTCount] = {"continue", "start", "tutorial", "stats", "options", "credits", "quit"};
+        static const char* const k[kTCount] = {"continue", "load", "start", "tutorial", "stats", "options", "credits", "quit"};
         return k[b];
     }
     bool titleEnabled(int b) const {
@@ -2482,8 +2721,7 @@ struct ShipViewer {
         return b != kTTutorial && b != kTCredits;  // not implemented yet (M10)
     }
     void enterTitle() {
-        std::string blob;
-        titleHasSave = readFile(savePath(), blob) && !game::Run::savedShip(blob).empty();
+        titleHasSave = !game::Run::savedShip(runBlob).empty();
         titleSel = titleHasSave ? kTContinue : kTNewGame;
         title = true;
         menuOpen = controlsOpen = false;
@@ -2517,9 +2755,11 @@ struct ShipViewer {
                 title = false;
                 runMode = true;
                 runStarted = false;
-                allowContinue = true;  // startRun() resumes run.sav
+                allowContinue = true;  // startRun() resumes the autosave
+                continueBlob.clear();
                 loaded = -1;
                 break;
+            case kTLoad: wantListLoad = true; break;  // the system save list (pumpSaves)
             case kTNewGame: openTitlePage(Page::Hangar); break;
             case kTStats: openTitlePage(Page::Achievements); break;
             case kTOptions: openTitlePage(Page::Settings); break;
@@ -2535,18 +2775,20 @@ struct ShipViewer {
         }
         // Buttons stacked under the logo (logo is part of the background art). States: _on =
         // normal, _select2 = focused (yellow), _off = disabled (grey).
+        // 8 rows at 20 px (the art is 23 px tall with its glow; the original's 7 rows used 23).
         const int x = 332;
-        int y = 94;
-        for (int b = 0; b < kTCount; ++b) {
+        int y = 92;
+        for (int b = 0; b < kTCount; ++b, y += 20) {
             char path[64];
             const char* st = !titleEnabled(b) ? "off" : (b == titleSel && !menuOpen) ? "select2" : "on";
             snprintf(path, sizeof path, "img/main_menus/%s_%s.png", titleArt(b), st);
             if (const gfx::Texture* t = cache.get(path)) {
                 plat::Sprite sp{float(x), float(y), float(t->w), float(t->h), 0, 0, float(t->w), float(t->h), 0xFFFFFFFF};
                 plat::drawSprites(t->handle, &sp, 1, false);
-                y += t->h;
-            } else {
-                y += 23;
+            } else if (font && b == kTLoad) {  // a PAK from before the LOAD art: plain text in the button colours
+                const uint32_t c = st[0] == 'o' && st[1] == 'f' ? rgba(120, 120, 120) : st[0] == 's' ? rgba(255, 230, 90)
+                                                                                                       : rgba(240, 240, 245);
+                font->draw(float(x + 3), float(y + 4), "LOAD", c);
             }
         }
         if (!menuOpen && small && icons) {  // hint in the bottom-left corner, clear of the buttons
@@ -2822,6 +3064,7 @@ int main(int, char**) {
     if (const char* e = getenv("FTLPSP_NOSAVE")) sv.saveEnabled = atoi(e) == 0;
     sv.achDb = &achievements;
     sv.loadProfile();
+    sv.bootSaves();
     static audio::Audio sound;
     {
         char pakPath[256];
@@ -2914,6 +3157,10 @@ int main(int, char**) {
             if (++fpsLog % 10 == 0) plat::log("perf: %u fps, free %u KB", unsigned(fps), unsigned(plat::freeMemBytes() / 1024));
         }
     }
+    // Write what is still queued (profile changes, the last checkpoint) before quitting.
+    if (sv.profile.dirty) sv.saveProfile();
+    sv.wantListLoad = sv.wantListSave = false;  // no new dialogs on the way out
+    sv.waitSaves();
     gfx::freeTexture(tv.tex);
     sv.cache.clear();
     sound.shutdown();

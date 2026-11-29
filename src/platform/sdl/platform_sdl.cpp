@@ -5,6 +5,8 @@
 //   FTLPSP_SCALE=N         window scale (default 2)
 //   FTLPSP_DATA=dir/       where FTLPSP.PAK lives (default ./out/)
 //   FTLPSP_PRESS=f:mask,.. synthesize button presses: hold `mask` (plat::Button bits) during frame f
+//   FTLPSP_SAVEDIR=dir/    savedata folder (default <data>/SAVEDATA/)
+//   FTLPSP_PICKSLOT=slot   what the save / load list "dialog" picks (or `cancel`)
 //   SDL_VIDEODRIVER=dummy  headless (software renderer, straight-alpha fallback)
 #include <SDL.h>
 #include <fenv.h>
@@ -14,7 +16,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
+#include <string>
 #include <vector>
 
 #include "platform/platform.h"
@@ -269,7 +273,12 @@ void drawQuads(const Quad* q, int n) {
     }
 }
 
+namespace {
+void savePump();
+}
+
 void endFrame() {
+    savePump();
     ++g_frames;
     bool last = g_frameLimit >= 0 && g_frames >= g_frameLimit;
     if (last && g_shotPath) saveScreenshot();
@@ -404,6 +413,143 @@ bool makeDir(const char* path) {
     if (stat(path, &st) == 0) return true;
     return mkdir(path, 0777) == 0;
 }
+
+// ---- Save data: files standing in for the PSP savedata utility. The operation completes at the
+// next endFrame, like the PSP's (which takes a few frames). FTLPSP_SAVEDIR overrides the folder.
+namespace {
+constexpr int kMaxSlots = 16;
+struct DesktopSave {
+    bool pending = false;
+    SaveOp op = SaveOp::Read;
+    std::string slot;
+    std::vector<std::string> slots;
+    std::string data, title, detail;
+    SaveStatus status = SaveStatus::Idle;
+    std::string out, outSlot;
+} g_save;
+
+std::string saveDir(const std::string& slot) {
+    const char* d = getenv("FTLPSP_SAVEDIR");
+    std::string root = d ? d : std::string(dataDir()) + "SAVEDATA/";
+    return root + kSaveGame + slot + "/";
+}
+
+bool readAll(const std::string& path, std::string& out) {
+    FILE* f = fopen(path.c_str(), "rb");
+    if (!f) return false;
+    char buf[4096];
+    size_t n;
+    out.clear();
+    while ((n = fread(buf, 1, sizeof buf, f)) > 0) out.append(buf, n);
+    fclose(f);
+    return true;
+}
+
+bool writeAll(const std::string& path, const std::string& data) {
+    const std::string tmp = path + ".tmp";
+    FILE* f = fopen(tmp.c_str(), "wb");
+    if (!f) return false;
+    const bool ok = fwrite(data.data(), 1, data.size(), f) == data.size();
+    if (fclose(f) != 0 || !ok) return false;
+    return rename(tmp.c_str(), path.c_str()) == 0;
+}
+
+long long mtimeOf(const std::string& path) {
+    struct stat st;
+    return stat(path.c_str(), &st) == 0 ? (long long)st.st_mtime : -1;
+}
+
+SaveStatus doRead(const std::string& slot) {
+    if (!readAll(saveDir(slot) + "DATA.BIN", g_save.out)) return SaveStatus::NoData;
+    g_save.outSlot = slot;
+    return SaveStatus::Done;
+}
+
+SaveStatus doWrite(const std::string& slot) {
+    const std::string dir = saveDir(slot);
+    const char* d = getenv("FTLPSP_SAVEDIR");
+    makeDir(d ? d : (std::string(dataDir()) + "SAVEDATA").c_str());
+    makeDir(dir.c_str());
+    if (!writeAll(dir + "DATA.BIN", g_save.data) || !writeAll(dir + "PARAM.TXT", g_save.title + "\n" + g_save.detail + "\n"))
+        return SaveStatus::Failed;
+    g_save.outSlot = slot;
+    return SaveStatus::Done;
+}
+
+void savePump() {
+    if (!g_save.pending) return;
+    g_save.pending = false;
+    DesktopSave& s = g_save;
+    const char* pick = getenv("FTLPSP_PICKSLOT");
+    SaveStatus st = SaveStatus::Failed;
+    switch (s.op) {
+        case SaveOp::Read: st = doRead(s.slot); break;
+        case SaveOp::Write: st = doWrite(s.slot); break;
+        case SaveOp::Delete: {
+            const std::string dir = saveDir(s.slot);
+            const bool had = remove((dir + "DATA.BIN").c_str()) == 0;
+            remove((dir + "PARAM.TXT").c_str());
+            rmdir(dir.c_str());
+            st = had ? SaveStatus::Done : SaveStatus::NoData;
+            break;
+        }
+        case SaveOp::ListLoad: {
+            if (pick && !strcmp(pick, "cancel")) { st = SaveStatus::Cancelled; break; }
+            std::string best;
+            long long bestT = -1;
+            for (const std::string& n : s.slots) {
+                const long long t = mtimeOf(saveDir(n) + "DATA.BIN");
+                if (pick ? n == pick && t >= 0 : t > bestT) best = n, bestT = t;
+            }
+            st = best.empty() ? SaveStatus::NoData : doRead(best);
+            break;
+        }
+        case SaveOp::ListSave: {
+            if (pick && !strcmp(pick, "cancel")) { st = SaveStatus::Cancelled; break; }
+            std::string to = pick ? pick : "";
+            for (const std::string& n : s.slots)
+                if (to.empty() && mtimeOf(saveDir(n) + "DATA.BIN") < 0) to = n;
+            st = doWrite(to.empty() ? s.slots[0] : to);
+            break;
+        }
+    }
+    log("savedata: op %d slot %s: %d, %u bytes", int(s.op), s.outSlot.empty() ? s.slot.c_str() : s.outSlot.c_str(),
+        int(st), unsigned(st == SaveStatus::Done ? (s.op == SaveOp::Read || s.op == SaveOp::ListLoad ? s.out.size() : s.data.size()) : 0));
+    s.status = st;
+}
+}  // namespace
+
+bool saveStart(const SaveRequest& r) {
+    if (g_save.pending) return false;
+    const bool list = r.op == SaveOp::ListLoad || r.op == SaveOp::ListSave;
+    const bool writes = r.op == SaveOp::Write || r.op == SaveOp::ListSave;
+    if ((list ? !r.slots || !r.slots[0] : !r.slot) || (writes && (!r.data || r.size > kSaveMaxBytes))) return false;
+    DesktopSave& s = g_save;
+    s.op = r.op;
+    s.slot = r.slot ? r.slot : "";
+    s.slots.clear();
+    for (int i = 0; list && i < kMaxSlots && r.slots[i]; ++i) s.slots.push_back(r.slots[i]);
+    s.data.assign(writes ? static_cast<const char*>(r.data) : "", writes ? r.size : 0);
+    s.title = r.title ? r.title : "";
+    s.detail = r.detail ? r.detail : "";
+    s.out.clear();
+    s.outSlot.clear();
+    s.status = SaveStatus::Busy;
+    s.pending = true;
+    return true;
+}
+
+SaveStatus saveStatus() { return g_save.status; }
+
+const uint8_t* saveData(uint32_t* size) {
+    const bool has = g_save.status == SaveStatus::Done && !g_save.out.empty();
+    if (size) *size = has ? uint32_t(g_save.out.size()) : 0;
+    return has ? reinterpret_cast<const uint8_t*>(g_save.out.data()) : nullptr;
+}
+
+const char* saveSlot() { return g_save.outSlot.c_str(); }
+
+bool saveDialogActive() { return g_save.pending && (g_save.op == SaveOp::ListLoad || g_save.op == SaveOp::ListSave); }
 
 uint32_t freeMemBytes() { return 0; }
 

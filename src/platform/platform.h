@@ -88,6 +88,33 @@ void threadJoin(uintptr_t t);
 void sleepMs(int ms);
 bool makeDir(const char* path);  // true if it exists afterwards
 
+// ---- Save data (docs/formats/save.md) ----
+// PSP: the system savedata utility. Saves live in ms0:/PSP/SAVEDATA/<kSaveGame><slot>/ and show
+// in the XMB under Saved Data with the EBOOT's icon. Desktop: <dataDir>/SAVEDATA/<kSaveGame><slot>/.
+// One operation at a time. It runs across frames (endFrame drives it) while the game keeps
+// drawing; during a list dialog pollInput reports no buttons. Desktop list dialogs pick by
+// themselves: FTLPSP_PICKSLOT=<slot>, else the newest save (load) / the first free slot (save).
+constexpr const char* kSaveGame = "FTLP00001";
+enum class SaveOp : uint8_t { Read, Write, Delete, ListLoad, ListSave };
+enum class SaveStatus : uint8_t { Idle, Busy, Done, NoData, Cancelled, Failed };
+constexpr uint32_t kSaveMaxBytes = 128 * 1024;
+struct SaveRequest {
+    SaveOp op = SaveOp::Read;
+    const char* slot = nullptr;          // Read / Write / Delete
+    const char* const* slots = nullptr;  // ListLoad / ListSave candidates, nullptr-terminated
+    const void* data = nullptr;          // Write / ListSave (copied)
+    uint32_t size = 0;
+    const char* title = "";   // shown in the dialog and the XMB (Write / ListSave)
+    const char* detail = "";
+};
+bool saveStart(const SaveRequest& r);  // false: busy, bad request or the utility refused
+// Busy until the operation ends; then its result stays until the next saveStart.
+SaveStatus saveStatus();
+// Read / ListLoad that ended Done: the data and the slot it came from (valid until saveStart).
+const uint8_t* saveData(uint32_t* size);
+const char* saveSlot();
+bool saveDialogActive();  // a list dialog is on screen (the game should ignore input)
+
 // Free user memory in bytes (0 if unknown).
 uint32_t freeMemBytes();
 

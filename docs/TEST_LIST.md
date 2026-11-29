@@ -2,6 +2,29 @@
 
 Newest first. Each item: commit, what to check. Copy `build/psp/EBOOT.PBP` (and `out/FTLPSP.PAK` when noted).
 
+## PSP saved data + LOAD — copy EBOOT.PBP **and FTLPSP.PAK** (rebuilt: LOAD button art)
+
+Saves now go through the PSP's own save system (they show in the XMB under Saved Data).
+Your existing `run.sav` / `profile.sav` are moved over automatically on the first boot.
+- First boot: unlocks/achievements and CONTINUE are still there; `run.sav` and `profile.sav`
+  disappear from the game folder. XMB ▸ Saved Data now shows "FTL: Faster Than Light" entries
+  (Autosave and Profile) with the game's icon and background.
+- Jumping between beacons: no pause or stutter when the game autosaves (it now saves in the
+  background). Same when an achievement unlocks mid-fight.
+- Main menu has a new LOAD button (between CONTINUE and NEW GAME) in the same style as the
+  others; the 8 buttons fit above the copyright line.
+- LOAD opens the PSP's load list (Autosave + your saves); picking one asks to confirm and
+  then resumes that run ("Game loaded"). O backs out to the menu. With no saves at all the
+  system says there is no data.
+- In a run: Menu ▸ Save game (second row) opens the PSP's save list with 8 slots. The game is
+  paused while it is up. "Game saved" afterwards. It saves your last checkpoint (arrival at the
+  current beacon), the same point CONTINUE would bring back.
+- After loading a save, CONTINUE (after going back to the main menu) resumes that run.
+- Dying / winning removes the Autosave; your own saves stay.
+- Quitting (main menu QUIT or HOME) right after a jump: the autosave is there on the next boot.
+- Please check: no "not enough memory" or blank screen when a save dialog opens (the game
+  leaves 3 MB for it; untested on hardware). log.txt has `savedata:` lines with the results.
+
 ## Difficulty select + balance from the wiki — copy EBOOT.PBP (PAK unchanged)
 
 - NEW GAME: the first row is "Difficulty: Normal"; Left/Right (or X) switches Easy / Normal / Hard,

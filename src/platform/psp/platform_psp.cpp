@@ -7,6 +7,7 @@
 #include <pspkernel.h>
 #include <pspsysmem.h>
 #include <psprtc.h>
+#include <psputility.h>
 #include <malloc.h>
 #include <math.h>
 #include <stdarg.h>
@@ -16,9 +17,11 @@
 
 PSP_MODULE_INFO("FTLPSP", 0, 0, 1);
 PSP_MAIN_THREAD_ATTR(THREAD_ATTR_USER | THREAD_ATTR_VFPU);
-// Negative values all mean the same to libcglue: largest free block minus 512 KB, which is
-// left to the kernel for thread stacks and file handles.
+// Negative values all mean the same to libcglue: largest free block minus the threshold below
+// (default 512 KB), which is left outside the heap for thread stacks, file handles and the
+// system savedata dialog (its working memory is not documented; 3 MB is a generous guess).
 PSP_HEAP_SIZE_KB(-1024);
+PSP_HEAP_THRESHOLD_SIZE_KB(3072);
 
 namespace plat {
 namespace {
@@ -134,6 +137,11 @@ bool init() {
 }
 
 void shutdown() {
+    // Let a save in progress finish (up to 10 s) so the memory stick is not left mid-write.
+    for (int i = 0; i < 600 && saveStatus() == SaveStatus::Busy; ++i) {
+        beginFrame(0xFF000000);
+        endFrame();
+    }
     log("FTLPSP shutdown");
     if (g_log) fclose(g_log);
     g_log = nullptr;
@@ -160,6 +168,11 @@ void pollInput(InputState& in) {
     map(PSP_CTRL_RTRIGGER, BTN_R);
     map(PSP_CTRL_START, BTN_START);
     map(PSP_CTRL_SELECT, BTN_SELECT);
+    if (saveDialogActive()) {  // the system dialog owns the pad; nothing reaches the game
+        g_prevHeld = b;        // buttons held when it closes are not new presses
+        in = InputState{};
+        return;
+    }
     in.held = b;
     in.pressed = b & ~g_prevHeld;
     in.released = ~b & g_prevHeld;
@@ -209,9 +222,14 @@ void drawQuads(const Quad* q, int n) {
     sceGuDrawArray(GU_SPRITES, GU_COLOR_8888 | GU_VERTEX_16BIT | GU_TRANSFORM_2D, n * 2, nullptr, v);
 }
 
+namespace {
+void savePump();
+}
+
 void endFrame() {
     sceGuFinish();
     sceGuSync(0, 0);
+    savePump();  // the savedata utility draws its dialog over the finished frame
     sceDisplayWaitVblankStart();
     sceGuSwapBuffers();
 }
@@ -412,6 +430,178 @@ bool makeDir(const char* path) {
     if (sceIoGetstat(path, &st) >= 0) return true;
     return sceIoMkdir(path, 0777) >= 0;
 }
+
+// ---- Save data: the system savedata utility, driven once per frame from endFrame ----
+namespace {
+constexpr int kMaxSlots = 16;
+SceUtilitySavedataParam g_sp;  // read by the utility until it shuts down
+uint8_t* g_sbuf = nullptr;     // kSaveMaxBytes, data in and out
+char g_slist[kMaxSlots + 1][20];
+char g_sslot[20];
+uint32_t g_sdataSize = 0;
+SaveOp g_sop = SaveOp::Read;
+SaveStatus g_sstatus = SaveStatus::Idle;
+bool g_sactive = false, g_sshutdown = false;
+int g_sframes = 0;
+// The EBOOT's own ICON0 / PIC1 for the save's icon and background (read once).
+uint8_t *g_icon0 = nullptr, *g_pic1 = nullptr;
+uint32_t g_icon0Size = 0, g_pic1Size = 0;
+bool g_artRead = false;
+
+void readPbpArt() {
+    if (g_artRead) return;
+    g_artRead = true;
+    FILE* f = fopen("EBOOT.PBP", "rb");
+    if (!f) return;
+    // Header: "\0PBP", version, then the offsets of PARAM.SFO ICON0 ICON1 PIC0 PIC1 SND0 PSP PSAR.
+    uint32_t h[10];
+    if (fread(h, 4, 10, f) == 10 && h[0] == 0x50425000u) {
+        auto grab = [&](int i, uint8_t*& out, uint32_t& size, uint32_t cap) {
+            const uint32_t a = h[2 + i], b = h[3 + i];
+            if (b <= a || b - a > cap) return;
+            out = static_cast<uint8_t*>(memalign(64, b - a));
+            if (out && fseek(f, long(a), SEEK_SET) == 0 && fread(out, 1, b - a, f) == b - a) {
+                size = b - a;
+            } else {
+                free(out);
+                out = nullptr;
+            }
+        };
+        grab(1, g_icon0, g_icon0Size, 64 * 1024);
+        grab(4, g_pic1, g_pic1Size, 512 * 1024);
+    }
+    fclose(f);
+    log("savedata: icon %u bytes, background %u bytes", unsigned(g_icon0Size), unsigned(g_pic1Size));
+}
+
+void copyName(char (&dst)[20], const char* s) {
+    snprintf(dst, sizeof dst, "%s", s ? s : "");
+}
+
+void saveFinish() {
+    const int res = g_sp.base.result;
+    const bool noData = res == int(0x80110307) || res == int(0x80110327) || res == int(0x80110347);
+    SaveStatus st;
+    if (res == 0) st = SaveStatus::Done;
+    else if (res == 1) st = SaveStatus::Cancelled;  // the player backed out of a list dialog
+    else if (noData) st = SaveStatus::NoData;
+    else st = SaveStatus::Failed;
+    if (st == SaveStatus::Done && (g_sop == SaveOp::Read || g_sop == SaveOp::ListLoad))
+        g_sdataSize = g_sp.dataSize <= kSaveMaxBytes ? g_sp.dataSize : 0;
+    copyName(g_sslot, g_sp.saveName);
+    log("savedata: op %d slot %s: result %08x, %u bytes, %d frames", int(g_sop), g_sslot, unsigned(res),
+        unsigned(st == SaveStatus::Done ? g_sp.dataSize : 0), g_sframes);
+    g_sstatus = st;
+    g_sactive = false;
+}
+
+void savePump() {
+    if (!g_sactive) return;
+    ++g_sframes;
+    switch (sceUtilitySavedataGetStatus()) {
+        case PSP_UTILITY_DIALOG_VISIBLE: sceUtilitySavedataUpdate(1); break;
+        case PSP_UTILITY_DIALOG_QUIT:
+            sceUtilitySavedataShutdownStart();
+            g_sshutdown = true;
+            break;
+        case PSP_UTILITY_DIALOG_NONE:
+            if (g_sshutdown) {
+                saveFinish();
+            } else if (g_sframes > 600) {  // never started (10 s)
+                log("savedata: op %d never started", int(g_sop));
+                g_sstatus = SaveStatus::Failed;
+                g_sactive = false;
+            }
+            break;
+        default: break;  // INIT / FINISHED: wait
+    }
+}
+}  // namespace
+
+bool saveStart(const SaveRequest& r) {
+    if (g_sactive) return false;
+    const bool list = r.op == SaveOp::ListLoad || r.op == SaveOp::ListSave;
+    const bool writes = r.op == SaveOp::Write || r.op == SaveOp::ListSave;
+    if ((list ? !r.slots || !r.slots[0] : !r.slot) || (writes && (!r.data || r.size > kSaveMaxBytes))) return false;
+    if (!g_sbuf) g_sbuf = static_cast<uint8_t*>(memalign(64, kSaveMaxBytes));
+    if (!g_sbuf) return false;
+    readPbpArt();
+
+    memset(&g_sp, 0, sizeof g_sp);
+    g_sp.base.size = sizeof g_sp;
+    int lang = PSP_SYSTEMPARAM_LANGUAGE_ENGLISH, swap = PSP_UTILITY_ACCEPT_CROSS;
+    sceUtilityGetSystemParamInt(PSP_SYSTEMPARAM_ID_INT_LANGUAGE, &lang);
+    sceUtilityGetSystemParamInt(PSP_SYSTEMPARAM_ID_INT_BUTTON_SWAP, &swap);
+    g_sp.base.language = lang;
+    g_sp.base.buttonSwap = swap;
+    g_sp.base.graphicsThread = 0x11;
+    g_sp.base.accessThread = 0x13;
+    g_sp.base.fontThread = 0x12;
+    g_sp.base.soundThread = 0x10;
+
+    switch (r.op) {
+        case SaveOp::Read: g_sp.mode = PSP_UTILITY_SAVEDATA_AUTOLOAD; break;
+        case SaveOp::Write: g_sp.mode = PSP_UTILITY_SAVEDATA_AUTOSAVE; break;
+        case SaveOp::Delete: g_sp.mode = SCE_UTILITY_SAVEDATA_AUTODELETE; break;
+        case SaveOp::ListLoad: g_sp.mode = PSP_UTILITY_SAVEDATA_LISTLOAD; break;
+        case SaveOp::ListSave: g_sp.mode = PSP_UTILITY_SAVEDATA_LISTSAVE; break;
+    }
+    snprintf(g_sp.gameName, sizeof g_sp.gameName, "%s", kSaveGame);
+    snprintf(g_sp.fileName, sizeof g_sp.fileName, "DATA.BIN");
+    if (list) {
+        int n = 0;
+        for (; n < kMaxSlots && r.slots[n]; ++n) copyName(g_slist[n], r.slots[n]);
+        g_slist[n][0] = 0;  // the list ends with an empty name
+        g_sp.saveNameList = g_slist;
+        snprintf(g_sp.saveName, sizeof g_sp.saveName, "%s", g_slist[0]);
+        g_sp.focus = PSP_UTILITY_SAVEDATA_FOCUS_LATEST;
+    } else {
+        snprintf(g_sp.saveName, sizeof g_sp.saveName, "%s", r.slot);
+    }
+    g_sp.dataBuf = g_sbuf;
+    g_sp.dataBufSize = kSaveMaxBytes;
+    if (writes) {
+        memcpy(g_sbuf, r.data, r.size);
+        g_sp.dataSize = r.size;
+    }
+    g_sp.overwrite = 1;
+    // With the FW 2.00+ parameter block, secureVersion 0 asks for a game key; 1 = no key (the
+    // firmware's basic encryption), so saves need nothing but the game name.
+    g_sp.secureVersion = 1;
+    snprintf(g_sp.sfoParam.title, sizeof g_sp.sfoParam.title, "FTL: Faster Than Light");
+    snprintf(g_sp.sfoParam.savedataTitle, sizeof g_sp.sfoParam.savedataTitle, "%s", r.title ? r.title : "");
+    snprintf(g_sp.sfoParam.detail, sizeof g_sp.sfoParam.detail, "%s", r.detail ? r.detail : "");
+    g_sp.sfoParam.parentalLevel = 1;
+    if (g_icon0) g_sp.icon0FileData = {g_icon0, g_icon0Size, g_icon0Size, 0};
+    if (g_pic1) g_sp.pic1FileData = {g_pic1, g_pic1Size, g_pic1Size, 0};
+    sceKernelDcacheWritebackInvalidateRange(g_sbuf, kSaveMaxBytes);
+
+    g_sop = r.op;
+    g_sdataSize = 0;
+    g_sslot[0] = 0;
+    const int rc = sceUtilitySavedataInitStart(&g_sp);
+    if (rc < 0) {
+        log("savedata: op %d slot %s: InitStart failed %08x", int(r.op), g_sp.saveName, unsigned(rc));
+        g_sstatus = SaveStatus::Failed;
+        return false;
+    }
+    g_sstatus = SaveStatus::Busy;
+    g_sactive = true;
+    g_sshutdown = false;
+    g_sframes = 0;
+    return true;
+}
+
+SaveStatus saveStatus() { return g_sstatus; }
+
+const uint8_t* saveData(uint32_t* size) {
+    if (size) *size = g_sdataSize;
+    return g_sdataSize ? g_sbuf : nullptr;
+}
+
+const char* saveSlot() { return g_sslot; }
+
+bool saveDialogActive() { return g_sactive && (g_sop == SaveOp::ListLoad || g_sop == SaveOp::ListSave); }
 
 uint32_t freeMemBytes() {
     uint32_t used = uint32_t(mallinfo().uordblks);

@@ -1,5 +1,5 @@
 // Persistent player profile (M7): unlocked ships / layouts, achievements, lifetime counters.
-// Stored as profile.sav next to the EBOOT (core/serial.h text format, docs/formats/save.md).
+// Stored in the PROFILE savedata slot (core/serial.h text format, docs/formats/save.md).
 // Unlock rules (docs/mechanics/unlocks.md; game hint texts + user-confirmed wiki rules):
 //   Type A  Kestrel always; Engi: reach sector 5 with a Kestrel; others: quest events
 //           (<unlockShip id>) or beating the flagship with the previous ship of the chain
