@@ -63,6 +63,10 @@ if(PSP)
     TITLE "FTL: Faster Than Light"
     VERSION 00.01
     ${PBP_ART}
+    # Relocatable PRX: a static ELF must load at 0x08804000 and failed to boot on a PSP-2000
+    # (ARK-5 cIPL, 6.61). MEMSIZE 1 asks for the full user memory (pspdev default is 2).
+    MEMSIZE 1
+    BUILD_PRX
   )
 else()
   find_package(SDL2 REQUIRED)

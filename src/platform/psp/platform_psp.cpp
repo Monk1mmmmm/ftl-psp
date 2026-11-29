@@ -16,7 +16,9 @@
 
 PSP_MODULE_INFO("FTLPSP", 0, 0, 1);
 PSP_MAIN_THREAD_ATTR(THREAD_ATTR_USER | THREAD_ATTR_VFPU);
-PSP_HEAP_SIZE_KB(-1024);  // all user RAM minus 1 MB for kernel/threads
+// Negative values all mean the same to libcglue: largest free block minus 512 KB, which is
+// left to the kernel for thread stacks and file handles.
+PSP_HEAP_SIZE_KB(-1024);
 
 namespace plat {
 namespace {
@@ -31,11 +33,16 @@ uint32_t g_heapCap = 0;  // probed newlib heap capacity in bytes
 
 // PSP_HEAP_SIZE_KB(-1024) hands almost all user RAM to newlib up front, so the kernel's
 // free counter is useless for us. Probe the largest malloc once instead.
+// The probe result goes through a volatile so GCC cannot drop the malloc/free pair (it may,
+// and then assumes malloc succeeded: the probe used to report its 64 MB cap).
+void* volatile g_probe = nullptr;
+
 void probeHeap() {
     size_t lo = 0, hi = 64u << 20;
     while (hi - lo > (64u << 10)) {
         size_t mid = (lo + hi) / 2;
-        void* p = malloc(mid);
+        g_probe = malloc(mid);
+        void* p = g_probe;
         if (p) {
             free(p);
             lo = mid;
