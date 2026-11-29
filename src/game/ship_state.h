@@ -27,6 +27,8 @@ struct RaceTraits {
     float fireMul = 1;     // fire fighting speed
     float moveMul = 1;
     float fightMul = 1;    // melee damage
+    float suffocateMul = 1;  // crystal: reduced suffocation damage
+    bool powers = false;     // zoltan: +1 free power to the system in its room
     bool fireImmune = false;
     bool needsO2 = true;
     bool drainsO2 = false;  // lanius
@@ -60,6 +62,7 @@ struct Crew {
     bool manning = false;  // standing at a station of a powered-or-not system
     float stun = 0;        // seconds stunned (no move/work/fight)
     float ionAcc = 0;      // ion intruder drone: time toward its next ion bar
+    bool cloneSeen = false;  // death already handed to the owner's clone bay (or lost)
     float animTime = 0;
     int droneSlot = -1;    // boarding drone: owner's drone slot
     // Mind control (AE): while `mind`, `owner` is the controlling side and the crewman acts for it
@@ -91,6 +94,7 @@ struct SystemState {
     // Activated systems (cloak, teleporter, hacking, battery): readiness 0..1 and active time.
     float charge = 0;
     float active = 0;
+    int zoltan = 0;  // free bars from Zoltan crew in the room (part of `power`, not reactor)
     int usable() const {
         int u = capacity - damage - ion;
         if (limit >= 0 && u > limit) u = limit;
@@ -101,7 +105,10 @@ struct SystemState {
 struct DoorState {
     bool forcedOpen = false;  // player toggled open
     float passTimer = 0;      // >0 while crew walk through (auto-open)
-    bool open() const { return forcedOpen || passTimer > 0; }
+    bool locked = false;      // door system hacked: shut for the ship's own crew too
+    float broken = 0;         // s left stuck open after being broken down
+    float hp = 0;             // damage taken from crew breaking it (resets when it closes again)
+    bool open() const { return broken > 0 || (!locked && (forcedOpen || passTimer > 0)); }
 };
 
 struct TileState {
@@ -111,6 +118,7 @@ struct TileState {
 
 struct RoomState {
     float oxygen = 100;  // percent
+    float lockdown = 0;  // s left sealed by crystal (lockdown bomb / Crystal power)
 };
 
 struct WeaponState {
@@ -168,8 +176,11 @@ public:
     bool moveCrew(int crew, int roomId);
     bool powerUp(data::SystemId id);
     bool powerDown(data::SystemId id);
-    void toggleDoor(int door);
-    void setAllDoors(bool open);
+    // Need a working, unhacked door system (if the ship has one). False = not allowed.
+    bool toggleDoor(int door);
+    bool setAllDoors(bool open);
+    bool doorsControllable() const;
+    int doorLevel() const;  // blast door level: door system level (+1 manned), 0 = none
     // Saved stations: every crew member starts with its starting tile; saveStations() stores where
     // each one stands (or is walking to); returnToStations() sends everyone back to those tiles.
     void returnToStations();
@@ -279,6 +290,13 @@ public:
     // Upgrades: +1 capacity (false at max); install a not-yet-installed blueprint system.
     bool upgradeSystem(data::SystemId id);
     bool installSystem(const data::ShipSystemDef& def, int level);
+    bool removeSystem(data::SystemId id);  // medbay <-> clone bay swap (they share a room)
+    // Clone bay (AE): dead crew of this side wait here and come back in its room.
+    // docs/mechanics/crew.md (UNVERIFIED timings).
+    void queueClone(const Crew& dead);  // no-op without a clone bay (death is permanent)
+    int cloneCount() const { return int(clones_.size()); }
+    float cloneFrac() const;            // progress of the next clone 0..1 (HUD)
+    void onJump();                      // clone bay jump heal; pending clones finish
     const data::ShipBlueprint* blueprint() const { return bp_; }
     void upgradeReactor(int n = 1) { reactorMax_ += n; }
     int reactorBase() const { return reactorMax_; }
@@ -337,6 +355,10 @@ public:
     void clearPowerLimits();
     int powerLimit(data::SystemId id) const;
     float roomOxygen(int roomId) const;
+    // Lockdown: nobody walks in or out (crystal wall, or a hacking drone on the room's system).
+    void lockRoom(int roomId, float seconds);
+    bool roomLocked(int roomId) const;
+    float roomLockdown(int roomId) const;  // crystal lockdown time left (render)
     const TileState* tile(int tx, int ty) const;  // nullptr outside rooms
     int livingCrew() const;
     int reactorFree() const;
@@ -364,6 +386,11 @@ private:
 
     data::ShipLayout layout_;
     std::vector<Crew> crew_;
+    std::vector<Crew> clones_;  // clone bay queue, front = next
+    float cloneT_ = 0, cloneLoss_ = 0;
+    void tickClones(float dt);
+    void updateZoltanPower();
+    void reviveClone();
     std::vector<SystemState> systems_;
     std::vector<DoorState> doors_;
     int reactorMax_ = 0;

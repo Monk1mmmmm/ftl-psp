@@ -2,6 +2,7 @@
 // to the Profile. Which ones are detected and how: docs/mechanics/unlocks.md.
 #pragma once
 #include <string>
+#include <vector>
 
 #include "game/battle.h"
 
@@ -12,6 +13,7 @@ namespace game {
 class Profile;
 class Run;
 class Ship;
+struct Crew;
 
 class AchTracker {
 public:
@@ -30,7 +32,9 @@ private:
     void onSector(Run& run, int sector);
     void poll(Run& run, const Ship& player, const Ship* enemy);
     void fightStart(const Ship& player, const Ship& enemy);
-    void fightTick(Run& run, const Ship& player, const Ship& enemy, Battle& battle);
+    void fightTick(float dt, Run& run, const Ship& player, const Ship& enemy, Battle& battle);
+    void crewDeaths(const Ship& enemy);
+    void beamRooms(float dt, const Ship& enemy, Battle& battle);
     void fightEnd(Run& run, Battle::Result r, const Ship& player, const Ship& enemy, const Battle& battle,
                   const std::string& enemyBp);
 
@@ -46,6 +50,20 @@ private:
     int lastHull_ = 0, enemyCrew_ = 0, enemyKilled_ = 0;
     bool cloaked_ = false, cloakFullHp_ = false;
     int avoided_ = 0;
+    // Enemy ship's living crew last frame (to see who just died, and whether they were walking).
+    struct Seen {
+        int uid, owner;
+        bool moving;
+    };
+    std::vector<Seen> seen_;
+    const Seen* wasAlive(const Crew& c) const;
+    bool attacking(const Ship& s, const Crew& attacker, int victim) const;
+    // Boarding drone kills by drone slot (the count belongs to one deployed drone: uid).
+    static constexpr int kDroneSlots = 8;
+    int boarderUid_[kDroneSlots] = {}, boarderKills_[kDroneSlots] = {};
+    // Slice and Dice: fight time each enemy room (layout index) was last hit by our beam.
+    float fightT_ = 0;
+    float beamHit_[64] = {};
 };
 
 }  // namespace game

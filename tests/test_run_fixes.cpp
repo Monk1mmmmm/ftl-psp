@@ -6,6 +6,8 @@
 #include <string>
 #include <vector>
 
+#include "core/pak.h"
+#include "core/rng.h"
 #include "core/xml.h"
 #include "data/events.h"
 #include "data/text_db.h"
@@ -57,9 +59,226 @@ int towardExit(const game::Run& run) {
     return -1;
 }
 
+void loadEvents(data::EventDb& db, const char* xml) {
+    core::XmlDoc doc;
+    const size_t n = strlen(xml);
+    char* buf = static_cast<char*>(malloc(n));
+    memcpy(buf, xml, n);
+    doc.parse(buf, n);
+    db.addDocument(doc.ftl());
+    db.link();
+}
+
+// Drones, augments and systems only come from a PAK: a one-entry uncompressed one (docs/formats/pak.md).
+void loadBlueprints(data::Blueprints& bps, const char* xml) {
+    const char name[] = "data/blueprints.xml";
+    const uint32_t len = uint32_t(strlen(xml));
+    const uint32_t head[7] = {1, 1, 32, 32 + 24, uint32_t(sizeof name), 0, 0};
+    const core::PakEntry e = {core::fnv1a32(name), 0, uint32_t(32 + 24 + sizeof name), len, len, core::PAK_DATA, 0};
+    const char* path = "test_run_store.pak";
+    FILE* f = fopen(path, "wb");
+    FCHECK(f != nullptr);
+    if (!f) return;
+    fwrite("FPAK", 1, 4, f);
+    fwrite(head, sizeof head, 1, f);
+    fwrite(&e, sizeof e, 1, f);
+    fwrite(name, 1, sizeof name, f);
+    fwrite(xml, 1, len, f);
+    fclose(f);
+    core::Pak pak;
+    FCHECK(pak.open(path));
+    bps.load(pak);
+    pak.close();
+    remove(path);
+}
+
+int systemOffer(const game::Run& run) {
+    for (int i = 0; i < int(run.store().size()); ++i)
+        if (run.store()[size_t(i)].kind == game::StoreItem::System) return i;
+    return -1;
+}
+
+// Store: systems for sale, selling drones / augments / cargo.
+void testStore() {
+    static data::EventDb db;
+    loadEvents(db,
+               "<FTL><event name=\"START_BEACON\"><text>A store.</text><store/></event>"
+               "<sectorDescription name=\"CIVILIAN_SECTOR\"><startEvent>START_BEACON</startEvent></sectorDescription></FTL>");
+    static data::TextDb text;
+    static data::Blueprints bps;
+    loadBlueprints(bps,
+                   "<FTL><weaponBlueprint name=\"W_S\"><cost>45</cost></weaponBlueprint>"
+                   "<droneBlueprint name=\"D_S\"><power>2</power><cost>61</cost></droneBlueprint>"
+                   "<augBlueprint name=\"A_S\"><cost>50</cost></augBlueprint>"
+                   "<augBlueprint name=\"ENERGY_SHIELD\"><cost>80</cost></augBlueprint>"
+                   "<systemBlueprint name=\"engines\"><cost>40</cost></systemBlueprint>"
+                   "<systemBlueprint name=\"medbay\"><cost>50</cost></systemBlueprint>"
+                   "<systemBlueprint name=\"clonebay\"><cost>50</cost></systemBlueprint></FTL>");
+    FCHECK(bps.drone("D_S") && bps.systemInfo("engines") && bps.systemInfo("engines")->cost == 40);
+
+    data::ShipLayout L;
+    L.rooms[L.roomCount++] = data::Room{0, 0, 0, 2, 2};
+    L.rooms[L.roomCount++] = data::Room{1, 2, 0, 2, 2};
+    L.doors[L.doorCount++] = data::Door{2, 0, 0, 1, true};
+    data::ShipBlueprint bp;
+    bp.name = "TEST";
+    bp.health = 30;
+    bp.maxPower = 8;
+    bp.droneSlots = 2;
+    bp.crewClasses = {"human"};
+    bp.crewCount = 1;
+    auto system = [](data::SystemId id, int room, bool start) {
+        data::ShipSystemDef d;
+        d.id = id;
+        d.room = room;
+        d.power = 2;
+        d.start = start;
+        return d;
+    };
+    bp.systems = {system(data::SYS_DRONES, 0, true), system(data::SYS_ENGINES, 1, false)};
+
+    auto open = [&](game::Run& run, game::Ship& ship) {
+        run.shipName = "TEST";
+        run.start(bps, db, text, &ship, 11);
+        run.choose(0);
+        FCHECK(run.phase() == game::Run::Phase::Store);
+    };
+
+    {  // an uninstalled system is offered, bought at level 1 and saved
+        game::Ship ship;
+        ship.init(bp, L, &bps);
+        game::Run run;
+        open(run, ship);
+        const int at = systemOffer(run);
+        FCHECK(at >= 0 && !ship.system(data::SYS_ENGINES));
+        if (at < 0) return;
+        FCHECK(run.store()[size_t(at)].name == "engines" && run.store()[size_t(at)].price == 40);
+        run.scrap = 39;
+        FCHECK(!run.buy(at) && !ship.system(data::SYS_ENGINES) && run.scrap == 39);
+        run.scrap = 100;
+        run.shipChanged = false;
+        FCHECK(run.buy(at));
+        FCHECK(run.scrap == 60 && run.shipChanged && run.store()[size_t(at)].soldOut);
+        FCHECK(ship.system(data::SYS_ENGINES) && ship.system(data::SYS_ENGINES)->capacity == 1);
+        FCHECK(ship.system(data::SYS_ENGINES) && ship.system(data::SYS_ENGINES)->room == 1);
+        FCHECK(!run.buy(at) && run.scrap == 60);
+
+        run.leaveStore();
+        run.snapshot();
+        game::Ship ship2;
+        ship2.init(bp, L, &bps);
+        game::Run run2;
+        FCHECK(run2.restore(run.saveBlob, bps, db, text, &ship2));
+        FCHECK(ship2.system(data::SYS_ENGINES) && ship2.system(data::SYS_ENGINES)->capacity == 1);
+        FCHECK(ship2.system(data::SYS_ENGINES) && ship2.system(data::SYS_ENGINES)->room == 1);
+        run2.openStore();  // same stock, still sold
+        FCHECK(systemOffer(run2) == at && run2.store()[size_t(at)].soldOut);
+
+        game::Run fresh;  // a new store doesn't offer an installed system
+        open(fresh, ship);
+        FCHECK(systemOffer(fresh) < 0);
+    }
+    {  // another system took the room after the stock was made: refused
+        game::Ship ship;
+        ship.init(bp, L, &bps);
+        game::Run run;
+        open(run, ship);
+        const int at = systemOffer(run);
+        FCHECK(at >= 0);
+        FCHECK(ship.installSystem(system(data::SYS_OXYGEN, 1, false), 1));
+        run.scrap = 100;
+        FCHECK(at >= 0 && !run.buy(at));
+        FCHECK(run.scrap == 100 && !ship.system(data::SYS_ENGINES) && run.toast == "No room for this system.");
+    }
+    {  // room occupied by another system: not offered
+        data::ShipBlueprint taken = bp;
+        taken.systems.push_back(system(data::SYS_OXYGEN, 1, true));
+        game::Ship ship;
+        ship.init(taken, L, &bps);
+        game::Run run;
+        open(run, ship);
+        FCHECK(systemOffer(run) < 0);
+    }
+    for (int k = 0; k < 2; ++k) {  // medbay <-> clone bay: buying one replaces the other
+        const data::SystemId had = k ? data::SYS_CLONEBAY : data::SYS_MEDBAY;
+        const data::SystemId buys = k ? data::SYS_MEDBAY : data::SYS_CLONEBAY;
+        data::ShipBlueprint med = bp;
+        med.systems = {system(had, 1, true), system(buys, 1, false)};
+        game::Ship ship;
+        ship.init(med, L, &bps);
+        game::Run run;
+        open(run, ship);
+        const int at = systemOffer(run);
+        FCHECK(at >= 0);
+        if (at < 0) return;
+        FCHECK(run.store()[size_t(at)].name == data::systemName(buys));
+        FCHECK(run.store()[size_t(at)].label == std::string("System: ") + data::systemName(buys) + " (replaces " +
+                                                    data::systemName(had) + ")");
+        run.scrap = 10;
+        FCHECK(!run.buy(at) && ship.system(had) && !ship.system(buys));  // too expensive: nothing removed
+        run.scrap = 100;
+        FCHECK(run.buy(at) && run.scrap == 50 && run.shipChanged);
+        FCHECK(!ship.system(had) && ship.system(buys) && ship.system(buys)->room == 1);
+        FCHECK(ship.system(buys) && ship.system(buys)->capacity == 1);
+
+        run.leaveStore();
+        run.snapshot();
+        game::Ship ship2;
+        ship2.init(med, L, &bps);
+        game::Run run2;
+        FCHECK(run2.restore(run.saveBlob, bps, db, text, &ship2));
+        FCHECK(ship2.system(buys) && !ship2.system(had));
+    }
+    {  // sell drone, augment, cargo: half cost
+        game::Ship ship;
+        ship.init(bp, L, &bps);
+        FCHECK(ship.addDrone(bps.drone("D_S")));
+        ship.augments() = {"A_S", "ENERGY_SHIELD"};
+        ship.setSuperShield(5, 5);
+        game::Run run;
+        FCHECK(!run.sellCargo(0));
+        open(run, ship);
+        run.cargo = {"W_S", "D_S"};
+        run.scrap = 0;
+        FCHECK(run.sellPrice("W_S") == 22 && run.sellPrice("D_S") == 30 && run.sellPrice("A_S") == 25);
+        FCHECK(run.sellPrice("NOPE") == 0);
+        FCHECK(!run.sellDrone(-1) && !run.sellDrone(1) && !run.sellAugment(-1) && !run.sellAugment(2));
+        FCHECK(!run.sellCargo(-1) && !run.sellCargo(2) && run.scrap == 0);
+
+        ship.addDroneParts(1);
+        FCHECK(ship.setDronePowered(0, true));
+        const int free0 = ship.reactorFree();
+        run.shipChanged = false;
+        FCHECK(run.sellDrone(0));
+        FCHECK(ship.drones().empty() && run.scrap == 30 && run.shipChanged);
+        FCHECK(ship.reactorFree() == free0 + 2 && ship.system(data::SYS_DRONES)->power == 0);
+
+        FCHECK(run.sellAugment(0));
+        FCHECK(run.augments() == std::vector<std::string>{"ENERGY_SHIELD"} && run.scrap == 55);
+        FCHECK(ship.superShieldMax() == 5);  // the Zoltan shield stays with its augment
+        FCHECK(run.sellAugment(0));
+        FCHECK(run.augments().empty() && run.scrap == 95);
+        FCHECK(ship.superShield() == 0 && ship.superShieldMax() == 0);
+
+        FCHECK(run.sellCargo(1));
+        FCHECK(run.cargo == std::vector<std::string>{"W_S"} && run.scrap == 125);
+        FCHECK(run.sellCargo(0));
+        FCHECK(run.cargo.empty() && run.scrap == 147);
+
+        run.leaveStore();
+        FCHECK(ship.addDrone(bps.drone("D_S")));
+        ship.augments() = {"A_S"};
+        run.cargo = {"W_S"};
+        FCHECK(!run.sellDrone(0) && !run.sellAugment(0) && !run.sellCargo(0));  // not at a store
+        FCHECK(ship.drones().size() == 1 && ship.augments().size() == 1 && run.cargo.size() == 1);
+        FCHECK(run.scrap == 147);
+    }
+}
+
 }  // namespace
 
 void testRunFixes() {
+    testStore();
     static data::EventDb db;
     {
         core::XmlDoc doc;

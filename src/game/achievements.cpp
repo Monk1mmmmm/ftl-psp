@@ -3,6 +3,7 @@
 #include <string.h>
 
 #include "data/achievements.h"
+#include "data/blueprints.h"
 #include "game/profile.h"
 #include "game/run.h"
 #include "game/ship_state.h"
@@ -123,6 +124,9 @@ void AchTracker::poll(Run& run, const Ship& player, const Ship* enemy) {
     if (drones >= 3) give("ACH_ROBOTIC");
     // Lanius
     if (run.scrap >= 600) give("ACH_LANIUS_SCRAP");
+    const SystemState* hack = player.system(data::SYS_HACKING);
+    const SystemState* mind = player.system(data::SYS_MIND);
+    if (hack && hack->active > 0 && mind && mind->active > 0 && player.batteryBonus() > 0) give("ACH_LANIUS_ADVANCED");
     if (run.jumps >= 1 && avgOxygen(player) > 20.0f) st.oxygenHigh = true;
     // Slug / Federation / Mantis / Crystal counters
     if (st.nebulaJumps >= 30 && run.sector < 8) give("ACH_SLUG_NEBULA");
@@ -146,13 +150,90 @@ void AchTracker::fightStart(const Ship& player, const Ship& enemy) {
     enemyKilled_ = 0;
     cloaked_ = cloakFullHp_ = false;
     avoided_ = 0;
+    seen_.clear();
+    seen_.reserve(32);
+    for (int i = 0; i < kDroneSlots; ++i) boarderUid_[i] = boarderKills_[i] = 0;
+    fightT_ = 0;
+    for (float& t : beamHit_) t = -1e9f;
 }
 
-void AchTracker::fightTick(Run& run, const Ship& player, const Ship& enemy, Battle& battle) {
+const AchTracker::Seen* AchTracker::wasAlive(const Crew& c) const {
+    for (const Seen& s : seen_)
+        if (s.uid == c.uid && s.owner == c.trueOwner()) return &s;
+    return nullptr;
+}
+
+// Whether `attacker` was hitting crew `victim` (who just died) this frame: like Ship::tickFights,
+// it hits the first hostile in its room.
+bool AchTracker::attacking(const Ship& s, const Crew& attacker, int victim) const {
+    if (!attacker.alive || !attacker.fighting) return false;
+    for (int i = 0; i < s.crewCount(); ++i) {
+        const Crew& o = s.crew(i);
+        if (o.owner != attacker.owner && o.room == attacker.room && (o.alive || wasAlive(o))) return i == victim;
+    }
+    return false;
+}
+
+void AchTracker::crewDeaths(const Ship& enemy) {
+    for (int v = 0; v < enemy.crewCount(); ++v) {
+        const Crew& dead = enemy.crew(v);
+        if (dead.alive) continue;
+        const Seen* before = wasAlive(dead);
+        if (!before) continue;
+        if (dead.trueOwner() == 0 && dead.droneSlot >= 0 && dead.droneSlot < kDroneSlots)
+            boarderUid_[dead.droneSlot] = 0;  // that boarding drone is gone: its count with it
+        if (dead.trueOwner() != 1 || dead.traits.drone) continue;
+        const TileState* tile = enemy.tile(dead.tileX, dead.tileY);
+        const bool burning = tile && tile->fire > 0 && !before->moving && dead.owner == 1;
+        for (int a = 0; a < enemy.crewCount(); ++a) {
+            const Crew& c = enemy.crew(a);
+            if (c.owner != 0 || !attacking(enemy, c, v)) continue;
+            if (!c.traits.drone) {
+                if (burning) give("ACH_ROCK_FIRE");
+            } else if (c.droneSlot >= 0 && c.droneSlot < kDroneSlots) {
+                if (boarderUid_[c.droneSlot] != c.uid) {
+                    boarderUid_[c.droneSlot] = c.uid;
+                    boarderKills_[c.droneSlot] = 0;
+                }
+                if (++boarderKills_[c.droneSlot] >= 4) give("ACH_BOARDING_DRONE");
+            }
+        }
+    }
+    seen_.clear();
+    for (int i = 0; i < enemy.crewCount(); ++i) {
+        const Crew& c = enemy.crew(i);
+        if (c.alive) seen_.push_back({c.uid, c.trueOwner(), c.moving});
+    }
+}
+
+void AchTracker::beamRooms(float dt, const Ship& enemy, Battle& battle) {
+    fightT_ += dt;
+    const data::ShipLayout& L = enemy.layout();
+    const int rooms = L.roomCount < 64 ? L.roomCount : 64;
+    bool hit = false;
+    for (const Battle::Event& e : battle.events()) {
+        if (e.kind != Battle::Event::HullHit || e.side != 1 || !e.bp || e.bp->kind != data::WeaponType::Beam) continue;
+        for (int i = 0; i < rooms; ++i)
+            if (L.rooms[i].id == e.room) {
+                beamHit_[i] = fightT_;
+                hit = true;
+            }
+    }
+    if (!hit) return;
+    for (int i = 0; i < rooms; ++i)
+        if (fightT_ - beamHit_[i] >= 5.0f) return;
+    give("ACH_SLICE_DICE");
+}
+
+void AchTracker::fightTick(float dt, Run& run, const Ship& player, const Ship& enemy, Battle& battle) {
     const Battle::SideStats& bs = battle.stats(0);
     if (bs.weaponShots > 0) run.stats.fired = true;
     if (bs.missileShots > 0) run.stats.usedMissiles = true;
     if (bs.teleports > 0) run.stats.teleported = true;
+    if (bs.maxHitStreak >= 5) give("ACH_BAD_DODGING");
+    if (bs.bioBeamKills >= 3) give("ACH_SLUG_BIO");
+    crewDeaths(enemy);
+    beamRooms(dt, enemy, battle);
     if (player.hull() < lastHull_) tookHull_ = true;
     lastHull_ = player.hull();
     if (zoltan_ && player.superShield() <= 0) zoltanBroken_ = true;
@@ -210,6 +291,7 @@ void AchTracker::tick(float dt, Run& run, const Ship& player, const Ship* enemy,
         lastSector_ = run.sector;
         onSector(run, run.sector);
     }
+    if (run.sectorName() == "CRYSTAL_HOME") give("ACH_ROCK_CRYSTAL");  // the secret sector
     for (int id : run.questUnlocks) prof_->questUnlock(id);
     run.questUnlocks.clear();
     // Crew losses (own crew on both ships).
@@ -223,7 +305,7 @@ void AchTracker::tick(float dt, Run& run, const Ship& player, const Ship* enemy,
     if (fight) {
         if (!inFight_ && battle->result() == Battle::Result::None) fightStart(player, *enemy);
         if (inFight_) {
-            fightTick(run, player, *enemy, *battle);
+            fightTick(dt, run, player, *enemy, *battle);
             if (battle->result() != Battle::Result::None) fightEnd(run, battle->result(), player, *enemy, *battle, enemyBp);
         }
     } else {

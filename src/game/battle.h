@@ -41,6 +41,7 @@ struct Projectile {
     float sweep = 0;
     uint64_t roomsHit = 0;  // bit per room index already damaged
     bool blocked = false;
+    int bioKills = 0;  // Anti-Bio beam: crew this shot has killed (achievements)
     int layersAtContact = -1;  // beam: shield layers when it first touched the hull (fixed for the sweep)
 };
 
@@ -113,6 +114,9 @@ public:
     // Counters since start() (achievements): ship weapon shots by kind, teleports.
     struct SideStats {
         int weaponShots = 0, missileShots = 0, artilleryShots = 0, teleports = 0;
+        // Shots in a row this side failed to evade with max-level, fully powered engines.
+        int hitStreak = 0, maxHitStreak = 0;
+        int bioBeamKills = 0;  // most enemy crew killed by one Anti-Bio beam shot of this side
     };
     const SideStats& stats(int side) const { return stats_[side]; }
 
@@ -143,6 +147,7 @@ private:
     void aiCrew(int side);
     int pickTarget(int side, const data::WeaponBlueprint* bp);
     void checkResult();
+    void handOverDead();
 
     struct Hack {
         int room = -1;

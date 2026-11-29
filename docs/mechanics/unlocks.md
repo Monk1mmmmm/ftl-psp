@@ -46,9 +46,22 @@ Detected (checks every frame or every 0.25 s; "fight" = from enemy load to its r
 | Crystal: destroy 10 Rock ships | enemy blueprint name contains ROCK |
 | Lanius: 600 scrap; sector 8 with average O2 never above 20 % after the first jump | |
 
-Not detected yet (need systems or data we don't have): Federation Victory (Flagship, M9), Astronomically
-Low Odds, They never saw it coming (Pre-Igniter), Boarding drone kills, Slice and Dice, Rock: kill a burning
-enemy / secret sector, Slug: vision without sensors / Anti-Bio triple kill, Crystal: Vengeance shard /
-lockdown, Lanius: Hacking + Mind Control + Battery (mind control missing).
+| Astronomically Low Odds | 5 non-bomb shots in a row not evaded (shield hits count: wiki tip) while engines are powered to the ship's max level; streak restarts each fight (UNVERIFIED) |
+| Boarding drone | one deployed boarding drone is attacking 4 enemy crew as they die (wiki: the drone needs the killing hit, a new drone starts over). Attacking at death = killing hit, UNVERIFIED; the wiki's "only the first drone sent" quirk is not copied |
+| Slice and Dice | every enemy room damaged by our beams (weapon, artillery, drone) within 5 s; shield-blocked hits don't count (drone beams UNVERIFIED) |
+| Rock: Is it warm in here? | an own crew member (or mind-controlled enemy: wiki) is attacking an enemy who dies standing still on a burning tile (wiki; tile, not room: UNVERIFIED) |
+| Rock: Ancestry | being in sector `CRYSTAL_HOME` |
+| Slug: Disintegration Ray | one `BEAM_BIO` shot kills 3 enemy crew (crew drones excluded and the wiki's own-boarders exploit not copied, UNVERIFIED) |
+| Lanius: Advanced Mastery | hacking pulse, mind control and battery active at the same moment (wiki: an attached drone is not enough) |
+
+Not detected yet:
+
+| Achievement | Blocked by |
+|---|---|
+| They never saw it coming | Weapon Pre-Igniter augment has no effect yet |
+| Crystal: Sweet Revenge | Crystal Vengeance augment (`CRYSTAL_SHARDS`) not implemented |
+| Crystal: No Escape | no lockdown (Crystal power, Lockdown Bomb effect) |
+| Slug: We're in Position! | no Slug telepathy |
+| Lanius: They Should Really Have Spacesuits | commented out in `achievements.xml`: cut from the game, never loaded |
 
 Ship-specific achievements only count with that ship family (any layout).

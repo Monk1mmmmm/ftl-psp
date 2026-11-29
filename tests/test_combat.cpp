@@ -279,6 +279,34 @@ void testCombat() {
         g.run(5.5f);
         CCHECK(g.b.hull() == 18);  // through one layer
     }
+    {  // achievement counters: Anti-Bio kills per shot, failed evasions with max engines
+        static data::WeaponBlueprint bio = weapon(data::WeaponType::Beam, 0, 4);
+        bio.name = "BEAM_BIO";
+        bio.persDamage = 10;
+        bio.length = 20;  // stays inside one room
+        Fight f;
+        f.init(0);
+        for (int i = 0; i < f.b.crewCount(); ++i) {
+            f.b.crewMut(i).room = 4;
+            f.b.crewMut(i).moving = false;
+        }
+        f.addWeapon(f.a, &bio);
+        f.a.setWeaponTarget(0, 4, 4);
+        f.run(6);
+        CCHECK(f.battle.stats(0).bioBeamKills == 3);
+        static data::WeaponBlueprint laser = weapon(data::WeaponType::Laser, 0, 1);
+        for (int engines = 7; engines <= 8; ++engines) {
+            Fight g;
+            g.init(0, engines);
+            for (int i = 0; i < g.b.crewCount(); ++i) g.b.crewMut(i).room = 4;  // no pilot: evasion 0
+            g.addWeapon(g.a, &laser);
+            g.a.setAutofire(true);
+            g.a.setWeaponTarget(0, 1);
+            g.run(10);
+            CCHECK(g.b.system(data::SYS_ENGINES)->power == engines);
+            CCHECK(engines == 8 ? g.battle.stats(1).maxHitStreak >= 5 : g.battle.stats(1).maxHitStreak == 0);
+        }
+    }
     {  // beams: sp cancels layers (Federation artillery beam, sp 5)
         static data::WeaponBlueprint beam = weapon(data::WeaponType::Beam, 1, 4);
         beam.sp = 5;
@@ -405,6 +433,132 @@ void testCombat() {
             if (!f.b.hostile(f.b.crew(i))) f.b.moveCrew(i, 4);
         f.run(20);
         CCHECK(f.b.crew(0).hp >= hp0 - 1);  // natives took no hits from it
+    }
+    {  // clone bay: dead crew come back in its room; off = the queue is erased; jump heal
+        Fight f;
+        f.init(0);
+        data::ShipSystemDef cb;
+        cb.id = data::SYS_CLONEBAY;
+        cb.room = 2;  // shares the pilot room: fine for the test
+        CCHECK(f.a.installSystem(cb, 1));
+        CCHECK(f.a.powerUp(data::SYS_CLONEBAY));
+        const int n0 = f.a.nativeCount();
+        const int victim = 0;
+        f.a.crewMut(victim).hp = 0;  // dies on the next tick
+        f.run(0.1f);
+        CCHECK(f.a.nativeCount() == n0 - 1 && f.a.cloneCount() == 1);
+        f.run(12.5f);  // level 1: 12 s
+        CCHECK(f.a.nativeCount() == n0 && f.a.cloneCount() == 0);
+        int clone = -1;
+        for (int i = 0; i < f.a.crewCount(); ++i)
+            if (f.a.crew(i).alive && f.a.crew(i).room == 2 && f.a.crew(i).hp == f.a.crew(i).traits.maxHp) clone = i;
+        CCHECK(clone >= 0);
+        // unpowered: the queued clone is lost after 3 s
+        f.a.powerDown(data::SYS_CLONEBAY);
+        f.a.crewMut(clone).hp = 0;
+        f.run(0.1f);
+        CCHECK(f.a.cloneCount() == 1);
+        f.run(3.5f);
+        CCHECK(f.a.cloneCount() == 0 && f.a.nativeCount() == n0 - 1);
+        // jump heal 8 hp at level 1, no power needed
+        int hurt = -1;
+        for (int i = 0; i < f.a.crewCount() && hurt < 0; ++i)
+            if (f.a.crew(i).alive) hurt = i;
+        f.a.crewMut(hurt).hp = 50;
+        f.a.onJump();
+        CCHECK(f.a.crew(hurt).hp == 58);
+        // our crew dying aboard the enemy ship are cloned at home
+        Fight g;
+        g.init(0);
+        CCHECK(g.a.installSystem(cb, 1) && g.a.powerUp(data::SYS_CLONEBAY));
+        game::Crew c = g.a.crew(0);
+        g.a.removeCrew(0);
+        const int bi = g.b.addCrew(c, 4);
+        g.b.crewMut(bi).hp = 0;
+        g.run(0.2f);
+        CCHECK(g.a.cloneCount() == 1);
+    }
+    {  // doors: level 2+ blast doors stop boarders until broken; hacked doors lock our crew in;
+       // no door control without a working door system
+        auto walkTime = [](int doorLvl, bool hostileWalker, bool hack) {
+            Fight f;
+            f.init(0);
+            data::ShipSystemDef dd;
+            dd.id = data::SYS_DOORS;
+            dd.room = 3;
+            f.a.installSystem(dd, doorLvl);
+            game::Crew c = f.a.crew(0);
+            if (hostileWalker) {
+                c.owner = 1;
+                c.uid = 777;
+                while (f.a.crewCount() > 0) f.a.removeCrew(0);  // no defenders to fight it
+                f.a.addCrew(c, 0);
+            }
+            int ci = -1;
+            for (int i = 0; i < f.a.crewCount(); ++i)
+                if ((f.a.crew(i).owner == 1) == hostileWalker && f.a.crew(i).alive) ci = i;
+            if (!hostileWalker) {  // start from room 0
+                f.a.moveCrew(ci, 0);
+                f.run(8);
+            }
+            if (hack) f.a.systemMut(data::SYS_DOORS)->hacked = 100;
+            f.a.moveCrew(ci, 1);
+            for (int t = 0; t < 60 * 30; ++t) {
+                f.run(1.0f / 60);
+                if (f.a.crew(ci).room == 1 && !f.a.crew(ci).moving) return float(t) / 60;
+            }
+            return 99.0f;
+        };
+        CCHECK(walkTime(1, true, false) < 3);   // level 1: boarders walk through
+        const float t2 = walkTime(2, true, false);
+        CCHECK(t2 > 6 && t2 < 10);              // level 2: break the door first (6 s)
+        CCHECK(walkTime(2, false, false) < 3);  // our crew: doors open for them
+        const float th = walkTime(2, false, true);
+        CCHECK(th > 10 && th < 14);             // hacked: our crew break a level 3 door (10 s)
+        Fight g;
+        g.init(0);
+        data::ShipSystemDef dd;
+        dd.id = data::SYS_DOORS;
+        dd.room = 3;
+        g.a.installSystem(dd, 1);
+        CCHECK(g.a.toggleDoor(0));
+        g.a.systemMut(data::SYS_DOORS)->damage = 1;
+        CCHECK(!g.a.toggleDoor(0) && !g.a.setAllDoors(false));
+    }
+    {  // lockdown bomb seals the room 10 s; Zoltan crew power their room's system for free
+        static data::WeaponBlueprint lock = weapon(data::WeaponType::Bomb, 0, 3);
+        lock.lockdown = true;
+        lock.missiles = 1;
+        Fight f;
+        f.init(0);
+        f.addWeapon(f.a, &lock);
+        f.a.setWeaponTarget(0, 1);
+        f.run(4.5f);
+        CCHECK(f.b.roomLocked(1));
+        int ci = -1;
+        for (int i = 0; i < f.b.crewCount(); ++i)
+            if (f.b.crew(i).alive && f.b.crew(i).room != 1) ci = i;
+        f.b.moveCrew(ci, 1);
+        f.run(3);
+        CCHECK(f.b.crew(ci).room != 1);  // waits at the wall
+        f.run(10);
+        CCHECK(!f.b.roomLocked(1) && f.b.crew(ci).room == 1);
+        // Zoltan power
+        Fight z;
+        z.init(0);
+        const int free0 = z.a.reactorFree();
+        const int z0 = z.a.system(data::SYS_ENGINES)->power;
+        const int zi = z.a.addCrewMember("energy");
+        CCHECK(zi >= 0);
+        z.a.moveCrew(zi, 3);  // engines room
+        z.run(8);
+        CCHECK(z.a.system(data::SYS_ENGINES)->zoltan == 1);
+        CCHECK(z.a.system(data::SYS_ENGINES)->power == z0 + 1 && z.a.reactorFree() == free0);
+        z.a.moveCrew(zi, 0);
+        z.run(8);
+        CCHECK(z.a.system(data::SYS_ENGINES)->zoltan == 0 && z.a.reactorFree() >= 0);
+        // crystal: half suffocation damage
+        CCHECK(game::raceTraits("crystal").suffocateMul == 0.5f);
     }
     {  // battle AI vs AI is deterministic and ends
         static data::WeaponBlueprint laser = weapon(data::WeaponType::Laser, 1, 4);

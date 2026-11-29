@@ -802,6 +802,82 @@ void testRun() {
         run.crewDied();
         RCHECK(run.phase() == game::Run::Phase::GameOver);
     }
+    {  // achievement tracker, combat feats: boarding drone, burning enemy, Slice and Dice, secret sector
+        static data::Blueprints bps;
+        data::ShipBlueprint bp;
+        data::ShipLayout L;
+        makeShip(bp, L);
+        game::Ship ship, enemy;
+        ship.init(bp, L);
+        enemy.setSide(1);
+        enemy.init(bp, L);
+        game::Run run;
+        run.start(bps, db, text, &ship, 5);
+        game::Profile prof;
+        game::AchTracker tr;
+        tr.bind(&prof, nullptr);
+        tr.reset();
+        game::Battle battle;
+        battle.start(&ship, &enemy, 1);
+        auto tick = [&](float dt) {
+            tr.tick(dt, run, ship, &enemy, &battle, "TEST");
+            battle.events().clear();
+        };
+        auto add = [&](int owner, int uid, bool drone) {
+            game::Crew c;
+            c.race = drone ? "drone_boarder" : "human";
+            c.traits = game::raceTraits(c.race);
+            c.owner = owner;
+            c.uid = uid;
+            c.droneSlot = drone ? 0 : -1;
+            return enemy.addCrew(c, 1);
+        };
+        while (enemy.crewCount() > 0) enemy.removeCrew(0);
+        const int drone = add(0, 900000, true);
+        for (int k = 0; k < 4; ++k) {
+            const int v = add(1, 10 + k, false);
+            enemy.crewMut(drone).fighting = true;
+            tick(0.1f);
+            RCHECK(!prof.hasAchievement("ACH_BOARDING_DRONE"));
+            enemy.crewMut(v).alive = false;
+            tick(0.1f);
+        }
+        RCHECK(prof.hasAchievement("ACH_BOARDING_DRONE"));
+        RCHECK(!prof.hasAchievement("ACH_ROCK_FIRE"));  // a drone isn't "your crew"
+        // Own crew kills an enemy standing in fire.
+        while (enemy.crewCount() > 0) enemy.removeCrew(0);
+        const int mine = add(0, 1, false), victim = add(1, 2, false);
+        enemy.startFire(1);
+        for (int k = 0; k < 4; ++k) {  // put both on the burning tile
+            const int x = 2 + k % 2, y = k / 2;
+            if (enemy.tile(x, y)->fire > 0) {
+                enemy.crewMut(victim).tileX = x;
+                enemy.crewMut(victim).tileY = y;
+            }
+        }
+        enemy.crewMut(mine).fighting = true;
+        tick(0.1f);
+        enemy.crewMut(victim).alive = false;
+        tick(0.1f);
+        RCHECK(prof.hasAchievement("ACH_ROCK_FIRE"));
+        // Beams on both rooms: 5 s apart doesn't count, 1 s apart does.
+        static data::WeaponBlueprint beam;
+        beam.kind = data::WeaponType::Beam;
+        auto beamHit = [&](int room) {
+            game::Battle::Event e{game::Battle::Event::HullHit, 1, room};
+            e.bp = &beam;
+            battle.events().push_back(e);
+        };
+        beamHit(0);
+        tick(0.1f);
+        beamHit(1);
+        tick(5.0f);
+        RCHECK(!prof.hasAchievement("ACH_SLICE_DICE"));
+        beamHit(0);
+        tick(1.0f);
+        RCHECK(prof.hasAchievement("ACH_SLICE_DICE"));
+        RCHECK(!prof.hasAchievement("ACH_ROCK_CRYSTAL") && !prof.hasAchievement("ACH_LANIUS_ADVANCED"));
+    }
     {  // secretSector, reveal_map, upgrade previews, augment sold without a slot
         static data::EventDb db5, db6;  // db6: no CRYSTAL_HOME
         const char* events =

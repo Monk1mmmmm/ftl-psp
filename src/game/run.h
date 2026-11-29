@@ -150,7 +150,13 @@ public:
     const std::vector<StoreItem>& store() const { return store_; }
     bool buy(int i);
     void leaveStore();
-    bool sellWeapon(int i);  // player weapon slot i, half price
+    // Selling, at the store only: half the blueprint cost.
+    bool sellWeapon(int i);   // player weapon slot i
+    bool sellDrone(int i);    // player drone slot i
+    bool sellAugment(int i);  // index in the ship's augments
+    bool sellCargo(int i);    // cargo item i
+    int sellPrice(const std::string& name) const;  // weapon / drone / augment blueprint; unknown = 0
+    const std::vector<std::string>& augments() const { return player_->augments(); }  // for the sell list
     // Display name of a weapon / drone / augment blueprint or crew race (the game's text, not
     // the blueprint id); unknown names come back unchanged.
     std::string itemTitle(const std::string& name) const;

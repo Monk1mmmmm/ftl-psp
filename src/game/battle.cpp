@@ -16,6 +16,7 @@ constexpr float kHackFlight = 2.5f;
 constexpr float kBoarderFlight = 2.0f;
 constexpr float kDefenseLaserHit = 0.5f; // DEFENSE_2 chance to shoot down a laser
 constexpr float kCombatDroneInterval = 30.0f;  // s = this / drone speed (speed 15 -> 2 s)
+constexpr float kLockdownTime = 10.0f;  // s a lockdown bomb seals the room (UNVERIFIED)
 constexpr float kDroneRebuild = 10.0f;  // s before a shot-down (still powered) drone relaunches
 constexpr float kHackDuration[4] = {0, 4, 7, 10};
 constexpr int T = data::kTile;
@@ -308,7 +309,15 @@ void Battle::resolve(Projectile& p) {
         pushEvent(Event::Miss, ts, -1, p.tx, p.ty, p.bp);
         return;
     }
-    if (!bomb && int(rng_.below(100)) < target->evasion()) {
+    const bool dodged = !bomb && int(rng_.below(100)) < target->evasion();
+    if (!bomb) {  // achievements: failed evasions in a row with max engines
+        const SystemState* eng = target->system(data::SYS_ENGINES);
+        const bool maxed = eng && eng->power >= target->systemMax(data::SYS_ENGINES);
+        SideStats& st = stats_[ts];
+        st.hitStreak = maxed && !dodged ? st.hitStreak + 1 : 0;
+        if (st.hitStreak > st.maxHitStreak) st.maxHitStreak = st.hitStreak;
+    }
+    if (dodged) {
         p.hit = false;
         p.missOffset = 120.0f;
         pushEvent(Event::Miss, ts, p.targetRoom, p.tx, p.ty, &w);
@@ -330,6 +339,7 @@ void Battle::resolve(Projectile& p) {
     }
     p.hit = true;
     target->takeHit(p.targetRoom, w, -1, p.boost);
+    if (w.lockdown) target->lockRoom(p.targetRoom, kLockdownTime);
     pushEvent(Event::HullHit, ts, p.targetRoom, p.tx, p.ty, &w);
 }
 
@@ -379,7 +389,23 @@ void Battle::tickBeam(Projectile& p, float dt) {
             return;
         }
         p.hit = true;
+        // Achievements: crew of the other side this Anti-Bio shot takes from alive to dead.
+        const bool bio = w.name == "BEAM_BIO";
+        auto living = [&]() {
+            int n = 0;
+            for (int i = 0; i < target->crewCount(); ++i) {
+                const Crew& c = target->crew(i);
+                n += c.alive && c.hp > 0 && c.room == room && !c.traits.drone && c.trueOwner() != p.fromSide;
+            }
+            return n;
+        };
+        const int before = bio ? living() : 0;
         target->takeHit(room, w, eff > 0 ? eff : 0);
+        if (bio) {
+            p.bioKills += before - living();
+            SideStats& st = stats_[p.fromSide];
+            if (p.bioKills > st.bioBeamKills) st.bioBeamKills = p.bioKills;
+        }
         pushEvent(Event::HullHit, 1 - p.fromSide, room, x, y, &w);
     }
 }
@@ -1163,8 +1189,27 @@ void Battle::tickSurge(float dt) {
     pushEvent(Event::PowerSurge, s, -1, 0, 0, nullptr);
 }
 
+// Crew that die aboard the other ship (or go down with it) go to their own clone bay: the
+// "wristband" rule from the wiki. UNVERIFIED for the explosion case.
+void Battle::handOverDead() {
+    for (int s = 0; s < 2; ++s) {
+        Ship* sh = side(s);
+        const bool gone = sh->destroyed();
+        for (int k = 0; k < sh->crewCount(); ++k) {
+            Crew& c = sh->crewMut(k);
+            if (c.trueOwner() == s || c.traits.drone || c.cloneSeen) continue;
+            if (c.alive && !gone) continue;
+            c.alive = false;
+            c.hp = 0;
+            c.cloneSeen = true;
+            side(c.trueOwner())->queueClone(c);
+        }
+    }
+}
+
 void Battle::checkResult() {
     if (result_ != Result::None) return;
+    handOverDead();
     if (player_->destroyed()) result_ = Result::PlayerDestroyed;
     else if (enemy_->destroyed()) result_ = Result::EnemyDestroyed;
     else if (player_->nativeCount() == 0 && crewAway(0) == 0) result_ = Result::PlayerCrewDead;

@@ -12,6 +12,11 @@ namespace {
 constexpr float kWalkSpeed = 60.0f;
 // Door stays open this long after a crew member steps through (auto-open).
 constexpr float kDoorPassTime = 0.6f;
+// Breaking doors (FTL wiki "Boarding" / "Hacking"): boarders must break closed doors of a level 2+
+// door system; a broken door stays open 7 s. Hacked doors = level 3 blast doors against the
+// ship's own crew. Seconds for one crewman (fight x1) by blast level: UNVERIFIED.
+constexpr float kDoorBreak[5] = {0, 0, 6, 10, 14};
+constexpr float kDoorBrokenTime = 7.0f;
 
 // ---- Hazard tuning. ALL UNVERIFIED approximations (docs/mechanics/hazards.md). ----
 constexpr float kO2RefillPerBar = 1.2f;    // %/s per powered oxygen bar, every room
@@ -40,6 +45,11 @@ constexpr float kMannedChargeBonus = 0.10f;   // weapons charge faster when mann
 constexpr float kCrewDamagePerPoint = 15.0f;  // hp per point of personnel damage
 constexpr float kIonTime = 5.0f;              // s per ion bar
 constexpr float kIonIntruder = 3.0f;          // s per ion bar added by an ion intruder drone
+// Clone bay by level (wiki): clone time, hp healed per jump. A clone bay without power (or
+// hacked) erases the last queued clone every kCloneLoss s. All UNVERIFIED.
+constexpr float kCloneTime[4] = {12, 12, 9, 7};
+constexpr float kCloneJumpHeal[4] = {0, 8, 16, 25};
+constexpr float kCloneLoss = 3.0f;
 constexpr float kCrewDps = 6.0f;              // melee hp/s
 constexpr float kSabotage = 0.12f;            // system bars/s per intruder with no defenders
 constexpr float kDefaultStun = 3.0f;
@@ -92,8 +102,8 @@ RaceTraits raceTraits(const std::string& r) {
     if (r == "engi") { t.repairMul = 2.0f; t.fightMul = 0.5f; }
     else if (r == "mantis") { t.repairMul = 0.5f; t.moveMul = 1.2f; t.fightMul = 1.5f; }
     else if (r == "rock") { t.maxHp = 150; t.fireImmune = true; t.moveMul = 0.5f; }
-    else if (r == "crystal") { t.maxHp = 125; t.moveMul = 0.8f; }
-    else if (r == "energy") { t.maxHp = 70; }  // zoltan
+    else if (r == "crystal") { t.maxHp = 125; t.moveMul = 0.8f; t.suffocateMul = 0.5f; }  // 0.5 UNVERIFIED
+    else if (r == "energy") { t.maxHp = 70; t.powers = true; }  // zoltan
     else if (r == "slug") { t.maxHp = 100; }
     else if (r == "anaerobic") { t.needsO2 = false; t.drainsO2 = true; }  // lanius
     else if (r == "drone_boarder") { t.maxHp = 150; t.needsO2 = false; t.drone = true; t.fireImmune = true; t.fightMul = 1.2f; }
@@ -308,7 +318,7 @@ void Ship::capArtillery(int max) {
 int Ship::reactorFree() const {
     int used = 0;
     for (const SystemState& s : systems_)
-        if (!s.subsystem) used += s.power;
+        if (!s.subsystem) used += s.power > s.zoltan ? s.power - s.zoltan : 0;
     return reactorMax() - used;
 }
 
@@ -508,8 +518,18 @@ void Ship::updateManning(Crew& c) {
 }
 
 void Ship::tick(float dt) {
-    for (DoorState& d : doors_)
+    for (RoomState& r : rooms_)
+        if (r.lockdown > 0) r.lockdown -= dt;
+    const SystemState* dsys = system(data::SYS_DOORS);
+    const bool doorsHacked = dsys && dsys->hacked > 0;
+    for (DoorState& d : doors_) {
         if (d.passTimer > 0) d.passTimer -= dt;
+        d.locked = doorsHacked;
+        if (d.broken > 0) {
+            d.broken -= dt;
+            if (d.broken <= 0) d.hp = 0;  // closes again, back to full strength
+        }
+    }
     tickSystemsState(dt);
     tickOxygen(dt);
     tickFire(dt);
@@ -539,10 +559,21 @@ void Ship::tick(float dt) {
         float dist = sqrtf(vx * vx + vy * vy);
         if (fabsf(vx) > fabsf(vy)) c.facing = vx > 0 ? Facing::Right : Facing::Left;
         else if (fabsf(vy) > 0.01f) c.facing = vy > 0 ? Facing::Down : Facing::Up;
-        // auto-open the door being crossed
+        // auto-open the door being crossed; blast doors stop boarders (and, hacked, our own crew)
         if (nx != c.tileX || ny != c.tileY) {
             int d = doorBetween(c.tileX, c.tileY, nx, ny);
-            if (d >= 0) doors_[d].passTimer = kDoorPassTime;
+            if (d >= 0 && (roomLocked(c.room) || roomLocked(roomAt(nx, ny)))) continue;  // waits at the wall
+            if (d >= 0) {
+                DoorState& door = doors_[size_t(d)];
+                const int lvl = !hostile(c) ? (door.locked ? 3 : 0) : door.locked ? 0 : doorLevel();
+                if (lvl >= 2 && !door.open()) {
+                    door.hp += fmaxf(c.traits.fightMul, 0.5f) * dt;
+                    c.fighting = true;  // attack animation
+                    if (door.hp >= kDoorBreak[lvl > 4 ? 4 : lvl]) door.broken = kDoorBrokenTime;
+                    continue;
+                }
+                if (!door.locked) door.passTimer = kDoorPassTime;
+            }
         }
         float step = kWalkSpeed * c.traits.moveMul * dt;
         if (dist <= step) {
@@ -696,7 +727,45 @@ bool Ship::activateBattery() {
     return true;
 }
 
+// Zoltan crew standing in a system room give it one free bar each, up to its usable level
+// (FTL wiki "Zoltan"; own crew only). Leaving takes the bar back from that system if the
+// reactor can't cover it.
+void Ship::updateZoltanPower() {
+    for (SystemState& s : systems_) {
+        if (s.subsystem) {
+            s.zoltan = 0;
+            continue;
+        }
+        int n = 0;
+        for (const Crew& c : crew_)
+            if (c.alive && c.traits.powers && !hostile(c) && !c.moving && c.room == s.room) ++n;
+        if (n > s.usable()) n = s.usable();
+        const int was = s.zoltan;
+        s.zoltan = n;
+        if (n > was) {  // free bars: top the system up
+            if (s.id == data::SYS_WEAPONS || s.id == data::SYS_DRONES) continue;  // slots: player's choice
+            s.power = s.power + (n - was) > s.usable() ? s.usable() : s.power + (n - was);
+        } else if (n < was) {
+            while (reactorFree() < 0 && s.power > 0) {
+                if (s.id == data::SYS_WEAPONS) {
+                    int k = int(weapons_.size()) - 1;
+                    while (k >= 0 && !weapons_[size_t(k)].powered) --k;
+                    if (k < 0 || !setWeaponPowered(k, false)) break;
+                    weapons_[size_t(k)].autoOff = true;  // comes back with the Zoltan / spare power
+                } else if (s.id == data::SYS_DRONES) {
+                    int k = int(drones_.size()) - 1;
+                    while (k >= 0 && !drones_[size_t(k)].powered) --k;
+                    if (k < 0 || !setDronePowered(k, false)) break;
+                } else {
+                    --s.power;  // keeps `want`
+                }
+            }
+        }
+    }
+}
+
 void Ship::tickSystemsState(float dt) {
+    updateZoltanPower();
     bool batteryWasOn = batteryBonus() > 0;
     for (SystemState& s : systems_) {
         if (s.ion > 0) {
@@ -1146,6 +1215,23 @@ TileState* Ship::tileMut(int tx, int ty) {
 
 const TileState* Ship::tile(int tx, int ty) const { return const_cast<Ship*>(this)->tileMut(tx, ty); }
 
+void Ship::lockRoom(int roomId, float seconds) {
+    const int i = roomIndex(roomId);
+    if (i >= 0 && rooms_[size_t(i)].lockdown < seconds) rooms_[size_t(i)].lockdown = seconds;
+}
+
+float Ship::roomLockdown(int roomId) const {
+    const int i = roomIndex(roomId);
+    return i >= 0 ? rooms_[size_t(i)].lockdown : 0.0f;
+}
+
+bool Ship::roomLocked(int roomId) const {
+    if (roomLockdown(roomId) > 0) return true;
+    for (const SystemState& s : systems_)
+        if (s.room == roomId && s.hackAttached) return true;  // "Lockdown a system room" (hacking tooltip)
+    return false;
+}
+
 float Ship::roomOxygen(int roomId) const {
     int i = roomIndex(roomId);
     return i >= 0 ? rooms_[size_t(i)].oxygen : 0.0f;
@@ -1355,12 +1441,11 @@ void Ship::tickJobs(float dt) {
 }
 
 void Ship::tickCrewHazards(float dt) {
-    const SystemState* med = system(data::SYS_MEDBAY);
-    if (!med) med = system(data::SYS_CLONEBAY);  // clonebay heals a little too (UNVERIFIED)
+    const SystemState* med = system(data::SYS_MEDBAY);  // the clone bay heals on jumps only
     for (Crew& c : crew_) {
         if (!c.alive) continue;
         float o2 = roomOxygen(c.room);
-        if (c.traits.needsO2 && o2 < kSuffocateBelow) c.hp -= kSuffocateDps * dt;
+        if (c.traits.needsO2 && o2 < kSuffocateBelow) c.hp -= kSuffocateDps * c.traits.suffocateMul * dt;
         const TileState* t = tileMut(c.tileX, c.tileY);
         if (t && t->fire > 0 && !c.traits.fireImmune) c.hp -= kFireDps * dt;
         if (med && med->power > 0 && c.room == med->room && !c.traits.drone) {
@@ -1374,8 +1459,13 @@ void Ship::tickCrewHazards(float dt) {
             c.alive = false;
             c.moving = c.working = c.manning = c.fighting = false;
             c.destX = c.destY = -9999;  // free reservation
+            if (c.trueOwner() == side_) {  // ours: to our clone bay (others: Battle hands them over)
+                c.cloneSeen = true;
+                queueClone(c);
+            }
         }
     }
+    tickClones(dt);
     for (SystemState& s : systems_) {
         s.manned = false;
         for (const Crew& c : crew_)
@@ -1491,6 +1581,92 @@ bool Ship::upgradeSystem(data::SystemId id) {
     return true;
 }
 
+bool Ship::removeSystem(data::SystemId id) {
+    for (size_t i = 0; i < systems_.size(); ++i)
+        if (systems_[i].id == id) {
+            systems_.erase(systems_.begin() + long(i));
+            if (reactorFree() < 0) enforcePower();
+            return true;
+        }
+    return false;
+}
+
+void Ship::queueClone(const Crew& dead) {
+    if (dead.traits.drone || !system(data::SYS_CLONEBAY)) return;
+    Crew c = dead;
+    if (c.mind) {  // died while mind controlled: back to its own side
+        c.owner = c.mindOwner;
+        c.mind = false;
+        c.traits.maxHp -= c.mindHp;
+        c.traits.fightMul = c.mindFight > 0 ? c.traits.fightMul / c.mindFight : c.traits.fightMul;
+    }
+    clones_.push_back(c);
+}
+
+float Ship::cloneFrac() const {
+    const SystemState* s = system(data::SYS_CLONEBAY);
+    if (clones_.empty() || !s) return 0;
+    const int lvl = s->usable() < 1 ? 1 : s->usable() > 3 ? 3 : s->usable();
+    return fminf(1.0f, cloneT_ / kCloneTime[lvl]);
+}
+
+void Ship::reviveClone() {
+    const SystemState* s = system(data::SYS_CLONEBAY);
+    if (clones_.empty() || !s) return;
+    Crew c = clones_.front();
+    clones_.erase(clones_.begin());
+    c.alive = true;
+    c.hp = c.traits.maxHp;
+    c.moving = c.working = c.manning = c.fighting = false;
+    c.stun = 0;
+    c.pathLen = c.pathPos = 0;
+    c.cloneSeen = false;
+    c.owner = side_;
+    // A fresh uid: the dead body may still be listed (until the fight ends) under the old one.
+    c.uid = nextUid_++;
+    addCrew(c, s->room);
+}
+
+void Ship::tickClones(float dt) {
+    const SystemState* s = system(data::SYS_CLONEBAY);
+    if (!s) {
+        clones_.clear();
+        cloneT_ = cloneLoss_ = 0;
+        return;
+    }
+    if (clones_.empty()) {
+        cloneT_ = cloneLoss_ = 0;
+        return;
+    }
+    if (s->power > 0 && s->usable() > 0 && s->hacked <= 0) {
+        cloneLoss_ = 0;
+        const int lvl = s->usable() > 3 ? 3 : s->usable();
+        cloneT_ += dt;
+        if (cloneT_ >= kCloneTime[lvl]) {
+            cloneT_ = 0;
+            reviveClone();
+        }
+    } else {  // off / hacked: the newest clone is erased every kCloneLoss s
+        cloneLoss_ += dt;
+        if (cloneLoss_ >= kCloneLoss) {
+            cloneLoss_ = 0;
+            clones_.pop_back();
+            if (clones_.empty()) cloneT_ = 0;
+        }
+    }
+}
+
+void Ship::onJump() {
+    const SystemState* s = system(data::SYS_CLONEBAY);
+    if (!s) return;
+    while (!clones_.empty()) reviveClone();  // the queue doesn't outlive a jump (UNVERIFIED)
+    cloneT_ = cloneLoss_ = 0;
+    const int lvl = s->capacity - s->damage > 3 ? 3 : s->capacity - s->damage;  // no power needed
+    if (lvl <= 0) return;
+    for (Crew& c : crew_)
+        if (c.alive && !hostile(c) && !c.traits.drone) c.hp = fminf(c.traits.maxHp, c.hp + kCloneJumpHeal[lvl]);
+}
+
 bool Ship::installSystem(const data::ShipSystemDef& d, int level) {
     if (system(d.id) || !layout_.room(d.room)) return false;
     SystemState s;
@@ -1567,7 +1743,7 @@ void Ship::resetForCombat() {
     // Drop hostile crew and dead bodies.
     for (int i = int(crew_.size()) - 1; i >= 0; --i)
         if (!crew_[size_t(i)].alive || hostile(crew_[size_t(i)])) crew_.erase(crew_.begin() + i);
-    if (superShieldMax_ > 0 && hasAugment("ENERGY_SHIELD")) superShield_ = superShieldMax_ = 5;
+    if (hasAugment("ENERGY_SHIELD")) superShield_ = superShieldMax_ = 5;  // also when gained mid-run
 }
 
 void Ship::nameCrew(Crew& c) {
@@ -1641,8 +1817,11 @@ bool Ship::loadState(core::SaveReader& r, const data::Blueprints& bps) {
                 if (x.id == id && nth-- == 0) { s = &x; break; }
             if (!s && systemMut(id)) continue;  // more records than systems: ignore
             if (!s && bp_)  // installed during the run (event / store)
-                if (const data::ShipSystemDef* d = bp_->system(id))
+                if (const data::ShipSystemDef* d = bp_->system(id)) {
+                    if (id == data::SYS_CLONEBAY) removeSystem(data::SYS_MEDBAY);  // replaced in a store
+                    if (id == data::SYS_MEDBAY) removeSystem(data::SYS_CLONEBAY);
                     if (installSystem(*d, 1)) s = systemMut(id);
+                }
             if (!s) continue;
             s->capacity = int(r.i(1));
             s->damage = int(r.i(2));
@@ -1737,12 +1916,27 @@ bool Ship::loadState(core::SaveReader& r, const data::Blueprints& bps) {
     return true;
 }
 
-void Ship::toggleDoor(int door) {
-    if (door >= 0 && door < int(doors_.size())) doors_[door].forcedOpen = !doors_[door].forcedOpen;
+bool Ship::doorsControllable() const {
+    const SystemState* s = system(data::SYS_DOORS);
+    return !s || (s->usable() > 0 && s->hacked <= 0);
 }
 
-void Ship::setAllDoors(bool open) {
+int Ship::doorLevel() const {
+    const SystemState* s = system(data::SYS_DOORS);
+    if (!s || s->usable() <= 0) return 0;
+    return s->usable() + (s->manned ? 1 : 0);
+}
+
+bool Ship::toggleDoor(int door) {
+    if (door < 0 || door >= int(doors_.size()) || !doorsControllable()) return false;
+    doors_[size_t(door)].forcedOpen = !doors_[size_t(door)].forcedOpen;
+    return true;
+}
+
+bool Ship::setAllDoors(bool open) {
+    if (!doorsControllable()) return false;
     for (DoorState& d : doors_) d.forcedOpen = open;
+    return true;
 }
 
 }  // namespace game

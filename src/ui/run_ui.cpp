@@ -317,8 +317,26 @@ void RunUi::drawShip(const game::Run& run, gfx::QuadBatch& qb, const game::Ship&
     if (renameCrew_ >= 0) drawRename(qb);
 }
 
+namespace {
+
+// Store list: the stock, then what can be sold (weapons, drones, augments, cargo).
+enum class StoreRow { Stock, Weapon, Drone, Augment, Cargo };
+
+// List row -> section and the index within it.
+StoreRow storeRow(const game::Run& run, const game::Ship& ship, int row, int& index) {
+    const int sizes[] = {int(run.store().size()), int(ship.weapons().size()), int(ship.drones().size()),
+                         int(run.augments().size())};
+    int s = 0;
+    for (; s < 4 && row >= sizes[s]; ++s) row -= sizes[s];
+    index = row;
+    return StoreRow(s);
+}
+
+}  // namespace
+
 int RunUi::storeRows(const game::Run& run, const game::Ship& ship) const {
-    return int(run.store().size()) + int(ship.weapons().size());
+    return int(run.store().size() + ship.weapons().size() + ship.drones().size() + run.augments().size() +
+               run.cargo.size());
 }
 
 void RunUi::update(game::Run& run, const plat::InputState& in) {
@@ -360,16 +378,23 @@ void RunUi::update(game::Run& run, const plat::InputState& in) {
             if (in.pressed & BTN_DOWN) sel_ = (sel_ + 1) % n;
             if (in.pressed & BTN_UP) sel_ = (sel_ + n - 1) % n;
             if (in.pressed & BTN_CROSS) {
-                int ns = int(run.store().size());
-                bool ok;
-                if (sel_ < ns) {
-                    const bool repair = run.store()[size_t(sel_)].kind == game::StoreItem::Repair;
-                    ok = run.buy(sel_);
-                    if (audio) audio->play(ok ? (repair ? "repairShip" : "buy") : "powerUpFail");
-                } else {
-                    ok = run.sellWeapon(sel_ - ns);
-                    if (audio) audio->play(ok ? "sell" : "powerUpFail");
+                int i;
+                const StoreRow kind = storeRow(run, ship, sel_, i);
+                bool ok = false;
+                const char* sound = "sell";
+                switch (kind) {
+                    case StoreRow::Stock: {
+                        const bool repair = run.store()[size_t(i)].kind == game::StoreItem::Repair;
+                        sound = repair ? "repairShip" : "buy";
+                        ok = run.buy(i);
+                        break;
+                    }
+                    case StoreRow::Weapon: ok = run.sellWeapon(i); break;
+                    case StoreRow::Drone: ok = run.sellDrone(i); break;
+                    case StoreRow::Augment: ok = run.sellAugment(i); break;
+                    case StoreRow::Cargo: ok = run.sellCargo(i); break;
                 }
+                if (audio) audio->play(ok ? sound : "powerUpFail");
                 if (sel_ >= storeRows(run, ship)) sel_ = storeRows(run, ship) - 1;
                 if (sel_ < 0) sel_ = 0;
             }
@@ -767,23 +792,37 @@ void RunUi::drawStore(const game::Run& run, gfx::QuadBatch& qb, const game::Ship
     if (first > rows - visible) first = rows - visible;
     if (first < 0) first = 0;
     int ry = y + 38;
-    const int ns = int(run.store().size());
     for (int i = first; i < rows && i < first + visible; ++i) {
         char buf[128];
         uint32_t col;
-        if (i < ns) {
-            const game::StoreItem& it = run.store()[size_t(i)];
+        int k;
+        const StoreRow kind = storeRow(run, ship, i, k);
+        if (kind == StoreRow::Stock) {
+            const game::StoreItem& it = run.store()[size_t(k)];
             snprintf(buf, sizeof buf, "%s", it.label.c_str());
             col = it.soldOut ? rgba(110, 110, 120) : run.scrap >= it.price ? rgba(230, 230, 235) : rgba(200, 120, 110);
             char price[24];
             snprintf(price, sizeof price, it.soldOut ? "SOLD" : "%d", it.price);
             small->draw(float(x + w - 60), float(ry + (lh - small->lineHeight()) / 2), price, col);
         } else {
-            const data::WeaponBlueprint* wb = ship.weapons()[size_t(i - ns)].bp;
-            snprintf(buf, sizeof buf, "Sell weapon: %s", run.itemTitle(wb->name).c_str());
+            const char* what = "weapon";
+            const std::string* name = nullptr;
+            if (kind == StoreRow::Weapon) {
+                name = &ship.weapons()[size_t(k)].bp->name;
+            } else if (kind == StoreRow::Drone) {
+                what = "drone";
+                name = &ship.drones()[size_t(k)].bp->name;
+            } else if (kind == StoreRow::Augment) {
+                what = "augment";
+                name = &run.augments()[size_t(k)];
+            } else {
+                what = "cargo";
+                name = &run.cargo[size_t(k)];
+            }
+            snprintf(buf, sizeof buf, "Sell %s: %s", what, run.itemTitle(*name).c_str());
             col = rgba(200, 200, 150);
             char price[24];
-            snprintf(price, sizeof price, "+%d", wb->cost / 2);
+            snprintf(price, sizeof price, "+%d", run.sellPrice(*name));
             small->draw(float(x + w - 60), float(ry + (lh - small->lineHeight()) / 2), price, col);
         }
         if (i == sel_) {

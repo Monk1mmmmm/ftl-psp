@@ -1253,15 +1253,24 @@ struct ShipViewer {
                 break;
             }
             case ui::Cmd::ToggleDoor:
-                sim.toggleDoor(c.a);
+                if (!sim.toggleDoor(c.a)) {
+                    say("Door system offline");
+                    break;
+                }
                 sfx(sim.doorOpen(c.a) ? "doorOpen" : "doorClose");
                 break;
             case ui::Cmd::OpenAllDoors:
-                sim.setAllDoors(true);
+                if (!sim.setAllDoors(true)) {
+                    say("Door system offline");
+                    break;
+                }
                 sfx("doorOpen");
                 break;
             case ui::Cmd::CloseAllDoors:
-                sim.setAllDoors(false);
+                if (!sim.setAllDoors(false)) {
+                    say("Door system offline");
+                    break;
+                }
                 sfx("doorClose");
                 break;
             case ui::Cmd::PowerUp: sfx(sim.powerUp(data::SystemId(c.a)) ? "powerUpSystem" : "powerUpFail"); break;

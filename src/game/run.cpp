@@ -92,6 +92,7 @@ void Run::start(const data::Blueprints& bps, const data::EventDb& ev, const data
 }
 
 void Run::enterSectorStart() {
+    player_->onJump();
     const data::SectorDesc* d = ev_->sector(sectorName_.c_str());
     // The Last Stand opens with the war-room briefing (fuel, repairs); its sector startEvent is a
     // plain neutral beacon ("STUPID" says the data's own comment).
@@ -727,6 +728,7 @@ void Run::bossBeaten(const Ship& enemy) {
 }
 
 void Run::arrive() {
+    player_->onJump();  // clone bay jump heal
     ++jumps;
     ++dialogId;
     toast.clear();
@@ -1572,6 +1574,17 @@ bool Run::tickCombat(float dt, Battle& battle, Ship& enemy) {
 // ---------------------------------------------------------------------------
 // Store
 
+namespace {
+
+// Medbay and clone bay share a room: installing one replaces the other.
+data::SystemId counterpart(data::SystemId id) {
+    if (id == data::SYS_MEDBAY) return data::SYS_CLONEBAY;
+    if (id == data::SYS_CLONEBAY) return data::SYS_MEDBAY;
+    return data::SYS_NONE;
+}
+
+}  // namespace
+
 void Run::genStore() {
     store_.clear();
     auto add = [&](StoreItem::Kind k, const std::string& name, const std::string& label, int price) {
@@ -1634,18 +1647,26 @@ void Run::genStore() {
         }
         if (!cand.empty()) {
             const data::ShipSystemDef* d = cand[rng_.below(uint32_t(cand.size()))];
+            auto title = [&](data::SystemId id) -> std::string {
+                const data::ItemInfo* info = bps_->systemInfo(data::systemName(id));
+                if (info && !info->titleId.empty()) return text_->get(info->titleId.c_str());
+                return data::systemName(id);
+            };
+            std::string label = "System: " + title(d->id);
+            const data::SystemId old = counterpart(d->id);
+            if (old != data::SYS_NONE && player_->system(old)) label += " (replaces " + title(old) + ")";
             const data::ItemInfo* si = bps_->systemInfo(data::systemName(d->id));
-            std::string t = !si->titleId.empty() ? text_->get(si->titleId.c_str()) : si->name;
-            add(StoreItem::System, si->name, "System: " + t, si->cost);
+            add(StoreItem::System, si->name, label, si->cost);
         }
     }
 }
 
 // A system can be bought when the ship has a room for it, it isn't installed, and no other
-// system sits in that room (medbay / clone bay share one).
+// system sits in that room, except the medbay / clone bay it replaces.
 bool Run::canInstall(const data::ShipSystemDef& d) const {
     if (d.id == data::SYS_NONE || d.id == data::SYS_ARTILLERY || player_->system(d.id)) return false;
-    return player_->systemInRoom(d.room) == nullptr;
+    const SystemState* other = player_->systemInRoom(d.room);
+    return !other || other->id == counterpart(d.id);
 }
 
 bool Run::buy(int i) {
@@ -1715,10 +1736,12 @@ bool Run::buy(int i) {
             const data::SystemId id = data::systemFromName(it.name.c_str());
             const data::ShipBlueprint* sb = player_->blueprint();
             const data::ShipSystemDef* d = sb ? sb->system(id) : nullptr;
-            if (!d || !canInstall(*d) || !player_->installSystem(*d, 1)) {
+            if (!d || !canInstall(*d) || !player_->layout().room(d->room)) {
                 toast = d && player_->system(id) ? "Already installed." : "No room for this system.";
                 ok = false;
             } else {
+                player_->removeSystem(counterpart(id));  // no-op for other systems
+                player_->installSystem(*d, 1);
                 shipChanged = true;
                 it.soldOut = true;
             }
@@ -1749,13 +1772,45 @@ std::string Run::itemTitle(const std::string& n) const {
     return n;
 }
 
+int Run::sellPrice(const std::string& n) const {
+    if (!bps_) return 0;
+    if (const data::WeaponBlueprint* w = bps_->weapon(n.c_str())) return w->cost / 2;
+    if (const data::DroneBlueprint* d = bps_->drone(n.c_str())) return d->cost / 2;
+    if (const data::ItemInfo* a = bps_->augment(n.c_str())) return a->cost / 2;
+    return 0;
+}
+
 bool Run::sellWeapon(int i) {
     if (phase_ != Phase::Store || i < 0 || i >= int(player_->weapons().size())) return false;
-    const data::WeaponBlueprint* w = player_->weapons()[size_t(i)].bp;
-    scrap += w->cost / 2;
+    scrap += player_->weapons()[size_t(i)].bp->cost / 2;
     player_->removeWeapon(i);
     shipChanged = true;
-    if (phase_ == Phase::Map) snapshot();
+    return true;
+}
+
+bool Run::sellDrone(int i) {
+    if (phase_ != Phase::Store || i < 0 || i >= int(player_->drones().size())) return false;
+    scrap += player_->drones()[size_t(i)].bp->cost / 2;
+    player_->removeDrone(i);  // depowers it first
+    shipChanged = true;
+    return true;
+}
+
+bool Run::sellAugment(int i) {
+    if (phase_ != Phase::Store) return false;
+    std::vector<std::string>& aug = player_->augments();
+    if (i < 0 || i >= int(aug.size())) return false;
+    scrap += sellPrice(aug[size_t(i)]);
+    aug.erase(aug.begin() + i);
+    // The Zoltan shield is ship state set up by init(), so it has to be dropped with the augment.
+    if (!player_->hasAugment("ENERGY_SHIELD")) player_->setSuperShield(0, 0);
+    return true;
+}
+
+bool Run::sellCargo(int i) {
+    if (phase_ != Phase::Store || i < 0 || i >= int(cargo.size())) return false;
+    scrap += sellPrice(cargo[size_t(i)]);
+    cargo.erase(cargo.begin() + i);
     return true;
 }
 
