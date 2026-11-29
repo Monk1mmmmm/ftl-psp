@@ -28,18 +28,7 @@ bool pierces(const data::WeaponBlueprint& w, int layers) {
     return w.kind == data::WeaponType::Bomb || w.sp >= layers;
 }
 
-// Points a hit takes off a Zoltan super shield (wiki "Zoltan Shield"): its damage; ion weapons
-// and beams deal double; bombs that do no damage (fire, lockdown, heal / repair) take nothing.
-// Others at least 1. Chain boost adds before doubling. (Repair Burst healing an enemy shield:
-// not modelled.)
-int superShieldHit(const data::WeaponBlueprint& w, int boost) {
-    const bool ionW = w.ion > 0 && w.damage <= 0;
-    int d = ionW ? 2 * (w.ion + boost) : w.damage + boost;
-    if (w.kind == data::WeaponType::Beam) d *= 2;
-    if (d > 0) return d;
-    if (w.kind == data::WeaponType::Bomb) return 0;
-    return w.persDamage < 0 || w.sysDamage < 0 ? 0 : 1;
-}
+bool ionOnly(const data::WeaponBlueprint& w) { return w.ion > 0 && w.damage <= 0; }
 
 bool interceptable(const Projectile& p, const std::string& target) {
     if (p.kind == ProjKind::HackDrone || p.kind == ProjKind::BoarderDrone) return true;
@@ -50,6 +39,22 @@ bool interceptable(const Projectile& p, const std::string& target) {
     return target == "LASERS" && (p.bp->kind == data::WeaponType::Laser || p.bp->kind == data::WeaponType::Burst);
 }
 }  // namespace
+
+// Points a hit takes off a Zoltan super shield (wiki "Zoltan Shield"): its damage; ion weapons
+// deal double. Beams deal double once per swipe (2 even without hull damage: anti-bio, fire,
+// artillery). Drone beams are not doubled: 1, Beam Drone II 2. Bombs that do no damage (fire,
+// lockdown, heal / repair) take nothing; others at least 1. Chain boost adds before doubling.
+int Battle::superShieldHit(const data::WeaponBlueprint& w, int boost, bool drone) {
+    if (w.kind == data::WeaponType::Beam) {
+        const int d = w.damage + boost > 0 ? w.damage + boost : 1;
+        // DRONE_BEAM2 has damage 1 like DRONE_BEAM in the data, so it is told apart by name.
+        return drone ? d * (w.name == "DRONE_BEAM2" ? 2 : 1) : d * 2;
+    }
+    const int d = ionOnly(w) ? 2 * (w.ion + boost) : w.damage + boost;
+    if (d > 0) return d;
+    if (w.kind == data::WeaponType::Bomb) return 0;
+    return w.persDamage < 0 || w.sysDamage < 0 ? 0 : 1;
+}
 
 void Battle::start(Ship* player, Ship* enemy, uint64_t seed, const data::Blueprints* bps) {
     player_ = player;
@@ -349,8 +354,8 @@ void Battle::resolve(Projectile& p) {
         pushEvent(Event::Miss, ts, -1, p.tx, p.ty, p.bp);
         return;
     }
-    const bool dodged = !bomb && !p.sure && int(rng_.below(100)) < target->evasion();
-    if (!bomb) {  // achievements: failed evasions in a row with max engines
+    const bool dodged = !bomb && !p.sure && !p.superPassed && int(rng_.below(100)) < target->evasion();
+    if (!bomb && !p.superPassed) {  // achievements: failed evasions in a row with max engines
         const SystemState* eng = target->system(data::SYS_ENGINES);
         const bool maxed = eng && eng->power >= target->systemMax(data::SYS_ENGINES);
         SideStats& st = stats_[ts];
@@ -363,11 +368,24 @@ void Battle::resolve(Projectile& p) {
         pushEvent(Event::Miss, ts, p.targetRoom, p.tx, p.ty, &w);
         return;
     }
-    if (target->superShield() > 0 && !(bomb && side(p.fromSide)->hasAugment("ZOLTAN_BYPASS"))) {
-        target->setSuperShield(target->superShield() - superShieldHit(w, p.boost), target->superShieldMax());
-        p.hit = false;
-        pushEvent(Event::ShieldHit, ts, p.targetRoom, p.hx, p.hy, &w);
-        return;
+    if (target->superShield() > 0 && !p.superPassed && !(bomb && side(p.fromSide)->hasAugment("ZOLTAN_BYPASS"))) {
+        const bool resisted = ionOnly(w) && target->superShieldResistsIon();
+        // Game bug (wiki "Zoltan Shield"): a resisted ion shot with no regular shield bubble up
+        // goes through the super shield and hits the room.
+        if (resisted && !bomb && target->shieldLayers() == 0) {
+            p.superPassed = true;
+            if (p.t < p.outTime + p.inTime) {  // met at the bubble: fly on, land on arrival
+                p.resolved = false;
+                return;
+            }
+        } else {
+            if (!resisted)
+                target->setSuperShield(target->superShield() - superShieldHit(w, p.boost, p.droneSlot >= 0),
+                                       target->superShieldMax());
+            p.hit = false;
+            pushEvent(Event::ShieldHit, ts, p.targetRoom, p.hx, p.hy, &w);
+            return;
+        }
     }
     if (target->shieldLayers() > 0 && !pierces(w, target->shieldLayers())) {
         target->popShield();
@@ -423,10 +441,17 @@ void Battle::tickBeam(Projectile& p, float dt) {
             if (target->layout().rooms[i].id == room) idx = i;
         if (idx < 0 || idx >= 64 || (p.roomsHit >> idx) & 1u) continue;
         p.roomsHit |= uint64_t(1) << idx;
-        if (target->superShield() > 0) {  // Zoltan shield absorbs the whole beam
-            target->setSuperShield(target->superShield() - superShieldHit(w, 0), target->superShieldMax());
+        // Zoltan shield: takes the swipe's damage once. If that breaks it, this room is spared and
+        // the rest of the swipe goes on against the regular shields / hull.
+        if (target->superShield() > 0) {
+            if (!p.superHit) {
+                p.superHit = true;
+                target->setSuperShield(target->superShield() - superShieldHit(w, 0, p.droneSlot >= 0),
+                                       target->superShieldMax());
+                pushEvent(Event::ShieldHit, 1 - p.fromSide, room, x, y, &w);
+                if (target->superShield() <= 0) continue;
+            }
             p.blocked = true;
-            pushEvent(Event::ShieldHit, 1 - p.fromSide, room, x, y, &w);
             return;
         }
         if (p.layersAtContact < 0) p.layersAtContact = target->shieldLayers();
@@ -922,7 +947,8 @@ void Battle::ai(int s, float dt) {
     }
     // Boarding: send up to two crew when the teleporter is ready and we have enough crew.
     int tr = sh->teleporterRoom();
-    if (tr >= 0 && sh->nativeCount() >= 3 && crewAway(s) == 0 && other->superShield() == 0) {
+    if (tr >= 0 && sh->nativeCount() >= 3 && crewAway(s) == 0 &&
+        (other->superShield() == 0 || sh->hasAugment("ZOLTAN_BYPASS"))) {
         int inRoom = 0, coming = 0;
         for (int i = 0; i < sh->crewCount(); ++i) {
             const Crew& c = sh->crew(i);
@@ -1005,17 +1031,25 @@ void Battle::tickEnvironment(float dt) {
         }
         envTimer_ = 4.0f + float(rng_.below(40)) / 10.0f;
     } else if (env_ == "sun") {
-        // Solar flare: fires break out on both ships.
-        for (int s = 0; s < 2; ++s)
-            for (int k = 0, n = 1 + int(rng_.below(2)); k < n; ++k) side(s)->startFire(side(s)->randomRoom());
+        // Solar flare: fires break out on both ships; 1-2 with any shield up (regular or Zoltan,
+        // no extra for both), 3-6 without (wiki "Environmental Hazards").
+        for (int s = 0; s < 2; ++s) {
+            Ship* sh = side(s);
+            const bool up = sh->shieldLayers() > 0 || sh->superShield() > 0;
+            const int n = up ? 1 + int(rng_.below(2)) : 3 + int(rng_.below(4));
+            for (int k = 0; k < n; ++k) sh->startFire(sh->randomRoom());
+        }
         plat::log("battle: solar flare");
         envTimer_ = 25.0f + float(rng_.below(60)) / 10.0f;
     } else if (env_ == "pulsar") {
         // Ion pulse: ionizes a random system on both ships (shields hit like an ion shot).
         for (int s = 0; s < 2; ++s) {
             Ship* sh = side(s);
-            if (sh->superShield() > 0) {
-                sh->setSuperShield(sh->superShield() - 1, sh->superShieldMax());
+            // A Zoltan shield takes the whole pulse (3-4 points, any 1 point is enough), unless
+            // the ship has no Shields system (a game bug; wiki "Zoltan Shield").
+            if (sh->superShield() > 0 && sh->system(data::SYS_SHIELDS)) {
+                if (!sh->superShieldResistsIon())
+                    sh->setSuperShield(sh->superShield() - (3 + int(rng_.below(2))), sh->superShieldMax());
                 continue;
             }
             if (sh->shieldLayers() > 0) {

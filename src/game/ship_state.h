@@ -252,6 +252,10 @@ public:
         shieldCharge_ = 0;
         return true;
     }
+    // Zoltan super shield (wiki "Zoltan Shield"): the augment's 5 points; the flagship's stage 3 has 12.
+    static constexpr int kSuperShield = 5;
+    // Reverse Ion Field against an ion hit on the super shield: <value> (0.5) per copy.
+    bool superShieldResistsIon();
     int superShield() const { return superShield_; }
     int superShieldMax() const { return superShieldMax_; }
     void setSuperShield(int v, int max) {
@@ -305,7 +309,7 @@ public:
     void queueClone(const Crew& dead);  // no-op without a clone bay (death is permanent)
     int cloneCount() const { return int(clones_.size()); }
     float cloneFrac() const;            // progress of the next clone 0..1 (HUD)
-    void onJump();                      // clone bay jump heal; pending clones finish
+    void onJump();                      // super shield refill, drones lost, clone bay jump heal
     void setFtlJam(float f) { ftlJam_ = f > 1.0f ? f : 1.0f; }
     const data::ShipBlueprint* blueprint() const { return bp_; }
     void upgradeReactor(int n = 1) { reactorMax_ += n; }

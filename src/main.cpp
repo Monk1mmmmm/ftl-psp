@@ -2535,6 +2535,29 @@ struct ShipViewer {
         }
     }
 
+    // Anti-aliased-looking beam: soft glow, solid core, bright centre. Drawn as 1-px strips
+    // across the line so overlapping steps don't stack alpha. Colours premultiplied (rgba()).
+    void drawBeam(float x0, float y0, float x1, float y1, bool blocked, float scale = 1.0f) {
+        const uint32_t glow = blocked ? rgba(110, 160, 255, 70) : rgba(255, 30, 20, 80);
+        const uint32_t core = blocked ? rgba(130, 180, 255, 220) : rgba(240, 40, 30, 240);
+        const uint32_t hot = blocked ? rgba(220, 235, 255, 255) : rgba(255, 170, 150, 255);
+        const int tg = scale >= 1.0f ? 7 : 5, tc = scale >= 1.0f ? 3 : 2;
+        const float dx = x1 - x0, dy = y1 - y0;
+        const bool xMajor = fabsf(dx) >= fabsf(dy);
+        int steps = int(xMajor ? fabsf(dx) : fabsf(dy)) + 1;
+        if (steps > 600) steps = 600;
+        for (int pass = 0; pass < 3; ++pass) {
+            const int t = pass == 0 ? tg : pass == 1 ? tc : 1;
+            const uint32_t c = pass == 0 ? glow : pass == 1 ? core : hot;
+            for (int i = 0; i <= steps; ++i) {
+                const float f = float(i) / float(steps);
+                const int x = int(x0 + dx * f), y = int(y0 + dy * f);
+                if (xMajor) batch.rect(x, y - t / 2, 1, t, c);
+                else batch.rect(x - t / 2, y, t, 1, c);
+            }
+        }
+    }
+
     // Screen position of a space drone of `side` (combat drones orbit the enemy, defense drones their owner).
     bool droneScreenPos(int side, int slot, float& x, float& y) {
         game::Ship& own = side == 0 ? sim : enemy;
@@ -2623,14 +2646,32 @@ struct ShipViewer {
                 if (!p.resolved) continue;  // charging up / travelling: invisible
                 float hx = tv.sx(target.gridToWorldX(p.tx + (p.bx1 - p.tx) * p.sweep));
                 float hy = tv.sy(target.gridToWorldY(p.ty + (p.by1 - p.ty) * p.sweep));
-                uint32_t col = p.blocked ? rgba(120, 170, 255, 200) : rgba(255, 70, 50, 230);
+                const Rc& dstRc = fromPlayer ? kEnemyRc : kPlayerRc;
                 if (p.droneSlot < 0) {  // beam out of the gun along the barrel to the edge of the view
                     float dx = fromPlayer ? 1.0f : 0.0f, dy = fromPlayer ? 0.0f : -1.0f;
                     shooter.mountDir(p.weaponSlot, dx, dy);
                     const float L = (fromPlayer ? kPlayerRc : kEnemyRc).exitDist(ax, ay, dx, dy);
-                    drawLine(ax, ay, ax + dx * L, ay + dy * L, rgba(255, 90, 60, 160), 2);
+                    drawBeam(ax, ay, ax + dx * L, ay + dy * L, false);
+                    // into the target's view: from its edge along the approach angle to the beam head
+                    // (blocked: to where it meets the shield)
+                    const float ex = p.blocked ? tv.sx(target.gridToWorldX(p.hx)) : hx;
+                    const float ey = p.blocked ? tv.sy(target.gridToWorldY(p.hy)) : hy;
+                    const float ux = cosf(p.inAngle), uy = sinf(p.inAngle);
+                    const float L2 = dstRc.exitDist(ex, ey, ux, uy);
+                    drawBeam(ex + ux * L2, ey + uy * L2, ex, ey, false, fromPlayer ? 0.8f : 1.0f);
+                    if (p.blocked) {  // splash on the shield
+                        batch.rect(int(ex) - 3, int(ey) - 3, 7, 7, rgba(140, 190, 255, 110));
+                        batch.rect(int(ex) - 1, int(ey) - 1, 3, 3, rgba(230, 240, 255, 255));
+                    }
+                } else if (p.blocked) {
+                    batch.rect(int(bx) - 1, int(by) - 1, 3, 3, rgba(230, 240, 255, 255));
                 }
-                drawLine(bx, by, hx, hy, col, p.blocked ? 1 : 2);
+                // burn along the swept path, bright spot at the head
+                if (!p.blocked) {
+                    drawBeam(bx, by, hx, hy, false, fromPlayer ? 0.8f : 1.0f);
+                    batch.rect(int(hx) - 2, int(hy) - 2, 5, 5, rgba(255, 60, 30, 120));
+                    batch.rect(int(hx) - 1, int(hy) - 1, 2, 2, rgba(255, 200, 170, 255));
+                }
                 batch.flush();
                 continue;
             }

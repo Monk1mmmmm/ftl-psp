@@ -810,4 +810,208 @@ void testCombat() {
         CCHECK(controlled(b) < 0);
         battle.stop();
     }
+
+    // Zoltan super shield (wiki "Zoltan Shield").
+    {  // points taken per hit; drone beams are not doubled
+        using B = game::Battle;
+        data::WeaponBlueprint beam = weapon(data::WeaponType::Beam, 1);
+        CCHECK(B::superShieldHit(beam, 0, false) == 2);  // Artillery Beam too
+        beam.damage = 3;
+        CCHECK(B::superShieldHit(beam, 0, false) == 6);
+        beam.damage = 0;
+        beam.persDamage = 4;  // Anti-Bio
+        CCHECK(B::superShieldHit(beam, 0, false) == 2);
+        beam.persDamage = 0;  // Fire Beam
+        CCHECK(B::superShieldHit(beam, 0, false) == 2);
+        beam.name = "DRONE_FIREBEAM";
+        CCHECK(B::superShieldHit(beam, 0, true) == 1);
+        beam.damage = 1;
+        beam.name = "DRONE_BEAM";
+        CCHECK(B::superShieldHit(beam, 0, true) == 1);
+        beam.name = "DRONE_BEAM2";
+        CCHECK(B::superShieldHit(beam, 0, true) == 2);
+        data::WeaponBlueprint bomb = weapon(data::WeaponType::Bomb, 0);
+        bomb.persDamage = -10;  // Healing / Repair Burst
+        CCHECK(B::superShieldHit(bomb, 0, false) == 0);
+    }
+    {  // beam: damage once per swipe; once the shield breaks the swipe goes on (that room is spared)
+        static data::WeaponBlueprint beam = weapon(data::WeaponType::Beam, 1, 3);
+        auto swipe = [](int super, int shields, int& left) {
+            Fight f;
+            f.init(shields);
+            f.run(5);
+            f.b.setSuperShield(super, 5);
+            f.addWeapon(f.a, &beam);
+            f.a.setWeaponTarget(0, 0, 1);  // 120 px from room 0 towards room 1: rooms 0, 1, 2
+            f.run(6);
+            left = f.b.superShield();
+            return 20 - f.b.hull();
+        };
+        int left = -1;
+        CCHECK(swipe(5, 0, left) == 0 && left == 3);
+        const int bare = swipe(0, 0, left);
+        CCHECK(bare >= 2);
+        CCHECK(swipe(2, 0, left) == bare - 1 && left == 0);
+        CCHECK(swipe(1, 0, left) == bare - 1 && left == 0);
+        CCHECK(swipe(1, 2, left) == 0 && left == 0);  // regular layer stops the rest
+    }
+    {  // Reverse Ion Field: 2 copies protect the super shield; resisted shots pass if no bubble is up
+        static data::WeaponBlueprint ion = weapon(data::WeaponType::Laser, 0, 3);
+        ion.ion = 1;
+        for (int shields : {0, 2}) {
+            Fight f;
+            f.ellW = 200;
+            f.ellH = 100;
+            f.init(shields);
+            f.run(5);
+            f.b.setSuperShield(5, 5);
+            f.b.augments().push_back("ION_ARMOR");
+            f.b.augments().push_back("ION_ARMOR");
+            f.addWeapon(f.a, &ion);
+            f.a.setAutofire(true);
+            f.a.setWeaponTarget(0, 1);
+            int ionized = 0, hits = 0;
+            for (int i = 0; i < 60 * 40; ++i) {
+                f.run(1.0f / 60);
+                if (f.b.system(data::SYS_WEAPONS)->ion > ionized) ionized = f.b.system(data::SYS_WEAPONS)->ion;
+                for (const game::Battle::Event& e : f.battle.events()) hits += e.kind == game::Battle::Event::HullHit;
+                f.battle.events().clear();
+            }
+            CCHECK(f.b.superShield() == 5);
+            if (shields) CCHECK(hits == 0 && ionized == 0);
+            else CCHECK(hits > 0 && ionized > 0);
+        }
+        Fight f;
+        f.init(0);
+        CCHECK(!f.b.superShieldResistsIon());
+        f.b.augments().push_back("ION_ARMOR");
+        int n = 0;
+        for (int i = 0; i < 1000; ++i) n += f.b.superShieldResistsIon();
+        CCHECK(n > 400 && n < 600);
+    }
+    {  // pulsar: the super shield takes 3-4 and protects all systems; not without a Shields system
+        auto pulse = [](int shields, int super, int copies, int& left) {
+            Fight f;
+            f.init(shields);
+            f.b.setSuperShield(super, 5);
+            for (int i = 0; i < copies; ++i) f.b.augments().push_back("ION_ARMOR");
+            f.battle.setEnvironment("pulsar", "");
+            f.run(6.2f);
+            left = f.b.superShield();
+            int ion = 0;
+            for (const game::SystemState& s : f.b.systems()) ion += s.ion;
+            return ion;
+        };
+        int left = -1;
+        CCHECK(pulse(2, 5, 0, left) == 0 && (left == 1 || left == 2));
+        CCHECK(pulse(2, 1, 0, left) == 0 && left == 0);
+        CCHECK(pulse(2, 5, 2, left) == 0 && left == 5);
+        CCHECK(pulse(0, 5, 0, left) > 0 && left == 5);  // game bug
+    }
+    {  // solar flare: 1-2 fires with any shield up (super adds nothing to regular), 3-6 without
+        int most[3] = {0, 0, 0}, least[3] = {99, 99, 99};
+        for (uint64_t seed = 1; seed <= 20; ++seed)
+            for (int k = 0; k < 3; ++k) {  // none, super only, both
+                Fight f;
+                f.init(2, 0, seed);
+                if (k < 2) f.b.powerDown(data::SYS_SHIELDS), f.b.powerDown(data::SYS_SHIELDS);
+                if (k > 0) f.b.setSuperShield(5, 5);
+                f.battle.setEnvironment("sun", "");
+                int n = 0;
+                for (int i = 0; i < 60 * 7 && n == 0; ++i) {
+                    f.run(1.0f / 60);
+                    for (int y = 0; y < 2; ++y)
+                        for (int x = 0; x < 8; ++x) n += f.b.tile(x, y) && f.b.tile(x, y)->fire > 0;
+                }
+                if (n > most[k]) most[k] = n;
+                if (n < least[k]) least[k] = n;
+                if (k > 0) CCHECK(f.b.superShield() == 5);
+            }
+        CCHECK(most[0] > 2);
+        for (int k = 1; k < 3; ++k) CCHECK(least[k] >= 1 && most[k] <= 2);
+    }
+    {  // recharged by a jump, not by a new fight at the same beacon; a rebuilt enemy is full again
+        data::ShipBlueprint bp;
+        data::ShipLayout L;
+        makeShip(bp, L, 2, 1);
+        bp.augments.push_back("ENERGY_SHIELD");
+        game::Ship s;
+        s.init(bp, L);
+        CCHECK(s.superShield() == 5 && s.superShieldMax() == 5);
+        s.setSuperShield(1, 5);
+        s.resetForCombat();
+        CCHECK(s.superShield() == 1);
+        s.onJump();
+        CCHECK(s.superShield() == 5);
+        s.setSuperShield(0, 5);
+        s.init(bp, L);
+        CCHECK(s.superShield() == 5);
+        s.augments().clear();
+        s.setSuperShield(3, 5);  // overcharger points without the augment
+        s.onJump();
+        CCHECK(s.superShield() == 0 && s.superShieldMax() == 0);
+        s.augments().push_back("ENERGY_SHIELD");  // gained mid-run
+        s.resetForCombat();
+        CCHECK(s.superShield() == 5);
+    }
+    {  // Shield Overcharger: 8 / 10 / 13 / 16 / 20 s per point, up to 5; depowering resets the timer
+        static data::DroneBlueprint over;
+        over.name = "DRONE_SHIELD";
+        over.kind = data::DroneType::Shield;
+        over.cooldown = 15;
+        Fight f;
+        f.init(0);
+        game::DroneState d;
+        d.bp = &over;
+        f.a.dronesMut().push_back(d);
+        CCHECK(f.a.setDronePowered(0, true));
+        f.run(7);
+        CCHECK(f.a.superShield() == 0);
+        CCHECK(f.a.setDronePowered(0, false));
+        f.run(1);
+        CCHECK(f.a.setDronePowered(0, true));
+        f.run(7);
+        CCHECK(f.a.superShield() == 0);
+        f.run(1.2f);
+        CCHECK(f.a.superShield() == 1);
+        const float next[4] = {10, 13, 16, 20};
+        for (int i = 0; i < 4; ++i) {
+            f.run(next[i] - 0.5f);
+            CCHECK(f.a.superShield() == i + 1);
+            f.run(0.5f);
+            CCHECK(f.a.superShield() == i + 2);
+        }
+        f.run(30);
+        CCHECK(f.a.superShield() == 5);
+    }
+    {  // blocks teleporting (bypass lets it through), hacking and boarding drones, unharmed by drones
+        static data::DroneBlueprint boarder;
+        boarder.name = "BOARDER";
+        boarder.kind = data::DroneType::Boarder;
+        Fight f;
+        f.init(0);
+        data::ShipSystemDef tp, hk;
+        tp.id = data::SYS_TELEPORTER;
+        tp.room = 3;
+        hk.id = data::SYS_HACKING;
+        hk.room = 2;
+        CCHECK(f.a.installSystem(tp, 1) && f.a.powerUp(data::SYS_TELEPORTER));
+        CCHECK(f.a.installSystem(hk, 1) && f.a.powerUp(data::SYS_HACKING));
+        CCHECK(f.a.moveCrew(0, 3));
+        f.run(25);
+        f.b.setSuperShield(5, 5);
+        CCHECK(f.battle.teleportSend(0, 1) == 0);
+        CCHECK(f.battle.launchHack(0, 1));
+        game::DroneState d;
+        d.bp = &boarder;
+        f.a.dronesMut().push_back(d);
+        CCHECK(f.a.setDronePowered(0, true));
+        const int crewB = f.b.crewCount();
+        f.run(5);
+        CCHECK(!f.battle.hackAttached(0) && !f.battle.hackInFlight(0));
+        CCHECK(f.b.crewCount() == crewB && !f.a.drones()[0].powered && !f.a.drones()[0].deployed);
+        CCHECK(f.b.superShield() == 5);
+        f.a.augments().push_back("ZOLTAN_BYPASS");
+        CCHECK(f.battle.teleportSend(0, 1) >= 1);  // everyone standing in the teleporter room
+    }
 }

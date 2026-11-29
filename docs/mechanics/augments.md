@@ -37,7 +37,7 @@ stack. **All UNVERIFIED** except where the wiki is cited.
 |---|---|
 | `ROCK_ARMOR` | 0.15 [0.15] chance a hit does no hull damage; systems still take it |
 | `SYSTEM_CASING` | 0.15 [0.15] chance a hit does no system damage |
-| `ION_ARMOR` | 0.50 [0.5] chance to negate a hit's ion, also the shield ion of a shield pop |
+| `ION_ARMOR` | 0.50 [0.5] chance to negate a hit's ion, also the shield ion of a shield pop. Against a Zoltan shield (hits, pulsar) the chance adds per copy, 2 = immune (wiki "Zoltan Shield"; docs/mechanics/combat.md, Defenses) |
 | `AUTO_COOLDOWN` | weapon charge ×(1 + 0.10 [0.10]); not artillery |
 | `SHIELD_RECHARGE` | shield recharge ×(1 + 0.15 [0.15]) |
 | `FTL_BOOSTER` | FTL charge ×(1 + 0.25 [0.25]) |

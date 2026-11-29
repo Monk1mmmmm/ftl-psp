@@ -41,6 +41,8 @@ struct Projectile {
     float sweep = 0;
     uint64_t roomsHit = 0;  // bit per room index already damaged
     bool blocked = false;
+    bool superHit = false;     // beams: this swipe has already damaged a super shield
+    bool superPassed = false;  // resisted ion shot that goes through the super shield (a game bug)
     int bioKills = 0;  // Anti-Bio beam: crew this shot has killed (achievements)
     bool sure = false; // can't be dodged (Crystal Vengeance shard)
     int layersAtContact = -1;  // beam: shield layers when it first touched the hull (fixed for the sweep)
@@ -94,6 +96,9 @@ public:
     // Surge drones in space (render): projectiles from them have droneSlot = kSurgeSlot + index.
     static constexpr int kSurgeSlot = 100;
     const std::vector<DroneState>& surgeDrones() const { return surgeDrones_; }
+
+    // Points a hit takes off a Zoltan super shield; drone = fired by a space drone.
+    static int superShieldHit(const data::WeaponBlueprint& w, int boost, bool drone);
 
     // Player (or AI) actions. Return false if not possible right now.
     bool launchHack(int side, int roomId);

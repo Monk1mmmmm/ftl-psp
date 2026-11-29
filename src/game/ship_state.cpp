@@ -157,9 +157,8 @@ bool Ship::init(const data::ShipBlueprint& bp, const data::ShipLayout& layout, c
                 ds.bp = d;
                 drones_.push_back(ds);
             }
-        for (const std::string& a : bp.augments)
-            if (a == "ENERGY_SHIELD") superShield_ = superShieldMax_ = 5;  // wiki "Zoltan Shield": 5
     }
+    if (hasAugment("ENERGY_SHIELD")) superShield_ = superShieldMax_ = kSuperShield;
     crew_.clear();
     clones_.clear();
     systems_.clear();
@@ -693,7 +692,7 @@ bool Ship::setDronePowered(int i, bool on) {
         d.at = -1;
         d.travel = 0;
         d.angle = float(i) * 2.1f;
-        if (d.bp->kind == data::DroneType::Shield && superShieldMax_ < 2) superShieldMax_ = 2;
+        if (d.bp->kind == data::DroneType::Shield && superShieldMax_ < kSuperShield) superShieldMax_ = kSuperShield;
     }
     return true;
 }
@@ -1199,6 +1198,7 @@ bool Ship::droneArrive(DroneState& d, float dt) {
 
 void Ship::tickInternalDrones(float dt) {
     for (DroneState& d : drones_) {
+        if (d.bp->kind == data::DroneType::Shield && !d.powered) d.timer = 0;  // wiki: depowering resets it
         if (!d.deployed || !d.powered) continue;
         const SystemState* ds = system(data::SYS_DRONES);
         if (ds && ds->hacked > 0) continue;
@@ -1249,14 +1249,22 @@ void Ship::tickInternalDrones(float dt) {
                 if (d.room >= 0 && droneArrive(d, dt)) damageCrewInRoom(d.room, kCrewDps * 1.5f * dt, true);
                 break;
             }
-            case data::DroneType::Shield:
-                if (superShield_ >= superShieldMax_) break;
+            case data::DroneType::Shield: {
+                // Shield Overcharger: +1 super shield point, slower the more are up (wiki "Drone
+                // Control": 8/10/13/16/20 s at 0..4 points; the blueprint's cooldown is not used).
+                static constexpr float kOvercharge[5] = {8, 10, 13, 16, 20};
+                if (superShieldMax_ < kSuperShield) superShieldMax_ = kSuperShield;
+                if (superShield_ >= superShieldMax_) {
+                    d.timer = 0;
+                    break;
+                }
                 d.timer += dt;
-                if (d.timer >= (d.bp->cooldown > 1 ? d.bp->cooldown : 15.0f)) {
+                if (d.timer >= kOvercharge[superShield_ < 4 ? superShield_ : 4]) {
                     d.timer = 0;
                     ++superShield_;
                 }
                 break;
+            }
             default: break;  // space drones: Battle
         }
     }
@@ -1654,6 +1662,13 @@ bool Ship::augRoll(const char* n, float fallback) {
     return p > 0 && rng_.below(1000) < uint32_t(p * 1000.0f);
 }
 
+bool Ship::superShieldResistsIon() {
+    int copies = 0;
+    for (const std::string& a : augments_) copies += a == "ION_ARMOR";
+    const float p = float(copies) * augValue("ION_ARMOR", 0.5f);
+    return p > 0 && rng_.below(1000) < uint32_t(p * 1000.0f);
+}
+
 float Ship::augValue(const char* n, float fallback) const {
     if (!hasAugment(n)) return 0;
     const data::ItemInfo* a = bps_ ? bps_->augment(n) : nullptr;
@@ -1758,6 +1773,8 @@ void Ship::tickClones(float dt) {
 
 void Ship::onJump() {
     for (Crew& c : crew_) c.lockdownCd = 0;  // wiki: recharged by a jump (not for crew in the clone bay)
+    // Zoltan Shield: fully recharged by a jump; overcharger points without the augment are lost.
+    superShield_ = superShieldMax_ = hasAugment("ENERGY_SHIELD") ? kSuperShield : 0;
     // Drones don't survive a jump: powered ones relaunch at the next fight for a new part
     // (Battle::start). Drone Recovery Arm: the parts of retrieved drones come back.
     const bool recover = hasAugment("DRONE_RECOVERY");
@@ -1857,7 +1874,8 @@ void Ship::resetForCombat() {
     // Drop hostile crew and dead bodies.
     for (int i = int(crew_.size()) - 1; i >= 0; --i)
         if (!crew_[size_t(i)].alive || hostile(crew_[size_t(i)])) crew_.erase(crew_.begin() + i);
-    if (hasAugment("ENERGY_SHIELD")) superShield_ = superShieldMax_ = 5;  // also when gained mid-run
+    // Augment gained since the last jump: full from this fight on (jumps recharge it, onJump).
+    if (hasAugment("ENERGY_SHIELD") && superShieldMax_ < kSuperShield) superShield_ = superShieldMax_ = kSuperShield;
     if (hasAugment("WEAPON_PREIGNITE"))  // Weapon Pre-Igniter: powered weapons start the fight charged
         for (WeaponState& w : weapons_) {
             if (!w.powered) continue;

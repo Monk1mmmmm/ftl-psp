@@ -2,6 +2,13 @@
 
 Newest first. Each item: commit, what to check. Copy `build/psp/EBOOT.PBP` (and `out/FTLPSP.PAK` when noted).
 
+## Zoltan shield rules — copy EBOOT.PBP (untested on hardware)
+
+- A beam that breaks the green shield keeps cutting the ship behind it. Anti-bio / fire beams take 2 points.
+- The shield is full again after every jump (not at a second fight without a jump).
+- Shield Overcharger: first point after 8 s, later ones slower, up to 5.
+- Pulsar takes 3-4 green points at once. Solar flares: 1-2 fires with shields up, 3-6 without.
+
 ## Wiki corrections: Zoltan shield, hacking, medbay, internal drones — copy EBOOT.PBP (untested on hardware)
 
 - Enemy Zoltan shield: beams and ion weapons take off twice as much; fire / lockdown / heal bombs

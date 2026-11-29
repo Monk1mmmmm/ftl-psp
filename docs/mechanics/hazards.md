@@ -30,8 +30,8 @@ crystal 125 hp, move ×0.8, suffocation damage ×0.5 (verified: wiki "Crystal");
 | Hazard | Effect |
 |---|---|
 | asteroid | every 4–8 s a 1-damage rock at a random room (65 % the player); shields/evasion apply |
-| sun | every 25–31 s fires break out in 1–2 random rooms on both ships |
-| pulsar | every 18–22 s: Zoltan shield −1, else one shield layer popped + shield ion, else 2 ion on a random system (both ships) |
+| sun | every 25–31 s fires break out on both ships: 1–2 fires with a shield up (regular layer or Zoltan, no extra for both), 3–6 without (wiki "Environmental Hazards", "Zoltan Shield"; count not UNVERIFIED). The wiki's flare hull / system damage is not modelled |
+| pulsar | every 18–22 s (both ships): a Zoltan shield with ≥ 1 point takes the whole pulse, −3 or −4 points (Reverse Ion Field may resist), except on ships without a Shields system (game bug) (wiki "Zoltan Shield"); else one shield layer popped + shield ion, else 2 ion on a random system |
 | storm | ion storm: reactor output halved for both ships during the fight |
 | PDS | anti-ship battery: every 9–12 s a 2-damage shot (fire/breach 20 %) at `target` (default player) |
 | nebula | no periodic effect; sensors blind (docs/mechanics/sensors.md), jumping into one slows the Rebel fleet (docs/mechanics/events.md) |
