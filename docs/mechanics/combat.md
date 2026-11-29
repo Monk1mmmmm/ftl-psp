@@ -39,7 +39,7 @@ ones). Weapons the player turned off stay off. UNVERIFIED.
 
 | Rule | Value |
 |---|---|
-| Shield layers | `power / 2`; recharge 2 s per layer, ×(1 + 0.166 per layer above 2) for 3+ layer systems (wiki "Shields": 2 / 1.72 / 1.5 / 1.33 s; formula from the Multiverse wiki), manned ×1.1. The odd spare bar is only a damage buffer |
+| Shield layers | `power / 2`; recharge 2 s per layer, ×(1 + 0.166 per layer above 2) for 3+ layer systems (wiki "Shields": 2 / 1.72 / 1.5 / 1.33 s; formula from the Multiverse wiki), manned ×1.1. Power goes on and off in pairs (no 1 or 3 bars); an odd usable bar after damage or ion stays unpowered and only buffers damage | user-reported original behaviour
 | Evasion | engines power → 0,5,10,15,20,25,28,31,35 %; +5 manned pilot, +5 manned engines; unmanned pilot: level 1 = 0, level 2 = 50 %, level 3 = 80 % (autopilot); 0 if engines/pilot unpowered or hacked; cloak +60 |
 | Crewless (AUTO) ships count all stations as manned |
 | Zoltan shield (`ENERGY_SHIELD` aug) | 5 layers (wiki "Zoltan Shield") at fight start (also when the augment was gained mid-run: from the next fight), no regen (UNVERIFIED); hit cost: next row; absorbs whole beams, hack/boarding drones, blocks teleporting (Zoltan Shield Bypass: crew teleport and bombs go through) |

@@ -57,7 +57,7 @@ void testSim() {
         s.init(bp, L);
         SCHECK(s.reactorFree() == 8 - 2 - 2);
         SCHECK(s.powerDown(data::SYS_SHIELDS));
-        SCHECK(s.system(data::SYS_SHIELDS)->power == 1);
+        SCHECK(s.system(data::SYS_SHIELDS)->power == 0);  // shields step in pairs
         SCHECK(s.powerUp(data::SYS_SHIELDS));
         SCHECK(!s.powerUp(data::SYS_SHIELDS));  // at capacity
     }

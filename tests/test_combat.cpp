@@ -694,6 +694,25 @@ void testCombat() {
         const int slow = firstFix(false), fast = firstFix(true);
         CCHECK(slow > 30 && slow < 600 && fast < slow);
     }
+    {  // shields power in pairs: never odd, damage to an odd usable drops the spare bar
+        Fight f;
+        f.init(0);
+        game::SystemState* sh = f.a.systemMut(data::SYS_SHIELDS);
+        while (f.a.powerDown(data::SYS_SHIELDS)) {}
+        CCHECK(sh->power == 0);
+        f.a.powerUp(data::SYS_SHIELDS);
+        CCHECK(sh->power == 2 || sh->power == 0);
+        while (f.a.powerUp(data::SYS_SHIELDS)) {}
+        CCHECK(sh->power % 2 == 0);
+        const int full = sh->power;
+        if (full >= 2) {
+            f.a.damageSystemInRoom(sh->room, 1);
+            f.a.tick(1.0f / 60);
+            CCHECK(sh->power % 2 == 0 && sh->power <= full);
+            f.a.powerDown(data::SYS_SHIELDS);
+            CCHECK(sh->power % 2 == 0);
+        }
+    }
     {  // battle AI vs AI is deterministic and ends
         static data::WeaponBlueprint laser = weapon(data::WeaponType::Laser, 1, 4);
         static data::WeaponBlueprint missile = weapon(data::WeaponType::Missile, 2, 8);

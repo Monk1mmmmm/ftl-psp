@@ -57,6 +57,10 @@ constexpr float kSabotage = 0.12f;            // system bars/s per intruder with
 constexpr float kDefaultStun = 3.0f;
 constexpr float kCloakPerLevel = 5.0f;        // s of cloak per cloaking level
 constexpr float kBatteryTime = 30.0f;
+// Shields take power in pairs (one layer = 2 bars); an odd bar can't be powered.
+inline int powerStep(const SystemState& s) { return s.id == data::SYS_SHIELDS ? 2 : 1; }
+inline int evenFloor(const SystemState& s, int p) { return powerStep(s) == 2 ? p & ~1 : p; }
+
 constexpr float kShieldDrainHacked = 2.0f;    // s per layer lost while shields are hacked (wiki "Hacking")
 constexpr float kHullRepairInterval = 3.0f;   // hull repair drone
 constexpr int kHullRepairMax = 5;
@@ -209,7 +213,7 @@ bool Ship::init(const data::ShipBlueprint& bp, const data::ShipLayout& layout, c
             continue;
         }
         if (s.id == data::SYS_WEAPONS || s.id == data::SYS_DRONES) continue;
-        int p = s.capacity < free ? s.capacity : free;
+        int p = evenFloor(s, s.capacity < free ? s.capacity : free);
         s.power = s.want = p;
         free -= p;
     }
@@ -613,8 +617,13 @@ bool Ship::powerUp(data::SystemId id) {
     for (SystemState& s : systems_) {
         if (s.id != id || s.subsystem) continue;
         if (reactorFree() <= 0) return false;
-        if (s.power >= s.usable()) continue;  // full: next system of the same kind (artillery)
-        ++s.power;
+        const int step = powerStep(s);
+        if (s.power + step > s.usable()) continue;  // full: next system of the same kind (artillery)
+        s.power += step;
+        if (reactorFree() < 0) {
+            s.power -= step;
+            return false;
+        }
         s.want = s.power;
         return true;
     }
@@ -634,7 +643,7 @@ bool Ship::powerDown(data::SystemId id) {
     }
     for (SystemState& s : systems_) {
         if (s.id != id || s.subsystem || s.power <= 0) continue;
-        --s.power;
+        s.power = evenFloor(s, s.power - powerStep(s) < 0 ? 0 : s.power - powerStep(s));
         s.want = s.power;
         return true;
     }
@@ -808,7 +817,15 @@ void Ship::tickSystemsState(float dt) {
     // Restore requested power after damage / ion if the reactor allows.
     for (SystemState& s : systems_) {
         if (s.subsystem || s.id == data::SYS_WEAPONS || s.id == data::SYS_DRONES) continue;
-        while (s.power < s.want && s.power < s.usable() && reactorFree() > 0) ++s.power;
+        s.power = evenFloor(s, s.power);  // damage / ion / limits can leave shields odd
+        const int step = powerStep(s);
+        while (s.power + step <= s.want && s.power + step <= s.usable()) {
+            s.power += step;
+            if (reactorFree() < 0) {  // Zoltan bars count, so test the real cost
+                s.power -= step;
+                break;
+            }
+        }
     }
 }
 
@@ -2023,7 +2040,7 @@ bool Ship::loadState(core::SaveReader& r, const data::Blueprints& bps) {
             continue;
         }
         int want = s.want < s.usable() ? s.want : s.usable();
-        int p = want < reactorFree() ? want : reactorFree();
+        int p = evenFloor(s, want < reactorFree() ? want : reactorFree());
         s.power = p > 0 ? p : 0;
     }
     for (size_t i = 0; i < weapons_.size(); ++i)
