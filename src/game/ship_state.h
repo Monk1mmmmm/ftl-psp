@@ -252,7 +252,11 @@ public:
     bool removeWeapon(int i);
     bool removeDrone(int i);
     int addCrewMember(const std::string& race);       // native crew on a free tile, -1 if none
-    void killRandomCrew();
+    void killRandomCrew() { killCrew(""); }
+    // Kills one of this side's living crew of `race` ("" = any). False if there is none.
+    bool killCrew(const std::string& race);
+    // One of this side's crew turns hostile where they stand (event "traitor"). False if none.
+    bool turnTraitor();
     void addMissiles(int n) { missiles_ = missiles_ + n < 0 ? 0 : missiles_ + n; }
     void addDroneParts(int n) { droneParts_ = droneParts_ + n < 0 ? 0 : droneParts_ + n; }
     int weaponSlots() const { return weaponSlots_; }

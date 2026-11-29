@@ -50,6 +50,7 @@ struct ChoiceDef {
     EventRef event;
     std::string req;  // system / race / blueprint / list name
     int lvl = 0, maxLvl = 0;
+    int maxGroup = -1;  // max_group: of the choices sharing a group only the first valid one shows
     bool hidden = false, blue = true;
 };
 
@@ -62,12 +63,19 @@ struct EventDef {
     bool shipHostile = false;
     std::vector<ChoiceDef> choices;
     std::vector<ItemMod> items;
-    std::string rewardLevel, rewardType;  // <autoReward level>type</autoReward>
+    bool itemsSteal = false;     // <item_modify steal="true">: takes what you have, never refused
+    std::string rewardLevel, rewardType;  // <autoReward level>type</autoReward> (level LOW / MED / HIGH / RANDOM)
     std::vector<EventDamage> damage;
-    int crewAmount = 0;          // <crewMember amount=> (negative = lose)
+    int crewAmount = 0;          // <crewMember amount=> (-1 with class traitor: one of yours turns hostile)
     std::string crewClass;
+    std::string crewNameId;      // <crewMember id=name_X>: a named crew member (text id)
+    int crewSkills = 0;          // all_skills (kept; crew skills are not modelled yet)
     std::string weapon, drone, augment;  // given items (may be "RANDOM" or a list name)
+    std::string removeItem;      // <remove name=>: weapon / drone / augment taken away
     bool removeCrew = false;
+    std::string removeCrewClass;  // <removeCrew class=>: that race if aboard
+    bool removeCrewClone = false;  // <clone>true</clone>: a clone bay brings them back
+    TextRef removeCrewCloneText;  // shown when the clone bay does
     int boardersMin = 0, boardersMax = 0;
     std::string boardersClass;
     std::string environment;     // nebula / asteroid / sun / pulsar / storm / PDS

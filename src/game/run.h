@@ -111,6 +111,11 @@ public:
         std::string preview;  // known costs / gains of the outcome, e.g. "Fuel -2, Scrap +10~20"
         bool disabled = false;  // costs more than you have
         std::string why;        // reason when disabled
+        // The outcome is fixed when the dialog opens, as in the original: a random list's pick
+        // (-2 = not a list) and the outcome's resource amounts (its <item_modify>, in order).
+        // The preview shows those exact amounts; a choice you cannot pay for is disabled.
+        int next = -2;
+        std::vector<int> rolls;
     };
     const std::string& eventText() const { return evText_; }
     // Outcome line (rewards / losses) with {SCRAP} {FUEL} {MISSILES} {DRONES} icon tokens.
@@ -198,6 +203,8 @@ private:
     void arrive();
     void reward(const std::string& level, const std::string& type, std::string& summary);
     void giveItem(const std::string& what, char kind, std::string& summary);  // kind 'w','d','a'
+    void removeItem(const std::string& name, std::string& summary);
+    int rollItem(const data::ItemMod& m);
     bool reqMet(const data::ChoiceDef& c) const;
     void previewChoice(const data::ChoiceDef& c, ChoiceView& v) const;
     void setupEncounter(const std::string& shipName, bool hostile);
@@ -232,6 +239,7 @@ private:
     int evIdx_ = -1;
     std::string evText_, evSummary_;
     std::vector<ChoiceView> choices_;
+    std::vector<int> pendingRolls_;  // the chosen choice's rolled amounts, used by the next enterEvent
     bool pendingStore_ = false;
     bool inCombatDialog_ = false;
     // encounter

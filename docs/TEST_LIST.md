@@ -2,6 +2,32 @@
 
 Newest first. Each item: commit, what to check. Copy `build/psp/EBOOT.PBP` (and `out/FTLPSP.PAK` when noted).
 
+## Event fixes: reactor gifts, unaffordable trades — copy EBOOT.PBP (PAK unchanged)
+
+- Events that "upgrade your reactor" (helping an engineer / miners, the Rock slug, Engi virus,
+  trader exchanges) now add a reactor bar; the result line says "Reactor +1". Before, nothing
+  happened. At 25 bars nothing more is added.
+- Nebula weapons trader: "Purchase an unknown weapon for 45 scrap" is greyed out with "Not
+  enough Scrap (need 45)" when you have less. Same for every choice whose random outcome costs
+  more than you have (e.g. tavern hire, Lanius crafting).
+- Choice previews now show exact amounts ("{SCRAP}-38", not a range), and only on choices the
+  original shows them on. Choices that were previewed before but are hidden in the game files
+  now show no preview. The amount shown is the amount you get.
+- Robberies (e.g. slug tricks, "steal" events) are never greyed out: they take what you have.
+- Trader upgrade offers: only one offer per system, at the price for your current level (before,
+  several could appear at once). Such offers are listed after the plain choices, as in the game.
+- Medium-tier rewards that were spelled "MEDIUM" in the files gave low-tier amounts; fixed.
+- Crew deaths in events: with a clone bay, crew lost in events that allow cloning come back
+  (the event adds a line about it). "Remove a Lanius/Engi" events take that race.
+- "Sick crew" station: a crew member turns hostile and must be fought (before, they vanished).
+  Never your last crew member.
+- Named crew from events (Charlie, Kazaaak, Virus, the Zoltan Envoy...) keep their name.
+- Events that take an item away (the Zoltan stasis pod) now do.
+- Event damage with fire / breach now starts it in the damaged system's room (e.g. "engines
+  damaged and on fire"), not a random room.
+- Events whose follow-up only changes the rebel pursuit or a system status (no text) now apply
+  it; before, the dialog just closed.
+
 ## PSP saved data + LOAD — copy EBOOT.PBP **and FTLPSP.PAK** (rebuilt: LOAD button art)
 
 Saves now go through the PSP's own save system (they show in the XMB under Saved Data).

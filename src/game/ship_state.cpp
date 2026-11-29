@@ -1399,16 +1399,33 @@ int Ship::addCrewMember(const std::string& race) {
     return addCrew(c, layout_.roomCount ? layout_.rooms[0].id : -1);
 }
 
-void Ship::killRandomCrew() {
+bool Ship::killCrew(const std::string& race) {
     int alive[64], n = 0;
-    for (int i = 0; i < int(crew_.size()) && n < 64; ++i)
-        if (crew_[size_t(i)].alive && !hostile(crew_[size_t(i)]) && !crew_[size_t(i)].traits.drone) alive[n++] = i;
-    if (!n) return;
+    for (int i = 0; i < int(crew_.size()) && n < 64; ++i) {
+        const Crew& c = crew_[size_t(i)];
+        if (c.alive && !hostile(c) && !c.traits.drone && (race.empty() || c.race == race)) alive[n++] = i;
+    }
+    if (!n) return false;
     Crew& c = crew_[size_t(alive[rng_.below(uint32_t(n))])];
     c.hp = 0;
     c.alive = false;
     c.moving = c.working = c.manning = c.fighting = false;
     c.destX = c.destY = -9999;
+    return true;
+}
+
+bool Ship::turnTraitor() {
+    int own[64], n = 0;
+    for (int i = 0; i < int(crew_.size()) && n < 64; ++i) {
+        const Crew& c = crew_[size_t(i)];
+        if (c.alive && !hostile(c) && !c.traits.drone && !c.mind) own[n++] = i;
+    }
+    if (n < 2) return false;  // never the last crew member (that would end the run on the spot)
+    Crew& c = crew_[size_t(own[rng_.below(uint32_t(n))])];
+    c.owner = 1 - side_;
+    c.working = c.manning = false;
+    c.stationRoom = c.stationX = c.stationY = -1;
+    return true;
 }
 
 bool Ship::hasAugment(const char* n) const {

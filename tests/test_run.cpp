@@ -441,12 +441,122 @@ void testRun() {
         run.start(bps, db2, text, &ship, 1);
         RCHECK(run.choices().size() == 3);
         RCHECK(run.choices()[0].disabled && run.choices()[0].preview == "{FUEL}-20");
-        RCHECK(!run.choices()[1].disabled && run.choices()[1].preview == "{FUEL}-2~-1, {SCRAP}+10~+20");
-        int fuel0 = run.fuel;
+        // Amounts are fixed when the dialog opens: the preview shows them, choosing applies them.
+        const std::vector<int>& rl = run.choices()[1].rolls;
+        RCHECK(rl.size() == 2 && rl[0] >= -2 && rl[0] <= -1 && rl[1] >= 10 && rl[1] <= 20);
+        char want[64];
+        snprintf(want, sizeof want, "{FUEL}%+d, {SCRAP}%+d", rl.size() == 2 ? rl[0] : 0, rl.size() == 2 ? rl[1] : 0);
+        RCHECK(!run.choices()[1].disabled && run.choices()[1].preview == want);
+        const int df = rl.size() == 2 ? rl[0] : 0, ds = rl.size() == 2 ? rl[1] : 0;
+        int fuel0 = run.fuel, scrap0 = run.scrap;
         run.choose(0);  // refused
         RCHECK(run.phase() == game::Run::Phase::Event && run.fuel == fuel0 && !run.toast.empty());
         run.choose(1);
-        RCHECK(run.fuel < fuel0 && run.fuel >= fuel0 - 2);
+        RCHECK(run.fuel == fuel0 + df && run.scrap == scrap0 + ds);
+    }
+    {  // a choice leading to a random list is still refused when its outcome costs too much;
+       // <upgrade system="reactor"> adds a reactor bar
+        static data::EventDb db3;
+        const char* x =
+            "<FTL><event name=\"START_BEACON\"><text>Trader.</text>"
+            "<choice><text>Buy</text><event load=\"TRADER_LIST\"/></choice>"
+            "<choice><text>Help the engineer</text><event><text>Done.</text><upgrade amount=\"1\" system=\"reactor\"/></event></choice>"
+            "<choice><text>Leave</text><event/></choice></event>"
+            "<eventList name=\"TRADER_LIST\">"
+            "<event><text>a</text><item_modify><item type=\"scrap\" min=\"-45\" max=\"-45\"/></item_modify></event>"
+            "<event><text>b</text><item_modify><item type=\"scrap\" min=\"-45\" max=\"-45\"/></item_modify></event>"
+            "</eventList>"
+            "<sectorDescription name=\"CIVILIAN_SECTOR\"><startEvent>START_BEACON</startEvent></sectorDescription></FTL>";
+        core::XmlDoc doc;
+        size_t n = strlen(x);
+        char* buf = static_cast<char*>(malloc(n));
+        memcpy(buf, x, n);
+        doc.parse(buf, n);
+        db3.addDocument(doc.ftl());
+        db3.link();
+        static data::Blueprints bps;
+        data::ShipBlueprint bp;
+        data::ShipLayout L;
+        makeShip(bp, L);
+        game::Ship ship;
+        ship.init(bp, L);
+        game::Run run;
+        run.start(bps, db3, text, &ship, 3);  // Normal: 10 scrap
+        RCHECK(run.choices().size() == 3);
+        const int scrap0 = run.scrap;
+        RCHECK(scrap0 < 45);
+        // Not hidden: the rolled list outcome's cost is shown (as the original does).
+        RCHECK(run.choices()[0].disabled && run.choices()[0].preview == "{SCRAP}-45");
+        run.choose(0);  // refused
+        RCHECK(run.phase() == game::Run::Phase::Event && run.scrap == scrap0);
+        const int r0 = ship.reactorBase();
+        run.choose(1);
+        RCHECK(ship.reactorBase() == r0 + 1);
+        RCHECK(run.eventSummary().find("Reactor +1") != std::string::npos);
+    }
+    {  // event effects audit: hidden previews, max_group, steal, removeCrew, traitor, remove,
+       // autoReward MEDIUM, effects-only follow-ups
+        static data::EventDb db4;
+        const char* x =
+            "<FTL><event name=\"START_BEACON\"><text>Start.</text>"
+            "<choice hidden=\"true\"><text>Hidden</text><event><text>h</text><item_modify><item type=\"scrap\" min=\"-5\" max=\"-5\"/></item_modify></event></choice>"
+            "<choice req=\"shields\" max_lvl=\"1\" max_group=\"0\"><text>LowShield</text><event><text>l</text></event></choice>"
+            "<choice req=\"shields\" max_lvl=\"5\" max_group=\"0\"><text>AnyShield</text><event><text>a</text></event></choice>"
+            "<choice req=\"shields\" max_lvl=\"8\" max_group=\"0\"><text>AlsoShield</text><event><text>b</text></event></choice>"
+            "<choice><text>Rob</text><event><text>Robbed.</text>"
+            "<item_modify steal=\"true\"><item type=\"scrap\" min=\"-45\" max=\"-45\"/></item_modify>"
+            "<choice><text>On</text><event load=\"STEP2\"/></choice></event></choice></event>"
+            "<event name=\"STEP2\"><text>Two.</text><removeCrew class=\"engi\"><clone>true</clone><text>Cloned!</text></removeCrew>"
+            "<choice><text>On</text><event load=\"STEP3\"/></choice></event>"
+            "<event name=\"STEP3\"><text>Three.</text><crewMember amount=\"-1\" class=\"traitor\"/>"
+            "<choice><text>On</text><event load=\"STEP4\"/></choice></event>"
+            "<event name=\"STEP4\"><text>Four.</text><remove name=\"TEST_AUG\"/><autoReward level=\"MEDIUM\">scrap_only</autoReward>"
+            "<status type=\"limit\" target=\"player\" system=\"engine\" amount=\"1\"/>"
+            "<choice><text>On</text><event><modifyPursuit amount=\"2\"/></event></choice></event>"
+            "<sectorDescription name=\"CIVILIAN_SECTOR\"><startEvent>START_BEACON</startEvent></sectorDescription></FTL>";
+        core::XmlDoc doc;
+        size_t n = strlen(x);
+        char* buf = static_cast<char*>(malloc(n));
+        memcpy(buf, x, n);
+        doc.parse(buf, n);
+        db4.addDocument(doc.ftl());
+        db4.link();
+        const data::EventDef& s4 = db4.event(db4.find("STEP4").index);
+        RCHECK(s4.rewardLevel == "MED" && s4.status.size() == 1 && s4.status[0].system == "engines");
+        static data::Blueprints bps;
+        data::ShipBlueprint bp;
+        data::ShipLayout L;
+        makeShip(bp, L);
+        game::Ship ship;
+        ship.init(bp, L);
+        ship.addCrewMember("engi");
+        ship.addCrewMember("engi");
+        ship.augments().push_back("TEST_AUG");
+        game::Run run;
+        run.start(bps, db4, text, &ship, 9);  // Normal: 10 scrap; shields at level 2
+        auto living = [&](const char* race) {
+            int k = 0;
+            for (int i = 0; i < ship.crewCount(); ++i)
+                k += ship.crew(i).alive && !ship.hostile(ship.crew(i)) && (!race || ship.crew(i).race == race);
+            return k;
+        };
+        const auto& ch = run.choices();
+        // Ungrouped first; of group 0 only the first valid (AnyShield: shields 2 > max_lvl 1).
+        RCHECK(ch.size() == 3 && ch[0].text == "Hidden" && ch[1].text == "Rob" && ch[2].text == "AnyShield");
+        RCHECK(ch.size() == 3 && ch[0].preview.empty() && !ch[0].disabled);  // hidden: no preview
+        RCHECK(ch.size() == 3 && !ch[1].disabled);                          // steal: never refused
+        run.choose(1);
+        RCHECK(run.scrap == 0 && run.eventSummary().find("{SCRAP}-10") != std::string::npos);
+        const int crew0 = living(nullptr);
+        run.choose(0);  // STEP2: an engi dies (no clone bay)
+        RCHECK(living("engi") == 1 && living(nullptr) == crew0 - 1 && run.eventText() == "Two.");
+        run.choose(0);  // STEP3: a traitor
+        RCHECK(living(nullptr) == crew0 - 2 && run.eventSummary().find("hostile") != std::string::npos);
+        run.choose(0);  // STEP4: the augment is taken, medium scrap reward
+        RCHECK(ship.augments().empty() && run.scrap >= 12 && run.scrap <= 19);
+        const float fx = run.fleetX();
+        run.choose(0);  // a text-less follow-up: pursuit applied, dialog closed
+        RCHECK(run.fleetX() > fx && run.phase() != game::Run::Phase::Event);
     }
     {  // crew names from names.xml (English lists only)
         static data::NameDb names;

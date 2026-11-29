@@ -1,5 +1,6 @@
 #include "data/events.h"
 
+#include <ctype.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -71,11 +72,13 @@ int EventDb::parseEvent(const core::XmlNode* n) {
             ch.req = str(c->attr("req"));
             ch.lvl = c->attrInt("lvl");
             ch.maxLvl = c->attrInt("max_lvl");
-            ch.hidden = c->attrBool("hidden");
+            ch.maxGroup = c->attr("max_group") ? c->attrInt("max_group") : -1;
+            ch.hidden = c->attrBool("hidden");  // (one event spells it "hiiden"; the game ignores that too)
             const char* blue = c->attr("blue");
             ch.blue = !(blue && strcmp(blue, "false") == 0);
             e.choices.push_back(ch);
         } else if (is(c, "item_modify")) {
+            e.itemsSteal = c->attrBool("steal");
             for (const core::XmlNode* it = c->first("item"); it; it = it->nextNamed("item")) {
                 ItemMod m;
                 m.type = str(it->attr("type"));
@@ -85,7 +88,10 @@ int EventDb::parseEvent(const core::XmlNode* n) {
                 e.items.push_back(m);
             }
         } else if (is(c, "autoReward")) {
+            // Levels in the files: LOW / MED / HIGH / RANDOM, also "low" and "MEDIUM".
             e.rewardLevel = str(c->attr("level"));
+            for (char& ch : e.rewardLevel) ch = char(toupper(ch));
+            if (e.rewardLevel == "MEDIUM") e.rewardLevel = "MED";
             e.rewardType = str(c->text);
         } else if (is(c, "damage")) {
             EventDamage d;
@@ -96,10 +102,19 @@ int EventDb::parseEvent(const core::XmlNode* n) {
         } else if (is(c, "crewMember")) {
             e.crewAmount = c->attrInt("amount", 1);
             e.crewClass = str(c->attr("class"));
+            e.crewNameId = str(c->attr("id"));
+            e.crewSkills = c->attrInt("all_skills");
         } else if (is(c, "weapon")) e.weapon = str(c->attr("name"));
         else if (is(c, "drone")) e.drone = str(c->attr("name"));
         else if (is(c, "augment")) e.augment = str(c->attr("name"));
-        else if (is(c, "removeCrew")) e.removeCrew = true;
+        else if (is(c, "remove")) e.removeItem = str(c->attr("name"));
+        else if (is(c, "removeCrew")) {
+            e.removeCrew = true;
+            e.removeCrewClass = str(c->attr("class"));
+            const char* cl = c->childText("clone");
+            e.removeCrewClone = cl && strstr(cl, "true");
+            e.removeCrewCloneText = parseText(c->first("text"));
+        }
         else if (is(c, "boarders")) {
             e.boardersMin = c->attrInt("min");
             e.boardersMax = c->attrInt("max", e.boardersMin);
@@ -118,6 +133,7 @@ int EventDb::parseEvent(const core::XmlNode* n) {
             s.type = str(c->attr("type"));
             s.target = str(c->attr("target"));
             s.system = str(c->attr("system"));
+            if (s.system == "engine") s.system = "engines";  // one event's spelling
             s.amount = c->attrInt("amount");
             e.status.push_back(s);
         } else if (is(c, "quest")) e.quest = str(c->attr("event"));

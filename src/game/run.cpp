@@ -834,6 +834,33 @@ void Run::setupEncounter(const std::string& shipName, bool hostile) {
         escapeAt_ = rng_.range(encounter_->escapeMin, encounter_->escapeMax);
 }
 
+int Run::rollItem(const data::ItemMod& m) {
+    return rng_.range(m.min, m.max >= m.min ? m.max : m.min);
+}
+
+// <remove name=X>: X's weapon / drone / augment / cargo copy leaves the ship.
+void Run::removeItem(const std::string& name, std::string& summary) {
+    bool gone = false;
+    for (int i = 0; i < int(player_->weapons().size()) && !gone; ++i)
+        if (player_->weapons()[size_t(i)].bp->name == name) gone = player_->removeWeapon(i);
+    for (int i = 0; i < int(player_->drones().size()) && !gone; ++i)
+        if (player_->drones()[size_t(i)].bp->name == name) gone = player_->removeDrone(i);
+    std::vector<std::string>& aug = player_->augments();
+    for (size_t i = 0; i < aug.size() && !gone; ++i)
+        if (aug[i] == name) {
+            aug.erase(aug.begin() + long(i));
+            gone = true;
+        }
+    for (size_t i = 0; i < cargo.size() && !gone; ++i)
+        if (cargo[i] == name) {
+            cargo.erase(cargo.begin() + long(i));
+            gone = true;
+        }
+    if (!gone) return;
+    shipChanged = true;
+    summary += "  Lost: " + itemTitle(name);
+}
+
 void Run::giveItem(const std::string& what, char kind, std::string& summary) {
     std::string name = what;
     if (name.empty()) return;
@@ -949,15 +976,35 @@ void Run::enterEvent(int idx) {
     if (!e.unlockShip.empty()) questUnlocks.push_back(atoi(e.unlockShip.c_str()));
     std::string summary;
     char buf[96];
-    for (const data::ItemMod& m : e.items) {
-        int v = rng_.range(m.min, m.max >= m.min ? m.max : m.min);
-        if (m.type == "fuel") fuel = fuel + v < 0 ? 0 : fuel + v;
-        else if (m.type == "scrap") scrap = scrap + v < 0 ? 0 : scrap + v;
-        else if (m.type == "missiles") player_->addMissiles(v);
-        else if (m.type == "drones") player_->addDroneParts(v);
-        else continue;
+    // Amounts rolled when the choice leading here was offered (shown in its preview), else now.
+    const std::vector<int> rolls = std::move(pendingRolls_);
+    pendingRolls_.clear();
+    const bool preRolled = rolls.size() == e.items.size();
+    for (size_t k = 0; k < e.items.size(); ++k) {
+        const data::ItemMod& m = e.items[k];
+        // A cost larger than what you have only happens with steal="true": it takes what is there.
+        int v = preRolled ? rolls[k] : rollItem(m);
+        int before = 0, after = 0;  // the change actually made (a steal takes at most what you have)
+        if (m.type == "fuel") {
+            before = fuel;
+            fuel = after = fuel + v < 0 ? 0 : fuel + v;
+        } else if (m.type == "scrap") {
+            before = scrap;
+            scrap = after = scrap + v < 0 ? 0 : scrap + v;
+        } else if (m.type == "missiles") {
+            before = player_->missiles();
+            player_->addMissiles(v);
+            after = player_->missiles();
+        } else if (m.type == "drones") {
+            before = player_->droneParts();
+            player_->addDroneParts(v);
+            after = player_->droneParts();
+        } else {
+            continue;
+        }
+        if (after == before) continue;
         snprintf(buf, sizeof buf, "  %s%+d", m.type == "drones" ? "{DRONES}" : m.type == "fuel" ? "{FUEL}"
-                                              : m.type == "scrap" ? "{SCRAP}" : "{MISSILES}", v);
+                                              : m.type == "scrap" ? "{SCRAP}" : "{MISSILES}", after - before);
         summary += buf;
     }
     if (!e.rewardType.empty()) reward(e.rewardLevel, e.rewardType, summary);
@@ -968,29 +1015,57 @@ void Run::enterEvent(int idx) {
             snprintf(buf, sizeof buf, "  Hull %+d", -d.amount);
             summary += buf;
         }
-        if (d.system == "random" && d.amount > 0) player_->damageSystemInRoom(player_->randomSystemRoom(), d.amount);
-        else if (!d.system.empty() && d.system != "room" && d.amount > 0) {
-            data::SystemId sid = data::systemFromName(d.system.c_str());
-            if (const SystemState* s = player_->system(sid)) player_->damageSystemInRoom(s->room, d.amount);
+        // system: random = a random system's room, room = a random room, else that system's room.
+        // The system there takes the damage too, and fire / breach start in that same room.
+        int room = -1;
+        if (d.system == "random") room = player_->randomSystemRoom();
+        else if (d.system == "room") room = player_->randomRoom();
+        else if (!d.system.empty()) {
+            if (const SystemState* s = player_->system(data::systemFromName(d.system.c_str()))) room = s->room;
         }
-        if (d.effect == "fire" || (d.effect == "random" && rng_.below(2))) player_->startFire(player_->randomRoom());
-        else if (d.effect == "breach" || d.effect == "random") player_->breachRoom(player_->randomRoom());
+        if (room >= 0 && d.amount > 0) player_->damageSystemInRoom(room, d.amount);
+        const int at = room >= 0 ? room : player_->randomRoom();
+        bool fire = d.effect == "fire" || d.effect == "all", breach = d.effect == "breach" || d.effect == "all";
+        if (d.effect == "random") (rng_.below(2) ? fire : breach) = true;
+        if (fire) player_->startFire(at);
+        if (breach) player_->breachRoom(at);
     }
     if (e.crewAmount > 0) {
         for (int i = 0; i < e.crewAmount; ++i) {
             std::string race = e.crewClass.empty() || e.crewClass == "random" || e.crewClass == "traitor"
                                    ? std::string(kRaces[rng_.below(7)]) : e.crewClass;
-            if (player_->addCrewMember(race) >= 0) {
-                snprintf(buf, sizeof buf, "  New crew: %s", race.c_str());
-                summary += buf;
+            if (race == "ghost") race = "human";  // no ghost art in the game files (UNVERIFIED look)
+            const int idx = player_->addCrewMember(race);
+            if (idx < 0) continue;
+            // Named crew (Charlie, Kazaaak, ...). Their all_skills bonus waits for crew skills.
+            if (!e.crewNameId.empty() && text_->has(e.crewNameId.c_str()))
+                player_->crewMut(idx).name = text_->get(e.crewNameId.c_str());
+            const std::string& nm = player_->crew(idx).name;
+            snprintf(buf, sizeof buf, "  New crew: %s", nm.empty() ? race.c_str() : nm.c_str());
+            summary += buf;
+            shipChanged = true;
+        }
+    }
+    if (e.crewAmount < 0) {
+        // Only class="traitor" in the game: one of your crew turns on you (fight them aboard).
+        for (int i = 0; i < -e.crewAmount; ++i) {
+            if (e.crewClass == "traitor" ? player_->turnTraitor() : player_->killCrew("")) {
+                summary += e.crewClass == "traitor" ? "  A crew member turned hostile!" : "  A crew member was lost";
                 shipChanged = true;
             }
         }
     }
-    if (e.removeCrew || e.crewAmount < 0) {
-        player_->killRandomCrew();
-        summary += "  A crew member was lost";
+    if (e.removeCrew) {
+        // With <clone>true</clone> a clone bay brings them back: the event's clone text is added.
+        if (e.removeCrewClone && player_->system(data::SYS_CLONEBAY)) {
+            const std::string t = ev_->text(e.removeCrewCloneText, *text_, rng_);
+            if (!t.empty()) evText_ += "\n\n" + t;
+        } else if (player_->killCrew(e.removeCrewClass) || (!e.removeCrewClass.empty() && player_->killCrew(""))) {
+            summary += "  A crew member was lost";
+            shipChanged = true;
+        }
     }
+    if (!e.removeItem.empty()) removeItem(e.removeItem, summary);
     if (!e.weapon.empty()) giveItem(e.weapon, 'w', summary);
     if (!e.drone.empty()) giveItem(e.drone, 'd', summary);
     if (!e.augment.empty()) giveItem(e.augment, 'a', summary);
@@ -999,16 +1074,28 @@ void Run::enterEvent(int idx) {
         summary += "  Hull fully repaired";
     }
     if (e.upgradeAmount > 0 && !e.upgradeSystem.empty()) {
-        data::SystemId sid = data::systemFromName(e.upgradeSystem.c_str());
-        for (int i = 0; i < e.upgradeAmount; ++i) player_->upgradeSystem(sid);
-        snprintf(buf, sizeof buf, "  %s upgraded", e.upgradeSystem.c_str());
-        summary += buf;
+        // "reactor" is not a system: it raises the reactor's power bars (cap 25, as on the ship screen).
+        int done = 0;
+        if (e.upgradeSystem == "reactor") {
+            for (int i = 0; i < e.upgradeAmount && player_->reactorBase() < 25; ++i, ++done) player_->upgradeReactor(1);
+        } else {
+            data::SystemId sid = data::systemFromName(e.upgradeSystem.c_str());
+            for (int i = 0; i < e.upgradeAmount; ++i) done += player_->upgradeSystem(sid) ? 1 : 0;
+        }
+        if (done > 0) {
+            std::string nm = e.upgradeSystem;
+            nm[0] = char(toupper(nm[0]));
+            snprintf(buf, sizeof buf, "  %s +%d", nm.c_str(), done);
+            summary += buf;
+            shipChanged = true;  // power bars / HUD relayout
+        }
     }
     if (e.boardersMax > 0) {
         int nb = rng_.range(e.boardersMin, e.boardersMax);
         for (int i = 0; i < nb; ++i) {
             Crew c;
             c.race = e.boardersClass.empty() || e.boardersClass == "random" ? std::string(kRaces[rng_.below(7)]) : e.boardersClass;
+            if (c.race == "ghost") c.race = "human";  // no ghost art in the game files
             c.traits = raceTraits(c.race);
             c.hp = c.traits.maxHp;
             c.owner = 1;
@@ -1062,14 +1149,33 @@ void Run::enterEvent(int idx) {
         else hostile_ = e.shipHostile;
     }
     if (!summary.empty()) evSummary_ = summary.substr(2);
-    for (int i = 0; i < int(e.choices.size()); ++i) {
+    // Choices with a max_group come after the others (as in the original); of each group only
+    // the first one whose requirement is met is offered.
+    std::vector<int> order, groups;
+    for (int pass = 0; pass < 2; ++pass)
+        for (int i = 0; i < int(e.choices.size()); ++i)
+            if ((e.choices[size_t(i)].maxGroup >= 0) == (pass == 1)) order.push_back(i);
+    for (int i : order) {
         const data::ChoiceDef& c = e.choices[size_t(i)];
         if (!reqMet(c)) continue;
+        if (c.maxGroup >= 0) {
+            bool seen = false;
+            for (int g : groups) seen |= g == c.maxGroup;
+            if (seen) continue;
+            groups.push_back(c.maxGroup);
+        }
         ChoiceView v;
         v.text = ev_->text(c.text, *text_, rng_);
         if (v.text.empty()) v.text = "Continue.";
         v.choice = i;
         v.blue = !c.req.empty() && c.blue;
+        // Fix the outcome now: the list pick and its resource amounts.
+        data::EventRef r = c.event;
+        if (r.kind == data::EventRef::Named) r = ev_->find(r.name.c_str());
+        if (r.kind == data::EventRef::List) v.next = ev_->resolve(r, rng_);
+        const int out = r.kind == data::EventRef::Event ? r.index : v.next;
+        if (out >= 0)
+            for (const data::ItemMod& m : ev_->event(out).items) v.rolls.push_back(rollItem(m));
         previewChoice(c, v);
         choices_.push_back(v);
     }
@@ -1109,36 +1215,39 @@ void Run::applyEnemyStatus(Ship& enemy) const {
     }
 }
 
-// Shows what a choice is known to cost / give: only for outcomes that are a single event
-// (random event lists stay a surprise, like the original).
+// What a choice's (already fixed) outcome costs / gives, shown like the original only for
+// choices that are not hidden="true". Whether shown or not, a choice whose outcome costs more
+// than you have is disabled, unless the outcome steals (steal="true" takes what is there).
 void Run::previewChoice(const data::ChoiceDef& c, ChoiceView& v) const {
     data::EventRef r = c.event;
     if (r.kind == data::EventRef::Named) r = ev_->find(r.name.c_str());
-    if (r.kind != data::EventRef::Event || r.index < 0) return;
-    const data::EventDef& e = ev_->event(r.index);
+    const int idx = r.kind == data::EventRef::Event ? r.index : v.next;
+    const bool reveal = !c.hidden;
+    if (idx < 0) return;
+    const data::EventDef& e = ev_->event(idx);
     std::string p;
     char buf[48];
     auto add = [&](const char* s) {
         if (!p.empty()) p += ", ";
         p += s;
     };
-    for (const data::ItemMod& m : e.items) {
+    for (size_t k = 0; k < e.items.size(); ++k) {
+        const data::ItemMod& m = e.items[k];
         const char* nm = m.type == "fuel" ? "Fuel" : m.type == "scrap" ? "Scrap" : m.type == "missiles" ? "Missiles"
                        : m.type == "drones" ? "Drone parts" : nullptr;
         const char* tok = m.type == "fuel" ? "{FUEL}" : m.type == "scrap" ? "{SCRAP}" : m.type == "missiles" ? "{MISSILES}"
                         : "{DRONES}";
         if (!nm) continue;
-        int lo = m.min < m.max ? m.min : m.max, hi = m.min < m.max ? m.max : m.min;
-        if (lo == hi) snprintf(buf, sizeof buf, "%s%+d", tok, lo);
-        else snprintf(buf, sizeof buf, "%s%+d~%+d", tok, lo, hi);
+        const int amount = k < v.rolls.size() ? v.rolls[k] : m.min;  // fixed when the dialog opened
+        if (amount == 0) continue;
+        snprintf(buf, sizeof buf, "%s%+d", tok, amount);
         add(buf);
-        // Can't pay what you don't have: worst case of a cost must be covered.
-        if (lo < 0) {
+        if (amount < 0 && !e.itemsSteal) {  // can't pay what you don't have
             int have = m.type == "fuel" ? fuel : m.type == "scrap" ? scrap : m.type == "missiles" ? player_->missiles()
                                                                                                    : player_->droneParts();
-            if (have < -lo && !v.disabled) {
+            if (have < -amount && !v.disabled) {
                 v.disabled = true;
-                snprintf(buf, sizeof buf, "Not enough %s (need %d)", nm, -lo);
+                snprintf(buf, sizeof buf, "Not enough %s (need %d)", nm, -amount);
                 v.why = buf;
             }
         }
@@ -1158,9 +1267,16 @@ void Run::previewChoice(const data::ChoiceDef& c, ChoiceView& v) const {
     if (!e.augment.empty()) add("Augment");
     if (!e.rewardType.empty()) add(e.rewardType == "scrap_only" ? "{SCRAP}" : e.rewardType == "fuel_only" ? "{FUEL}" : "Reward");
     if (e.repair) add("Full repair");
+    if (e.upgradeAmount > 0 && !e.upgradeSystem.empty()) {
+        std::string u = e.upgradeSystem;
+        u[0] = char(toupper(u[0]));
+        snprintf(buf, sizeof buf, "%s +%d", u.c_str(), e.upgradeAmount);
+        add(buf);
+    }
+    if (!e.removeItem.empty()) add(("Lose " + itemTitle(e.removeItem)).c_str());
     if (e.store) add("Store");
     if (e.hasShip && e.shipHostile) add("Fight");
-    v.preview = p;
+    if (reveal) v.preview = p;
 }
 
 void Run::choose(int i) {
@@ -1180,20 +1296,19 @@ void Run::choose(int i) {
         endDialog();
         return;
     }
-    int next = ev_->resolve(c.event, rng_);
+    const int pre = choices_[size_t(i)].next;
+    int next = pre != -2 ? pre : ev_->resolve(c.event, rng_);
     if (next < 0) {
         endDialog();
         return;
     }
     const data::EventDef& ne = ev_->event(next);
-    // Empty follow-up event (e.g. "<event/>" = decline): just close the dialog.
-    if (ne.text.empty() && ne.choices.empty() && !ne.hasShip && ne.items.empty() && ne.rewardType.empty() &&
-        ne.damage.empty() && !ne.store && ne.crewAmount == 0 && ne.weapon.empty() && ne.drone.empty() &&
-        ne.augment.empty() && !ne.repair && ne.boardersMax == 0) {
-        endDialog();
-        return;
-    }
+    pendingRolls_ = choices_[size_t(i)].rolls;  // the amounts the preview promised
     enterEvent(next);
+    // A follow-up with nothing to read (e.g. "<event/>" = decline, or one that only sets a
+    // status / pursuit / quest) has had its effects applied: close the dialog.
+    if (ne.text.empty() && ne.choices.empty() && !ne.hasShip && !ne.store && evSummary_.empty() && evText_.empty())
+        endDialog();
 }
 
 void Run::endDialog() {
