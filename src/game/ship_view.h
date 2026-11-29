@@ -33,7 +33,11 @@ public:
     void setWeapons(const std::vector<const data::WeaponBlueprint*>& ws);
 
     // Debug/visual state until the sim drives these.
-    void setShieldAlpha(float a) { shieldAlpha_ = a; }  // 0 hidden
+    // Bubble opacity (0 hidden); super = Zoltan / energy shield up (green instead of blue).
+    void setShieldAlpha(float a, bool super = false) {
+        shieldAlpha_ = a;
+        shieldSuper_ = super;
+    }
     void tick(float dt, const Ship& ship);  // door animation follows ship state
 
     // UI hooks (selection is view state, not sim state).
@@ -113,6 +117,7 @@ private:
     std::vector<WeaponGfx> weapons_;
     std::vector<float> doorT_;     // per door, 0 closed .. 1 open (animated toward ship state)
     float shieldAlpha_ = 0.0f;
+    bool shieldSuper_ = false;
     int hoverRoom_ = -1, hoverDoor_ = -1;
     std::vector<RoomGfx> roomGfx_;  // parallel to layout_.rooms
     mutable std::vector<RaceGfx> races_;  // lazily filled; vector growth is fine, only used during draw

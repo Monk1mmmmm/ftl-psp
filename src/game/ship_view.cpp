@@ -612,8 +612,10 @@ void ShipView::draw(const View& v, gfx::QuadBatch& qb, const Ship& ship) const {
         float w = layout_.ellipseW > 0 ? 2.0f * layout_.ellipseW : float(shields_->origW);
         float h = layout_.ellipseH > 0 ? 2.0f * layout_.ellipseH : float(shields_->origH);
         int a = int(shieldAlpha_ * 255);
+        // No green bubble in the game data: tint the blue art (rgba() premultiplies by a).
+        const uint32_t tint = shieldSuper_ ? rgba(110, 255, 80, a) : uint32_t(a * 0x01010101u);
         plat::Sprite s{v.sx(cx - w * 0.5f), v.sy(cy - h * 0.5f), w * v.scale, h * v.scale, 0, 0, float(shields_->w),
-                       float(shields_->h), uint32_t(a * 0x01010101u)};
+                       float(shields_->h), tint};
         plat::drawSprites(shields_->handle, &s, 1, true);
     }
 }

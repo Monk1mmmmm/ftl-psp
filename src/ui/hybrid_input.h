@@ -43,31 +43,25 @@ public:
     float cursorX() const { return cx_; }
     float cursorY() const { return cy_; }
     int hovered() const { return hover_; }  // index into targets, -1 none
-    void setCursor(float x, float y) { cx_ = x; cy_ = y; }
+    void setCursor(float x, float y) { cx_ = x; cy_ = y; lockKind_ = TargetKind::None; lockId_ = -1; }
     void setCursorSpeed(float pxPerFrame) { speed_ = pxPerFrame; }
     // What the D-pad jumps between. L tap (press+release alone) cycles Rooms -> Doors (-> Systems if
     // enabled) and puts the cursor on the nearest target of the new kind (always on the own ship).
+    // L means own ship: releasing L after any use without R brings the cursor back to the own ship
+    // (also while aiming, where R then returns the D-pad to the enemy).
     enum class DpadMode : uint8_t { Rooms, Doors, Systems };
     // Systems mode (power-bar columns) is only in the cycle when enabled in settings.
     // Weapon targeting: D-pad jumps between enemy rooms, X on an enemy room = TargetRoom.
     void setTargeting(bool on) {
-        if (on && !targeting_) {
+        if ((on && !targeting_) || (!on && ownFocus_)) {
             lockKind_ = TargetKind::None;
             lockId_ = -1;
         }
+        if (!on) ownFocus_ = false;
         targeting_ = on;
     }
     bool targeting() const { return targeting_; }
-    // Aiming a weapon that also works on our own ship (lockdown bomb): an L tap moves the D-pad
-    // between enemy rooms (default) and own rooms.
-    void setOwnToggle(bool allowed) {
-        if (!allowed && ownFocus_) {
-            ownFocus_ = false;
-            lockKind_ = TargetKind::None;
-            lockId_ = -1;
-        }
-        ownToggle_ = allowed;
-    }
+    // While aiming: L moved the D-pad to own rooms (R moves it back to enemy rooms).
     bool ownFocus() const { return ownFocus_; }
     void setSystemsMode(bool on) {
         systemsMode_ = on;
@@ -81,6 +75,8 @@ public:
 private:
     int snap(const TargetSet& t, int dx, int dy) const;
     TargetKind dpadKind() const;
+    int current(const TargetSet& t) const;          // target the cursor is on now, -1 none
+    void focus(const TargetSet& t, TargetKind want);  // cursor to the nearest target of a kind
 
     float cx_ = plat::kScreenW / 2, cy_ = plat::kScreenH / 2;
     int hover_ = -1;
@@ -90,10 +86,11 @@ private:
     TargetKind lockKind_ = TargetKind::None;  // D-pad focus stays on this target until the nub moves
     int lockId_ = -1;
     DpadMode dpadMode_ = DpadMode::Rooms;
-    bool lDown_ = false, lChord_ = false;
+    bool lDown_ = false, lChord_ = false, lWithR_ = false;
+    bool rDown_ = false, rWithL_ = false;
     bool systemsMode_ = false;
     bool targeting_ = false;
-    bool ownToggle_ = false, ownFocus_ = false;
+    bool ownFocus_ = false;
     float speed_ = 2.5f;
     bool triArmed_ = false;  // L+R+Triangle pressed: tap = return to stations, hold = save stations
     int triHold_ = 0;

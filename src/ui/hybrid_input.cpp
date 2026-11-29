@@ -31,6 +31,34 @@ TargetKind HybridInput::dpadKind() const {
                                         : TargetKind::System;
 }
 
+int HybridInput::current(const TargetSet& t) const {
+    if (lockKind_ != TargetKind::None)
+        for (int i = 0; i < t.count; ++i)
+            if (t.items[i].kind == lockKind_ && t.items[i].id == lockId_) return i;
+    return t.hit(cx_, cy_);
+}
+
+void HybridInput::focus(const TargetSet& t, TargetKind want) {
+    int best = -1;
+    float bd = 1e18f;
+    for (int i = 0; i < t.count; ++i) {
+        const Target& g = t.items[i];
+        if (g.kind != want) continue;
+        const float vx = g.cx() - cx_, vy = g.cy() - cy_, d = vx * vx + vy * vy;
+        if (d < bd) {
+            bd = d;
+            best = i;
+        }
+    }
+    lockKind_ = TargetKind::None;
+    lockId_ = -1;
+    if (best < 0) return;
+    cx_ = t.items[best].cx();
+    cy_ = t.items[best].cy();
+    lockKind_ = want;
+    lockId_ = t.items[best].id;
+}
+
 int HybridInput::snap(const TargetSet& t, int dx, int dy) const {
     // D-pad moves between targets of ONE kind (current DpadMode) so it's predictable.
     const TargetKind want = dpadKind();
@@ -94,41 +122,52 @@ void HybridInput::update(const plat::InputState& in, const TargetSet& targets, C
     using namespace plat;
     const bool L = in.held & BTN_L, R = in.held & BTN_R;
 
-    // L tap (alone) cycles the D-pad target mode.
+    // L = own ship, R = enemy ship. Both act on release, so L+X combos still see the target that
+    // was under the cursor, and L+R (ship actions) moves nothing.
     if (in.pressed & BTN_L) {
         lDown_ = true;
-        lChord_ = false;
+        lChord_ = lWithR_ = false;
     }
+    if (in.pressed & BTN_R) {
+        rDown_ = true;
+        rWithL_ = false;
+    }
+    if (L && R) lWithR_ = rWithL_ = true;
     if (L && (in.pressed & ~BTN_L)) lChord_ = true;
     if (in.released & BTN_L) {
-        if (lDown_ && !lChord_) {
-            const bool swapShip = targeting_ && ownToggle_;
-            if (swapShip) ownFocus_ = !ownFocus_;
-            else dpadMode_ = DpadMode((int(dpadMode_) + 1) % (systemsMode_ ? 3 : 2));
-            lockKind_ = TargetKind::None;
-            lockId_ = -1;
-            // Back onto the own ship: focus the nearest target of the new kind (not while aiming
-            // at the enemy, where the D-pad stays on enemy rooms).
-            const TargetKind want = targeting_ && !swapShip ? TargetKind::None : dpadKind();
-            int best = -1;
-            float bd = 1e18f;
-            for (int i = 0; i < targets.count; ++i) {
-                const Target& g = targets.items[i];
-                if (g.kind != want) continue;
-                const float vx = g.cx() - cx_, vy = g.cy() - cy_, d = vx * vx + vy * vy;
-                if (d < bd) {
-                    bd = d;
-                    best = i;
+        if (lDown_ && !lWithR_) {
+            const int c = current(targets);
+            const TargetKind k = c >= 0 ? targets.items[c].kind : TargetKind::None;
+            const bool onOwn = k == TargetKind::Room || k == TargetKind::Crew || k == TargetKind::Door ||
+                               k == TargetKind::System;
+            if (targeting_) {  // aiming: D-pad over to own rooms
+                if (!ownFocus_) {
+                    lockKind_ = TargetKind::None;
+                    lockId_ = -1;
                 }
-            }
-            if (best >= 0) {
-                cx_ = targets.items[best].cx();
-                cy_ = targets.items[best].cy();
-                lockKind_ = want;
-                lockId_ = targets.items[best].id;
+                ownFocus_ = true;
+                if (!onOwn) focus(targets, TargetKind::Room);
+            } else if (!lChord_) {  // tap alone: next D-pad mode, nearest target of it
+                dpadMode_ = DpadMode((int(dpadMode_) + 1) % (systemsMode_ ? 3 : 2));
+                focus(targets, dpadKind());
+            } else if (!onOwn) {  // after an L combo: come home
+                focus(targets, dpadKind());
             }
         }
         lDown_ = false;
+    }
+    if (in.released & BTN_R) {
+        if (rDown_ && !rWithL_ && ownFocus_) {  // back to the enemy after L
+            const int c = current(targets);
+            ownFocus_ = false;
+            if (c >= 0 && targets.items[c].kind == TargetKind::EnemyRoom) {
+                lockKind_ = TargetKind::None;
+                lockId_ = -1;
+            } else {
+                focus(targets, TargetKind::EnemyRoom);
+            }
+        }
+        rDown_ = false;
     }
 
     // Free cursor: quadratic response.
@@ -227,6 +266,8 @@ void HybridInput::update(const plat::InputState& in, const TargetSet& targets, C
         if (in.pressed & BTN_DOWN) out.push(Cmd::TeleportSend);
         if (in.pressed & BTN_LEFT) out.push(Cmd::Hack);
         if (in.pressed & BTN_RIGHT) out.push(Cmd::MindControl);
+        // A newly started aim begins on enemy rooms.
+        if (in.pressed & (BTN_DOWN | BTN_LEFT | BTN_RIGHT)) ownFocus_ = false;
         if (in.pressed & BTN_START) out.push(Cmd::Battery);
         return;
     }

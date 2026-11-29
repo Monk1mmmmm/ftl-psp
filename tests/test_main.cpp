@@ -128,9 +128,109 @@ static void testDpadSnap() {
     CHECK(hi.dpadMode() == ui::HybridInput::DpadMode::Rooms);  // no Crew mode; Systems off
 }
 
+// L = own ship (on release, unless R was involved), R = back to the enemy while aiming.
+static void testShipFocus() {
+    ui::TargetSet t;
+    auto add = [&](ui::TargetKind k, int id, float x) {
+        ui::Target g;
+        g.kind = k;
+        g.id = id;
+        g.x = x;
+        g.y = 100;
+        g.w = g.h = 20;
+        t.add(g);
+    };
+    add(ui::TargetKind::Room, 1, 100);
+    add(ui::TargetKind::Room, 2, 140);
+    add(ui::TargetKind::EnemyRoom, 9, 350);
+    ui::HybridInput hi;
+    ui::CommandQueue q;
+    uint32_t prev = 0;
+    auto hold = [&](uint32_t b) {  // one frame with exactly these buttons down
+        plat::InputState in{};
+        in.held = b;
+        in.pressed = b & ~prev;
+        in.released = prev & ~b;
+        prev = b;
+        q.clear();
+        hi.update(in, t, q);
+    };
+    auto at = [&] { return hi.hovered() >= 0 ? t.items[hi.hovered()].id : -1; };
+    auto onEnemy = [&] { hi.setCursor(360, 110), hold(0); };
+    using namespace plat;
+
+    // Every L combo acts, then comes home on release.
+    const uint32_t keys[] = {BTN_CROSS, BTN_CIRCLE, BTN_SQUARE, BTN_TRIANGLE, BTN_UP, BTN_DOWN,
+                             BTN_LEFT,  BTN_RIGHT,  BTN_START,  BTN_SELECT};
+    for (uint32_t k : keys) {
+        onEnemy();
+        hold(BTN_L);
+        CHECK(at() == 9);  // nothing moves while held
+        hold(BTN_L | k);
+        CHECK(q.count == 1);
+        CHECK(q.items[0].type == (k == BTN_SELECT  ? ui::Cmd::CrewPower
+                                  : k == BTN_START ? ui::Cmd::SelectAllCrew
+                                                   : ui::Cmd::SelectCrew));
+        if (k == BTN_SELECT) CHECK(q.items[0].a == -2 && q.items[0].b == 9);  // boarder lockdown
+        hold(BTN_L);
+        hold(0);
+        CHECK(at() == 2);
+        CHECK(q.count == 0);  // no menu from the Select chord
+    }
+    // Already on the own ship: an L combo leaves the cursor alone.
+    hi.setCursor(110, 110);
+    hold(BTN_L);
+    hold(BTN_L | BTN_CROSS);
+    hold(0);
+    CHECK(at() == 1);
+    // L + R in either order moves nothing.
+    const uint32_t shoulders[] = {BTN_L, BTN_R};
+    for (uint32_t first : shoulders) {
+        onEnemy();
+        hold(first);
+        hold(BTN_L | BTN_R);
+        hold(first);
+        hold(0);
+        CHECK(at() == 9);
+        CHECK(hi.dpadMode() == ui::HybridInput::DpadMode::Rooms);
+    }
+    // R alone does not move the cursor outside an own-ship aim.
+    hi.setCursor(110, 110);
+    hold(BTN_R);
+    hold(0);
+    CHECK(at() == 1);
+
+    // Aiming: L -> own rooms (stays there on repeat), R -> enemy rooms.
+    hi.setTargeting(true);
+    for (int i = 0; i < 2; ++i) {
+        hold(BTN_L);
+        hold(0);
+        CHECK(hi.ownFocus() && t.items[hi.hovered()].kind == ui::TargetKind::Room);
+    }
+    CHECK(hi.dpadMode() == ui::HybridInput::DpadMode::Rooms);
+    hold(BTN_LEFT);
+    CHECK(at() == 1);
+    hold(0);
+    hold(BTN_R);
+    hold(0);
+    CHECK(!hi.ownFocus() && at() == 9);
+    // A new ship-action aim starts on the enemy; ending the aim drops the own focus.
+    hold(BTN_L);
+    hold(0);
+    hold(BTN_L | BTN_R);
+    hold(BTN_L | BTN_R | BTN_LEFT);
+    CHECK(!hi.ownFocus() && q.count == 1 && q.items[0].type == ui::Cmd::Hack);
+    hold(0);
+    hold(BTN_L);
+    hold(0);
+    hi.setTargeting(false);
+    CHECK(!hi.ownFocus());
+}
+
 int main() {
     testXml();
     testDpadSnap();
+    testShipFocus();
     testSim();
     testCombat();
     testRun();

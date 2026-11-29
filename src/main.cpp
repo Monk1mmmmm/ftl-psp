@@ -1402,7 +1402,6 @@ struct ShipViewer {
         const bool ownAim = aim == Aim::Weapon && targeting >= 0 && targeting < int(sim.weapons().size()) &&
                             sim.weapons()[size_t(targeting)].bp->support();
         input.setTargeting(aim != Aim::None && !ownAim);
-        input.setOwnToggle(aimingLockdown());  // lockdown bomb: either ship, L tap switches the D-pad
         if (runMode && events) {
             if (!runStarted || runUi.wantNewRun) startRun();
             {  // checkpoints: back on the map, ship-screen changes, jumps (Run::snapshot)
@@ -1555,8 +1554,10 @@ struct ShipViewer {
             if (autoplay && enemyOk && (int(t * 60.0f + 0.5f) % 300) == 0) logBattle();
         }
         float pulse = 0.55f + 0.1f * sinf(t * 3);
-        ship.setShieldAlpha(ok && (sim.shieldLayers() > 0 || sim.superShield() > 0) ? pulse : 0);
-        enemyView.setShieldAlpha(enemyOk && (enemy.shieldLayers() > 0 || enemy.superShield() > 0) ? pulse : 0);
+        // The bubble turns green while a Zoltan / super shield is up.
+        ship.setShieldAlpha(ok && (sim.shieldLayers() > 0 || sim.superShield() > 0) ? pulse : 0, sim.superShield() > 0);
+        enemyView.setShieldAlpha(enemyOk && (enemy.shieldLayers() > 0 || enemy.superShield() > 0) ? pulse : 0,
+                                 enemy.superShield() > 0);
     }
 
     // One menu row; values are formatted into `label` by menuItems().
@@ -2067,8 +2068,13 @@ struct ShipViewer {
             return;
         }
         if (aimingLockdown()) {
-            const bool own = input.ownFocus();
-            snprintf(out, n, "{X} Lock room (either ship)  {L} D-pad: %s  {O} Cancel", own ? "enemy ship" : "own ship");
+            snprintf(out, n, "{X} Lock room (either ship)  %s  {O} Cancel",
+                     input.ownFocus() ? "{R} Enemy ship" : "{L} Own ship");
+            return;
+        }
+        if (aim != Aim::None && input.ownFocus()) {  // L moved the D-pad home mid-aim
+            snprintf(out, n, "{X} %s  {DPAD} Own rooms  {R} Enemy ship  {O} Cancel",
+                     aim == Aim::Mind ? "Free / take crew" : "Move / select crew");
             return;
         }
         switch (aim) {
@@ -2205,7 +2211,8 @@ struct ShipViewer {
             "{L}+{X}{O}{SQ}{TRI} Select crew 1-4",
             "{L}+{DPAD} Select crew 5-8     {L}+{START} Select all",
             "{L}+{SELECT} Crystal lockdown (selected / hovered)",
-            "    Lockdown bomb aim: {L} (tap) D-pad own / enemy ship",
+            "{L} alone or {L}+key (not {R}): cursor back to your ship",
+            "    While aiming: {L} own rooms, {R} enemy rooms",
             "#WEAPONS (HOLD {R})",
             "{R}+{X}{O}{SQ}{TRI} Weapon 1-4",
             "{R}+{UP}{RIGHT}{DOWN} Drone 1-3     {R}+{LEFT} Autofire",
@@ -2286,19 +2293,20 @@ struct ShipViewer {
                 plat::drawSprites(m->handle, &full, 1, false);
             }
         }
-        // Label tab (26x14 art: flat fill from y 4, rounded left, sloped right edge from x 12).
-        // Only the flat part is stretched to fit "HULL"; the slope keeps its size so it doesn't
-        // run into the text.
+        // Label tab (26x14 art: glow + rounded left edge in x 0..5, flat fill, sloped right edge from
+        // x 11). Only a plain strip of the fill is stretched to fit "HULL": stretching the left
+        // margin too would push the plate's edge in under the text.
+        const float textW = small ? float(small->measure("HULL")) : 18.0f;
         if (const gfx::Texture* lt = cache.get(crit ? "img/statusUI/top_hull_red_label.png" : "img/statusUI/top_hull_label.png")) {
-            const float split = float(lt->w) * 0.46f;  // end of the flat part
-            const float slope = float(lt->w) - split;
-            const float flat = small ? float(small->measure("HULL") + 8) : split;
-            plat::Sprite sp[2] = {
-                {float(hx), float(hy), flat, float(lt->h), 0, 0, split, float(lt->h), 0xFFFFFFFF},
-                {float(hx) + flat, float(hy), slope, float(lt->h), split, 0, float(lt->w), float(lt->h), 0xFFFFFFFF}};
-            plat::drawSprites(lt->handle, sp, 2, false);
+            const float cap = 5.0f, split = 11.0f, tw = float(lt->w), th = float(lt->h);
+            const float mid = textW > split - cap + 6.0f ? textW - 6.0f : split - cap;
+            plat::Sprite sp[3] = {
+                {float(hx), float(hy), cap, th, 0, 0, cap, th, 0xFFFFFFFF},
+                {float(hx) + cap, float(hy), mid, th, cap, 0, split, th, 0xFFFFFFFF},
+                {float(hx) + cap + mid, float(hy), tw - split, th, split, 0, tw, th, 0xFFFFFFFF}};
+            plat::drawSprites(lt->handle, sp, 3, false);
         }
-        if (small) small->draw(float(hx + 5), small->inkCenterY("HULL", float(hy) + 9.5f), "HULL", rgba(30, 40, 46));
+        if (small) small->draw(float(hx + 6), small->inkCenterY("HULL", float(hy) + 9.0f), "HULL", rgba(30, 40, 46));
         // Scrap (runs) and FTL drive charge under it.
         const int rx = 200;
         if (inRun) {

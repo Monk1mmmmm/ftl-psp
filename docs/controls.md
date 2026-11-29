@@ -8,12 +8,23 @@ Implementation: `src/ui/hybrid_input.cpp` → `ui::Cmd` commands (game logic nev
 |---|---|
 | Nub | Free cursor |
 | D-pad | Jump cursor to the next target of the current D-pad mode (Rooms / Doors / Crew) in that direction |
-| L (tap alone) | Cycle D-pad mode: Rooms → Doors (→ Systems when Menu → Select power bars is On; Off by default). The cursor jumps to the nearest target of the new kind on your own ship (also from the enemy panel); not while aiming a weapon. Current mode is always shown in a badge top-right; on change a toast appears and every target of the new kind flashes for ~1 s |
+| L (tap alone) | Cycle D-pad mode: Rooms → Doors (→ Systems when Menu → Select power bars is On; Off by default). The cursor jumps to the nearest target of the new kind on your own ship (also from the enemy panel). While aiming, it goes to your own rooms instead and the mode does not change (see below). Current mode is always shown in a badge top-right; on change a toast appears and every target of the new kind flashes for ~1 s |
 | ✕ | On a room: move selected crew there, or (nothing selected) select crew in that room, repeated ✕ cycles. On crew: select. On door: open/close. Nothing hovered: deselect |
 | ○ | Cancel / deselect |
 | △ / □ | Power + / − on the hovered room's system (its power-bar column is highlighted) |
 | Start | Pause |
 | Select (tap) | Menu (resume, controls page, settings) |
+
+## L = own ship, R = enemy ship
+Releasing L, after a tap or any combo that did not include R, leaves the cursor on your own ship.
+A combo acts first, on whatever was under the cursor when its button was pressed; the cursor moves
+when L is let go (to the nearest target of the current D-pad mode; it stays put if it is already on
+your ship). L + R (ship actions) never moves it, whichever is pressed first.
+
+While aiming (weapon, lockdown bomb, beam, hacking, teleport, mind control) L moves the D-pad to your
+own rooms: ✕ there selects / moves crew, and the aim stays pending (lockdown bomb: ✕ locks that room;
+mind control: ✕ frees / takes crew there). Let go of R (tap or R combo) to move the D-pad and cursor
+back to the enemy rooms. Heal / repair bombs always stay on your own ship.
 
 ## L held — crew
 | Button | Action |
@@ -45,9 +56,6 @@ Implementation: `src/ui/hybrid_input.cpp` → `ui::Cmd` commands (game logic nev
 | Start | Battery |
 
 Aiming (any of the above) puts the cursor in enemy-room mode: D-pad jumps between enemy rooms, ○ cancels.
-A lockdown bomb can also seal your own rooms: while aiming it, tap L to move the D-pad between enemy and
-own rooms (✕ sets the target on either).
-
 ## Select held — system power
 | Button | Action |
 |---|---|
