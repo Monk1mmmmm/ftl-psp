@@ -72,7 +72,7 @@ Newest first. Each item: commit, what to check. Copy `build/psp/EBOOT.PBP` (and 
   An event that reveals the map ("Sector map revealed") shows them all, also after save / continue.
 - Upgrade offers in choice previews show only what you can actually get (nothing if the system is
   missing or maxed).
-- Augment reward with 3 augments already: "Augment: <name> (no slot, sold +N)" and scrap goes up by N.
+- Augment reward with 3 augments already: "Augment: <name> (no free slot)", then a Discard list (new one first); scrap unchanged.
 
 ## Event fixes: reactor gifts, unaffordable trades — copy EBOOT.PBP (PAK unchanged)
 

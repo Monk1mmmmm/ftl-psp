@@ -81,6 +81,8 @@ void Run::start(const data::Blueprints& bps, const data::EventDb& ev, const data
     usedSectors_.clear();
     usedUnique_.clear();
     pendingQuests_.clear();
+    pendingAugs_.clear();
+    discarding_ = false;
     encounter_ = nullptr;
     hostile_ = false;
     inCombatDialog_ = false;
@@ -173,6 +175,8 @@ bool Run::restore(const std::string& blob, const data::Blueprints& bps, const da
     usedUnique_.clear();
     cargo.clear();
     pendingQuests_.clear();
+    pendingAugs_.clear();  // not saved: the checkpoint is from before the loot
+    discarding_ = false;
     store_.clear();
     stats = RunStats{};
     questUnlocks.clear();
@@ -667,6 +671,8 @@ void Run::devGotoFinal() {
     sector = 8;
     devSkipped = true;  // no profile progress from this run (main.cpp / AchTracker)
     scrap += 500;       // roughly what a run has earned by now, to spend on upgrades
+    pendingAugs_.clear();
+    discarding_ = false;
     inCombatDialog_ = false;
     encounter_ = nullptr;
     hostile_ = false;
@@ -947,7 +953,7 @@ void Run::giveItem(const std::string& what, char kind, std::string& summary) {
         name = (*l)[rng_.below(uint32_t(l->size()))];
     }
     char buf[160];
-    // No slot and a full cargo hold: sold for half its price, like a surplus augment. UNVERIFIED.
+    // No slot and a full cargo hold: sold for half its price. UNVERIFIED.
     auto stow = [&](bool fit, int cost) -> std::string {
         if (fit) return "";
         if (!cargoFull()) {
@@ -977,7 +983,9 @@ void Run::giveItem(const std::string& what, char kind, std::string& summary) {
         const data::ItemInfo* a = bps_->augment(name.c_str());
         if (!a) return;
         const char* title = !a->titleId.empty() ? text_->get(a->titleId.c_str()) : a->name.c_str();
-        if (ownsUnique(name)) {  // checked before the slots: no slot is needed for the scrap
+        bool waiting = false;  // already looted, not yet placed
+        for (const std::string& p : pendingAugs_) waiting |= p == name;
+        if (ownsUnique(name) || (waiting && !a->stackable)) {  // before the slots: no slot needed for the scrap
             std::string armNote;
             const int got = collectScrap(kDuplicateAugScrap, armNote);
             snprintf(buf, sizeof buf, "  Augment: %s (already owned, {SCRAP}+%d)", title, got);
@@ -987,9 +995,9 @@ void Run::giveItem(const std::string& what, char kind, std::string& summary) {
         if (player_->augments().size() < 3) {
             player_->augments().push_back(name);
             snprintf(buf, sizeof buf, "  Augment: %s", title);
-        } else {  // no free slot: sold for half its price
-            scrap += a->cost / 2;
-            snprintf(buf, sizeof buf, "  Augment: %s (no slot, sold {SCRAP}+%d)", title, a->cost / 2);
+        } else {  // no free slot: the player picks one to leave behind (offerDiscard)
+            pendingAugs_.push_back(name);
+            snprintf(buf, sizeof buf, "  Augment: %s (no free slot)", title);
         }
     }
     summary += buf;
@@ -1435,6 +1443,10 @@ void Run::choose(int i) {
         toast = choices_[size_t(i)].why;
         return;
     }
+    if (discarding_) {
+        discard(i);
+        return;
+    }
     int ci = choices_[size_t(i)].choice;
     if (choices_[size_t(i)].blue) ++stats.blueChoices;
     if (ci < 0 || evIdx_ < 0) {
@@ -1461,8 +1473,49 @@ void Run::choose(int i) {
         endDialog();
 }
 
+bool Run::offerDiscard() {
+    // A slot may have freed up since (an event took an augment away).
+    while (!pendingAugs_.empty() && player_->augments().size() < 3) {
+        player_->augments().push_back(pendingAugs_.front());
+        pendingAugs_.erase(pendingAugs_.begin());
+    }
+    if (pendingAugs_.empty()) return false;
+    const std::string title = itemTitle(pendingAugs_.front());
+    discarding_ = true;
+    phase_ = Phase::Event;
+    ++dialogId;
+    evIdx_ = -1;
+    evSummary_.clear();
+    // Our own text.
+    evText_ = "All augmentation slots are full. Choose one augmentation to leave behind to make room for " + title +
+              ", or leave the new one. Nothing is paid for it.";
+    // The new one first: pressing through never costs an installed augment.
+    choices_.push_back(plainChoice(("Discard " + title + " (new)").c_str()));
+    for (const std::string& a : player_->augments())
+        choices_.push_back(plainChoice(("Discard " + itemTitle(a)).c_str()));
+    return true;
+}
+
+void Run::discard(int i) {
+    if (i > 0) {
+        removeAugment(i - 1);
+        player_->augments().push_back(pendingAugs_.front());
+    }
+    pendingAugs_.erase(pendingAugs_.begin());
+    discarding_ = false;
+    endDialog();  // the next one, else what the closed dialog led to
+}
+
+void Run::removeAugment(int i) {
+    std::vector<std::string>& aug = player_->augments();
+    aug.erase(aug.begin() + i);
+    // The Zoltan shield is ship state set up by init(), so it has to be dropped with the augment.
+    if (!player_->hasAugment("ENERGY_SHIELD")) player_->setSuperShield(0, 0);
+}
+
 void Run::endDialog() {
     choices_.clear();
+    if (offerDiscard()) return;
     if (won_ && !fighting()) {  // after the flagship's last dialog: the victory screen
         phase_ = Phase::GameOver;
         ++dialogId;
@@ -1533,6 +1586,8 @@ void Run::crewDied() {
     evSummary_.clear();
     choices_.clear();
     inCombatDialog_ = false;
+    pendingAugs_.clear();
+    discarding_ = false;
     evText_ = "Your crew is dead.";
 }
 
@@ -1871,9 +1926,7 @@ bool Run::sellAugment(int i) {
     std::vector<std::string>& aug = player_->augments();
     if (i < 0 || i >= int(aug.size())) return false;
     scrap += sellPrice(aug[size_t(i)]);
-    aug.erase(aug.begin() + i);
-    // The Zoltan shield is ship state set up by init(), so it has to be dropped with the augment.
-    if (!player_->hasAugment("ENERGY_SHIELD")) player_->setSuperShield(0, 0);
+    removeAugment(i);
     return true;
 }
 

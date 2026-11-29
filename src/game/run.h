@@ -221,6 +221,13 @@ private:
     void enterSectorStart();  // the sector's start beacon event
     void enterEvent(int idx);
     void endDialog();
+    // Augments looted with all slots full wait here until the dialog is about to close; then a
+    // "Discard ..." dialog per augment (no snapshot can happen in between).
+    bool offerDiscard();  // true: the discard dialog is up
+    void discard(int i);  // 0 = the new augment, 1.. = installed augment i - 1
+    void removeAugment(int i);
+    std::vector<std::string> pendingAugs_;
+    bool discarding_ = false;
     void arrive();
     // Every scrap gain except store sales: SCRAP_COLLECTOR / REPAIR_ARM. Returns the scrap added;
     // `note` gets the Repair Arm line.

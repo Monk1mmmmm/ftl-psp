@@ -1013,7 +1013,7 @@ void testRun() {
             run.start(bps, db5, text, &ship, 11);
             RCHECK(run.choices()[SH].preview.empty() && run.choices()[REACTOR].preview.empty());
         }
-        for (int have = 2; have <= 3; ++have) {  // augment: kept with a free slot, else sold at half price
+        for (int have = 2; have <= 3; ++have) {  // augment: kept with a free slot, else one to discard
             game::Ship ship;
             ship.init(bp, L);
             for (int i = 0; i < have; ++i) ship.augments().push_back("OTHER");
@@ -1022,9 +1022,8 @@ void testRun() {
             const int scrap0 = run.scrap;
             run.choose(AUG);
             RCHECK(ship.augments().size() == 3);
-            RCHECK(run.scrap == scrap0 + (have == 3 ? 25 : 0));
-            RCHECK(run.eventSummary() ==
-                   (have == 3 ? "Augment: TEST_AUG (no slot, sold {SCRAP}+25)" : "Augment: TEST_AUG"));
+            RCHECK(run.scrap == scrap0);
+            RCHECK(run.eventSummary() == (have == 3 ? "Augment: TEST_AUG (no free slot)" : "Augment: TEST_AUG"));
         }
         {  // reveal_map: known beacons, saved, reset by the next sector
             game::Ship ship;

@@ -441,8 +441,8 @@ void testDuplicateAugments() {
             if (c == 0) {  // owned, non-stackable: 25 scrap, with or without a free slot
                 FCHECK(run.scrap == scrap0 + 25 && ship.augments().size() == size_t(2 + full));
                 FCHECK(run.eventSummary().find("(already owned, {SCRAP}+25)") != std::string::npos);
-            } else {  // stackable: a second copy, or sold for half its price without a slot
-                FCHECK(ship.augments().size() == 3 && run.scrap == scrap0 + (full ? 40 : 0));
+            } else {  // stackable: a second copy, or (slots full) held until the discard choice
+                FCHECK(ship.augments().size() == 3 && run.scrap == scrap0);
             }
         }
 
@@ -466,9 +466,103 @@ void testDuplicateAugments() {
     FCHECK(run.buy(0) && ship.hasAugment("A_ONE"));
 }
 
+// Looting an augment with all slots full: choose what to leave behind, for nothing.
+void testDiscardAugment() {
+    static data::EventDb db;
+    loadEvents(db,
+               "<FTL><event name=\"START_BEACON\"><text>s</text><store/>"
+               "<choice><text>one</text><event><text>g</text><augment name=\"A_NEW\"/></event></choice>"
+               "<choice><text>two</text><event><text>g</text><augment name=\"A_NEW\"/>"
+               "<choice><text>more</text><event><text>h</text><augment name=\"A_NEW\"/></event></choice></event></choice>"
+               "<choice><text>swap</text><event><text>g</text><augment name=\"A_NEW\"/>"
+               "<choice><text>give</text><event><text>h</text><remove name=\"A_1\"/></event></choice></event></choice>"
+               "</event><sectorDescription name=\"CIVILIAN_SECTOR\"><startEvent>START_BEACON</startEvent></sectorDescription></FTL>");
+    static data::TextDb text;
+    static data::Blueprints bps;
+    loadBlueprints(bps,
+                   "<FTL><augBlueprint name=\"A_NEW\"><cost>80</cost><stackable>true</stackable></augBlueprint>"
+                   "<augBlueprint name=\"A_1\"><cost>50</cost></augBlueprint>"
+                   "<augBlueprint name=\"ENERGY_SHIELD\"><cost>80</cost></augBlueprint></FTL>");
+    data::ShipLayout L;
+    L.rooms[L.roomCount++] = data::Room{0, 0, 0, 2, 2};
+    data::ShipBlueprint bp;
+    bp.name = "TEST";
+    bp.health = 30;
+    bp.crewClasses = {"human"};
+    bp.crewCount = 1;
+    using V = std::vector<std::string>;
+    using P = game::Run::Phase;
+    const V full = {"A_1", "ENERGY_SHIELD", "A_1"};
+
+    for (int pick = 0; pick < 4; ++pick) {  // discard the new one, or each installed one
+        game::Ship ship;
+        ship.init(bp, L, &bps);
+        ship.augments() = full;
+        ship.setSuperShield(5, 5);
+        game::Run run;
+        run.start(bps, db, text, &ship, 3);
+        const int scrap0 = run.scrap;
+        run.choose(0);
+        FCHECK(ship.augments() == full && run.eventSummary() == "Augment: A_NEW (no free slot)");
+        run.choose(0);  // "Continue." leads to the discard dialog, not yet to the store
+        FCHECK(run.phase() == P::Event && run.choices().size() == 4);
+        if (run.choices().size() != 4) return;
+        FCHECK(run.choices()[0].text == "Discard A_NEW (new)" && run.choices()[2].text == "Discard ENERGY_SHIELD");
+        run.choose(7);
+        FCHECK(run.choices().size() == 4);
+        run.choose(pick);
+        V want = full;
+        if (pick > 0) {
+            want.erase(want.begin() + (pick - 1));
+            want.push_back("A_NEW");
+        }
+        FCHECK(ship.augments() == want && run.scrap == scrap0);
+        FCHECK(ship.superShieldMax() == (pick == 2 ? 0 : 5));
+        FCHECK(run.phase() == P::Store);  // what the closed dialog led to
+    }
+    {  // two held: one dialog each. A checkpoint from before replays the loot.
+        game::Ship ship;
+        ship.init(bp, L, &bps);
+        ship.augments() = full;
+        game::Run run;
+        run.start(bps, db, text, &ship, 3);
+        const std::string blob = run.saveBlob;
+        run.choose(1);
+        run.choose(0);  // "more": a second one
+        run.choose(0);
+        FCHECK(run.choices().size() == 4);
+        run.choose(1);
+        FCHECK(run.phase() == P::Event && run.choices().size() == 4);
+        run.choose(0);
+        FCHECK(run.phase() == P::Store && ship.augments() == (V{"ENERGY_SHIELD", "A_1", "A_NEW"}));
+
+        game::Ship s2;
+        s2.init(bp, L, &bps);
+        game::Run r2;
+        FCHECK(run.restore(blob, bps, db, text, &ship));
+        FCHECK(ship.augments() == full && run.choices().size() == 3);
+        run.choose(0);
+        run.choose(0);
+        FCHECK(run.choices().size() == 4);
+        FCHECK(r2.restore(blob, bps, db, text, &s2) && r2.choices().size() == 3);
+    }
+    {  // a slot freed before the dialog closes: installed without asking
+        game::Ship ship;
+        ship.init(bp, L, &bps);
+        ship.augments() = full;
+        game::Run run;
+        run.start(bps, db, text, &ship, 3);
+        run.choose(2);
+        run.choose(0);  // "give": removes an A_1
+        run.choose(0);
+        FCHECK(run.phase() == P::Store && ship.augments() == (V{"ENERGY_SHIELD", "A_1", "A_NEW"}));
+    }
+}
+
 }  // namespace
 
 void testRunFixes() {
+    testDiscardAugment();
     testDuplicateAugments();
     testStore();
     testRunAugments();

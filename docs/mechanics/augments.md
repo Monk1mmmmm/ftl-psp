@@ -21,6 +21,12 @@ slot (FTL wiki "Augmentations"); `SCRAP_COLLECTOR` / `REPAIR_ARM` apply to it li
 Stores still list it, greyed out, and refuse the purchase; augments are also greyed out with all 3 slots full
 (wiki). Random augment rewards can roll an owned one (the wiki describes no re-roll).
 
+Looting with all 3 slots full (wiki: choose one augment to leave behind, no scrap): when the dialog is about
+to close, a "Discard ..." dialog offers the new augment (first, the default) and the 3 installed ones; then the
+dialog's outcome (store, fight, map) follows. One dialog per augment; a slot freed meanwhile takes it without
+asking. The original lets you keep deciding until the next FTL jump; asking at once is our simplification.
+No checkpoint is written while it is pending, so quitting there replays the beacon.
+
 ## Combat / ship augments
 
 Implemented in `src/game/ship_state.cpp` and `src/game/battle.cpp`. Numbers are the augBlueprint `<value>`,
