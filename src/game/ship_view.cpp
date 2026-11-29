@@ -404,6 +404,23 @@ void ShipView::draw(const View& v, gfx::QuadBatch& qb, const Ship& ship) const {
         drawGibs(v);
         return;
     }
+    // Zoltan shield: an even, translucent green fill behind the hull (the rim is drawn over the
+    // ship below with the bubble art). No green bubble in the game data; colours match screenshots.
+    if (shields_ && shieldSuper_ && shieldAlpha_ > 0.0f) {
+        float cx, cy;
+        layout_.shieldCenter(cx, cy);
+        const float rx = (layout_.ellipseW > 0 ? float(layout_.ellipseW) : float(shields_->origW) * 0.5f) * v.scale;
+        const float ry = (layout_.ellipseH > 0 ? float(layout_.ellipseH) : float(shields_->origH) * 0.5f) * v.scale;
+        const float sx = v.sx(cx + gx), sy = v.sy(cy + gy);
+        const uint32_t fill = rgba(60, 170, 120, int(shieldAlpha_ * 170));
+        if (rx > 1 && ry > 1)
+            for (int y = int(-ry); y <= int(ry); ++y) {
+                const float t = float(y) / ry, k = 1.0f - t * t;
+                const float hw = k > 0 ? rx * sqrtf(k) : 0;
+                if (hw >= 1) qb.rect(int(sx - hw), int(sy) + y, int(2 * hw), 1, fill);
+            }
+        qb.flush();
+    }
     drawTex(hull_, v, gx + layout_.imgX, gy + layout_.imgY);
     // Deployed (powered) state, drawn over the hull. Unpowered weapons retract along `slide`
     // under the hull (UNVERIFIED distance) - handled when power exists.
@@ -613,7 +630,7 @@ void ShipView::draw(const View& v, gfx::QuadBatch& qb, const Ship& ship) const {
         float h = layout_.ellipseH > 0 ? 2.0f * layout_.ellipseH : float(shields_->origH);
         int a = int(shieldAlpha_ * 255);
         // No green bubble in the game data: tint the blue art (rgba() premultiplies by a).
-        const uint32_t tint = shieldSuper_ ? rgba(110, 255, 80, a) : uint32_t(a * 0x01010101u);
+        const uint32_t tint = shieldSuper_ ? rgba(110, 255, 170, a) : uint32_t(a * 0x01010101u);
         plat::Sprite s{v.sx(cx - w * 0.5f), v.sy(cy - h * 0.5f), w * v.scale, h * v.scale, 0, 0, float(shields_->w),
                        float(shields_->h), tint};
         plat::drawSprites(shields_->handle, &s, 1, true);
