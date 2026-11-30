@@ -165,6 +165,7 @@ void testStore() {
         FCHECK(!run.buy(at) && run.scrap == 60);
 
         run.leaveStore();
+        FCHECK(run.canOpenStore());  // still at the beacon: reopenable (menu / star map)
         run.snapshot();
         game::Ship ship2;
         ship2.init(bp, L, &bps);
