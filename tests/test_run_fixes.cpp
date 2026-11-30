@@ -603,6 +603,38 @@ void testIntruders() {
     FCHECK(ship.intruderCount() <= 2);
 }
 
+// Distress beacons are tagged at sector generation (visible within 1 jump, like stores), not
+// only after their event has been played.
+void testDistressKnown() {
+    static data::EventDb db;
+    loadEvents(db,
+               "<FTL><event name=\"START_BEACON\"><text>Hi.</text></event>"
+               "<event name=\"SOS\"><text>Help!</text><distressBeacon/></event>"
+               "<sectorDescription name=\"CIVILIAN_SECTOR\"><startEvent>START_BEACON</startEvent>"
+               "<event name=\"SOS\" min=\"30\" max=\"30\"/></sectorDescription></FTL>");
+    static data::TextDb text;
+    static data::Blueprints bps;
+    loadBlueprints(bps, "<FTL><weaponBlueprint name=\"W_S\"><cost>45</cost></weaponBlueprint></FTL>");
+    data::ShipLayout L;
+    L.rooms[L.roomCount++] = data::Room{0, 0, 0, 2, 2};
+    data::ShipBlueprint bp;
+    bp.name = "TEST";
+    bp.health = 30;
+    bp.maxPower = 8;
+    game::Ship ship;
+    ship.init(bp, L, &bps);
+    game::Run run;
+    run.shipName = "TEST";
+    run.start(bps, db, text, &ship, 5);
+    int tagged = 0, knownTagged = 0;
+    for (int i = 0; i < int(run.beacons().size()); ++i)
+        if (run.beacons()[size_t(i)].distress && !run.beacons()[size_t(i)].visited) {
+            ++tagged;
+            knownTagged += run.known(i);
+        }
+    FCHECK(tagged > 0 && knownTagged > 0);  // unvisited neighbours already show DISTRESS
+}
+
 // The enemy Ship object is reused: an escape charge from the last fight must not carry over.
 void testEnemyFtlReset() {
     data::ShipLayout L;
@@ -621,6 +653,7 @@ void testEnemyFtlReset() {
 void testRunFixes() {
     testIntruders();
     testEnemyFtlReset();
+    testDistressKnown();
     testDiscardAugment();
     testDuplicateAugments();
     testStore();

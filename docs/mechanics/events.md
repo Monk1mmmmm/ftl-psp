@@ -13,7 +13,7 @@ Event semantics follow the XML (docs/formats/events.md); everything else is **UN
 | Out of fuel | Star map □ (△ on a non-exit store beacon): distress call → +1–3 fuel, fleet advances one step |
 | Quests | `<quest>` goes on a random beacon that is not visited, exit, store, quest or Federation base. None free: carried to the next sector (retried each new sector while there is no room). From sector 7 on it is lost instead; pending ones are dropped in the Last Stand. UNVERIFIED |
 | Next sector | at the exit beacon, star map △: choose among 2 sectors from CIVILIAN / OVERRIDE_HOSTILE / NEBULA types (respecting `minSector`, `unique`); sector 8 = FINAL (docs/mechanics/flagship.md). Choosing a sector clears event power limits and enemy status |
-| Map knowledge | STORE / DISTRESS tags show only on beacons visited, one link from a visited beacon, or after `<reveal_map/>`; QUEST, EXIT, FED BASE and FLAGSHIP always show. UNVERIFIED |
+| Map knowledge | STORE / DISTRESS tags show only on beacons visited, one link from a visited beacon, or after `<reveal_map/>`; QUEST, EXIT, FED BASE and FLAGSHIP always show. Wiki "Beacons": distress beacons and stores are marked within 1 jump; a distress tag comes from the beacon event's `<distressBeacon/>` (set at sector generation) |
 | `<reveal_map/>` | reveals the rest of the current sector (saved: `map_revealed`). UNVERIFIED |
 | `<secretSector/>` | when the dialog ends, jump to the `CRYSTAL_HOME` sector as the next sector (sector +1); power limits and enemy status cleared. Ignored from sector 7 on (UNVERIFIED) |
 | Choice preview, upgrades | only the amount that can be applied (system installed and below its cap; reactor cap 25); nothing if 0 |

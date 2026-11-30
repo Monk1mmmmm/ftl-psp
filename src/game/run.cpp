@@ -452,6 +452,7 @@ void Run::genSector(const std::string& name) {
         if (b.event < 0) continue;
         const data::EventDef& e = ev_->event(b.event);
         b.store = e.store;
+        b.distress = e.distress;  // marked within 1 jump like stores (FTL wiki "Beacons")
         b.nebula = e.environment == "nebula";
     }
     cur_ = start;
