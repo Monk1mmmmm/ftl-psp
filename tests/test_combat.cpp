@@ -1053,4 +1053,97 @@ void testCombat() {
         f.a.augments().push_back("ZOLTAN_BYPASS");
         CCHECK(f.battle.teleportSend(0, 1) >= 1);  // everyone standing in the teleporter room
     }
+    {  // hazards continue without an enemy (wiki "Environmental Hazards"): rocks hit only your ship, flares light it, storm halves power
+        data::ShipBlueprint bp;
+        data::ShipLayout L;
+        makeShip(bp, L, 0, 0);
+        auto soloShip = [&](game::Ship& a) {
+            a.setSide(0);
+            a.init(bp, L);
+            a.powerDown(data::SYS_ENGINES);
+        };
+        {
+            game::Ship a;
+            soloShip(a);
+            game::Battle bt;
+            bt.startHazard(&a, 5, "asteroid", "");
+            CCHECK(bt.hazardOnly() && !bt.active());
+            int hullEvents = 0, miss = 0, shield = 0, sawProj = 0;
+            for (int i = 0; i < 60 * 60; ++i) {
+                a.tick(1.0f / 60);
+                bt.tickHazard(1.0f / 60);
+                sawProj += !bt.projectiles().empty();
+                for (const game::Battle::Event& e : bt.events()) {
+                    hullEvents += e.kind == game::Battle::Event::HullHit && e.side == 0;
+                    miss += e.kind == game::Battle::Event::Miss;
+                    shield += e.kind == game::Battle::Event::ShieldHit;
+                    CCHECK(e.side == 0);
+                }
+                bt.events().clear();
+            }
+            CCHECK(sawProj > 0);
+            CCHECK(hullEvents + miss + shield >= 6);  // one rock every 4-8 s for a minute
+            CCHECK(hullEvents > 0 && a.hull() < bp.health);
+            bt.stop();
+            CCHECK(!bt.hazardOnly());
+            const int h = a.hull();
+            for (int i = 0; i < 600; ++i) bt.tickHazard(1.0f / 60);  // stopped: nothing more
+            CCHECK(a.hull() == h);
+        }
+        {
+            game::Ship a;
+            soloShip(a);
+            a.powerDown(data::SYS_SHIELDS), a.powerDown(data::SYS_SHIELDS);
+            game::Battle bt;
+            bt.startHazard(&a, 5, "sun", "");
+            int n = 0;
+            for (int i = 0; i < 60 * 40; ++i) {
+                a.tick(1.0f / 60);
+                bt.tickHazard(1.0f / 60);
+            }
+            for (int y = 0; y < 2; ++y)
+                for (int x = 0; x < 8; ++x) n += a.tile(x, y) && a.tile(x, y)->fire > 0;
+            CCHECK(n > 0);
+        }
+        {
+            game::Ship a;
+            soloShip(a);
+            const int before = a.reactorMax();
+            game::Battle bt;
+            bt.startHazard(&a, 5, "storm", "");
+            CCHECK(a.reactorMax() < before);
+            bt.start(&a, nullptr, 1);  // a fight (or stop) ends the hazard-only mode
+            CCHECK(!bt.hazardOnly());
+        }
+        {  // anti-ship battery aimed at the enemy has nothing to shoot at in hazard-only mode: it shoots you
+            game::Ship a;
+            soloShip(a);
+            game::Battle bt;
+            bt.startHazard(&a, 5, "PDS", "enemy");
+            int ev = 0;
+            for (int i = 0; i < 60 * 30; ++i) {
+                bt.tickHazard(1.0f / 60);
+                for (const game::Battle::Event& e : bt.events()) {
+                    CCHECK(e.side == 0);
+                    ++ev;
+                }
+                bt.events().clear();
+            }
+            CCHECK(ev > 0);
+        }
+        {  // fires and breaches are not cleared by a new fight setup or by the end of a fight
+            game::Ship a;
+            soloShip(a);
+            a.startFire(0);
+            a.breachRoom(1);
+            a.resetForCombat();
+            int fires = 0, breaches = 0;
+            for (int y = 0; y < 2; ++y)
+                for (int x = 0; x < 8; ++x) {
+                    fires += a.tile(x, y) && a.tile(x, y)->fire > 0;
+                    breaches += a.tile(x, y) && a.tile(x, y)->breach > 0;
+                }
+            CCHECK(fires > 0 && breaches > 0);
+        }
+    }
 }

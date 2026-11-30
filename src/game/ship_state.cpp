@@ -23,8 +23,9 @@ constexpr float kDoorBrokenTime = 7.0f;
 constexpr float kO2RefillPerBar = 1.2f;    // %/s per powered oxygen bar, every room
 constexpr float kO2Leak = 0.4f;            // %/s every room when oxygen system unpowered
 constexpr float kO2BreachDrain = 6.0f;     // %/s per breached tile
-constexpr float kO2AirlockDrain = 12.0f;   // %/s for a room with an open door to space
-constexpr float kO2DoorFlow = 0.8f;        // fraction of difference equalized per second through open doors
+// Open door to space empties the room instantly (wiki "Oxygen": "an airlock instantly drains the O2 in the room it is
+// opened in, and quickly drains the O2 from the connected rooms with opened doors").
+constexpr float kO2DoorFlow = 2.5f;        // UNVERIFIED: fraction of difference equalized per second through open doors
 constexpr float kO2FireUse = 1.5f;         // %/s per burning tile
 constexpr float kO2LaniusDrain = 1.0f;     // %/s per lanius in room
 constexpr float kSuffocateBelow = 5.0f;    // % O2
@@ -1420,8 +1421,15 @@ void Ship::tickOxygen(float dt) {
             rooms_[size_t(a)].oxygen -= flow;
             rooms_[size_t(b)].oxygen += flow;
         } else if (a >= 0 || b >= 0) {
-            rooms_[size_t(a >= 0 ? a : b)].oxygen -= kO2AirlockDrain * dt;
+            rooms_[size_t(a >= 0 ? a : b)].oxygen = 0.0f;  // vent instantly
         }
+    }
+    // Rooms with an open airlock stay at 0 even after the equalizing above refilled them.
+    for (int i = 0; i < layout_.doorCount; ++i) {
+        if (!doors_[size_t(i)].open()) continue;
+        const data::Door& d = layout_.doors[i];
+        int a = roomIndex(d.roomA), b = roomIndex(d.roomB);
+        if ((a >= 0) != (b >= 0)) rooms_[size_t(a >= 0 ? a : b)].oxygen = 0.0f;
     }
     for (RoomState& r : rooms_) r.oxygen = fminf(100.0f, fmaxf(0.0f, r.oxygen));
 }

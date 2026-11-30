@@ -66,6 +66,7 @@ void Battle::start(Ship* player, Ship* enemy, uint64_t seed, const data::Bluepri
         player->setFtlJam(enemy->augValue("FTL_JAMMER", 2.0f));
     }
     active_ = player && enemy;
+    solo_ = false;
     result_ = Result::None;
     rng_ = core::Rng(seed, 77);
     proj_.clear();
@@ -1009,6 +1010,23 @@ void Battle::setEnvironment(const std::string& env, const std::string& target) {
     if (enemy_) enemy_->setIonStorm(storm);
 }
 
+// Hazard without a fight (wiki "Environmental Hazards": the hazard stays while you stay at the beacon,
+// enemy or not). Only the player's ship exists; rocks / ASB shots fly at it.
+void Battle::startHazard(Ship* player, uint64_t seed, const std::string& env, const std::string& target) {
+    stop();
+    player_ = player;
+    enemy_ = nullptr;
+    rng_ = core::Rng(seed, 78);
+    solo_ = player != nullptr;
+    setEnvironment(env, target);
+}
+
+void Battle::tickHazard(float dt) {
+    if (!solo_ || !player_) return;
+    tickEnvironment(dt);
+    tickProjectiles(dt);
+}
+
 void Battle::tickEnvironment(float dt) {
     if (env_.empty() || env_ == "nebula" || env_ == "storm") return;
     envTimer_ -= dt;
@@ -1023,7 +1041,7 @@ void Battle::tickEnvironment(float dt) {
             w.image = "asteroid_1";
             return w;
         }();
-        int s = rng_.below(100) < 65 ? 1 : 0;  // shooter side: mostly hits the player
+        int s = solo_ ? 1 : rng_.below(100) < 65 ? 1 : 0;  // shooter side: mostly hits the player (only ship when alone)
         spawnShot(s, &rock, side(1 - s)->randomRoom(), -1, -1, -1);
         if (!proj_.empty()) {
             proj_.back().outTime = 0;
@@ -1035,6 +1053,7 @@ void Battle::tickEnvironment(float dt) {
         // no extra for both), 3-6 without (wiki "Environmental Hazards").
         for (int s = 0; s < 2; ++s) {
             Ship* sh = side(s);
+            if (!sh) continue;
             const bool up = sh->shieldLayers() > 0 || sh->superShield() > 0;
             const int n = up ? 1 + int(rng_.below(2)) : 3 + int(rng_.below(4));
             for (int k = 0; k < n; ++k) sh->startFire(sh->randomRoom());
@@ -1045,6 +1064,7 @@ void Battle::tickEnvironment(float dt) {
         // Ion pulse: ionizes a random system on both ships (shields hit like an ion shot).
         for (int s = 0; s < 2; ++s) {
             Ship* sh = side(s);
+            if (!sh) continue;
             // A Zoltan shield takes the whole pulse (3-4 points, any 1 point is enough), unless
             // the ship has no Shields system (a game bug; wiki "Zoltan Shield").
             if (sh->superShield() > 0 && sh->system(data::SYS_SHIELDS)) {
@@ -1074,6 +1094,7 @@ void Battle::tickEnvironment(float dt) {
             return w;
         }();
         int tgt = envTarget_ == "enemy" ? 1 : envTarget_ == "all" ? int(rng_.below(2)) : 0;
+        if (solo_) tgt = 0;  // no enemy to hit: the battery shoots you
         spawnShot(1 - tgt, &asb, side(tgt)->randomSystemRoom(), -1, -1, -1);
         if (!proj_.empty()) {
             proj_.back().outTime = 0;
@@ -1358,6 +1379,38 @@ void Battle::checkResult() {
     }
 }
 
+void Battle::tickProjectiles(float dt) {
+    for (Projectile& p : proj_) {
+        p.t += dt;
+        // Reaching the shield bubble: blocked there (resolve() rolls evasion first, as at the hull).
+        if (!p.resolved && !p.shieldChecked && p.shieldF < 1.0f && p.t >= p.outTime + p.inTime * p.shieldF) {
+            p.shieldChecked = true;
+            if (shieldStops(p)) resolve(p);
+        }
+        if (!p.resolved && p.t >= p.outTime + p.inTime) {
+            if (p.kind == ProjKind::Beam) {
+                p.resolved = true;  // arrival; damage happens while sweeping
+                if (side(1 - p.fromSide)->cloaked() && rng_.below(100) < 60) p.blocked = true;  // UNVERIFIED
+            } else {
+                resolve(p);
+            }
+        }
+        if (p.kind == ProjKind::Beam && p.resolved && p.sweep < 1.0f) tickBeam(p, dt);
+    }
+    // Drop finished projectiles (hits vanish; misses fly on for a moment; beams after the sweep).
+    size_t k = 0;
+    for (size_t i = 0; i < proj_.size(); ++i) {
+        const Projectile& p = proj_[i];
+        bool keep;
+        if (!p.resolved) keep = true;
+        else if (p.kind == ProjKind::Beam) keep = p.sweep < 1.0f;
+        else if (p.destroyed) keep = false;
+        else keep = !p.hit && p.missOffset > 0 && p.t < p.outTime + p.inTime + 0.5f;
+        if (keep) proj_[k++] = p;
+    }
+    proj_.resize(k);
+}
+
 void Battle::tick(float dt) {
     if (!active_ || result_ != Result::None) return;
     player_->setChargePaused(enemy_->cloaked());
@@ -1397,35 +1450,7 @@ void Battle::tick(float dt) {
         }
         ownBombs_.erase(ownBombs_.begin() + long(i));
     }
-    for (Projectile& p : proj_) {
-        p.t += dt;
-        // Reaching the shield bubble: blocked there (resolve() rolls evasion first, as at the hull).
-        if (!p.resolved && !p.shieldChecked && p.shieldF < 1.0f && p.t >= p.outTime + p.inTime * p.shieldF) {
-            p.shieldChecked = true;
-            if (shieldStops(p)) resolve(p);
-        }
-        if (!p.resolved && p.t >= p.outTime + p.inTime) {
-            if (p.kind == ProjKind::Beam) {
-                p.resolved = true;  // arrival; damage happens while sweeping
-                if (side(1 - p.fromSide)->cloaked() && rng_.below(100) < 60) p.blocked = true;  // UNVERIFIED
-            } else {
-                resolve(p);
-            }
-        }
-        if (p.kind == ProjKind::Beam && p.resolved && p.sweep < 1.0f) tickBeam(p, dt);
-    }
-    // Drop finished projectiles (hits vanish; misses fly on for a moment; beams after the sweep).
-    size_t k = 0;
-    for (size_t i = 0; i < proj_.size(); ++i) {
-        const Projectile& p = proj_[i];
-        bool keep;
-        if (!p.resolved) keep = true;
-        else if (p.kind == ProjKind::Beam) keep = p.sweep < 1.0f;
-        else if (p.destroyed) keep = false;
-        else keep = !p.hit && p.missOffset > 0 && p.t < p.outTime + p.inTime + 0.5f;
-        if (keep) proj_[k++] = p;
-    }
-    proj_.resize(k);
+    tickProjectiles(dt);
     for (int s = 0; s < 2; ++s) tickBoarders(s);
     checkResult();
 }
