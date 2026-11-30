@@ -43,6 +43,12 @@ public:
         shipOpen = true;
         sel_ = 0;
     }
+    // Reopen the store at the current beacon (menu entry; the star map's SQUARE does the same).
+    void openStore(game::Run& run) {
+        mapOpen = false;
+        sel_ = 0;
+        run.openStore();
+    }
     // True while an overlay owns the input (event, store, map, sector select, game over).
     bool active(const game::Run& run) const;
     void update(game::Run& run, const plat::InputState& in);

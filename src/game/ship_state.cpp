@@ -138,6 +138,7 @@ bool Ship::init(const data::ShipBlueprint& bp, const data::ShipLayout& layout, c
     shieldCharge_ = 0;
     shieldDrain_ = 0;
     superShield_ = superShieldMax_ = 0;
+    ftlCharge_ = 1.0f;  // the enemy Ship is reused: a previous enemy's escape charge must not carry over
     autofire_ = false;
     chargePaused_ = false;
     nextUid_ = side_ * 1000 + 1;

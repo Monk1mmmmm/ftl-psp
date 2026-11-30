@@ -1503,7 +1503,11 @@ struct ShipViewer {
                 // FTLPSP_HOLDSTORE=1 (screenshots): autoplay stops at the first store, the pad drives it.
                 static const bool holdStore = getenv("FTLPSP_HOLDSTORE") != nullptr;
                 if (autoplay && !(holdStore && run.phase() == game::Run::Phase::Store)) autoRun(1.0f / 60.0f);
-                else runUi.update(run, in);
+                else {
+                    const bool wasStore = run.phase() == game::Run::Phase::Store;
+                    runUi.update(run, in);
+                    if (wasStore && run.canOpenStore()) say("Store: reopen it from the menu (SELECT) while you stay here", 3.5f);
+                }
                 if (runUi.fleeTarget >= 0) {
                     battle.stop();
                     sim.setIonStorm(false);
@@ -1625,7 +1629,7 @@ struct ShipViewer {
         kCursorSpeed, kHintBar, kPowerBars, kControlsHelp, kDevTextures, kDevFonts,
         kDevFire, kDevBreach, kDevDamage, kDevReset, kDevNextEnemy, kDevPrevEnemy,
         kDevSector, kDevAutoplay, kDevRestart, kDevLastStand, kNewRun, kSandbox, kOpenHangar, kDevOverlay, kSaveStations, kDevKillEnemy,
-        kOpenAchievements, kDevUnlockAll, kDevResetProfile, kMusicVolume, kSoundVolume, kMainMenu, kDifficulty, kSaveGame,
+        kOpenAchievements, kDevUnlockAll, kDevResetProfile, kMusicVolume, kSoundVolume, kMainMenu, kDifficulty, kSaveGame, kOpenStore,
         kHangarShip0 = 100,  // + player ship index
         kAchievement0 = 300, // + achievement index (info only)
     };
@@ -1803,6 +1807,11 @@ struct ShipViewer {
         switch (p) {
             case Page::Main:
                 add(Item::Action, kResume, "Resume");
+                if (runMode && run.active() && run.canOpenStore()) {
+                    add(Item::Action, kOpenStore, "Store");
+                    snprintf(out[n - 1].note, sizeof out[n - 1].note, "%s",
+                             "Reopen this beacon's store (also: star map, SQUARE).");
+                }
                 if (runMode && run.active() && !runBlob.empty() && saveEnabled) {
                     add(Item::Action, kSaveGame, "Save game");
                     snprintf(out[n - 1].note, sizeof out[n - 1].note, "%s",
@@ -1967,6 +1976,11 @@ struct ShipViewer {
         if (!act && !valueKey && !enterKey) return;
         switch (it.id) {
             case kResume: menuOpen = false; break;
+            case kOpenStore:
+                menuOpen = false;
+                run.toast.clear();
+                runUi.openStore(run);
+                break;
             case kMainMenu: enterTitle(); break;
             case kOpenSettings: pushPage(Page::Settings); break;
             case kOpenHelp: pushPage(Page::Help); break;

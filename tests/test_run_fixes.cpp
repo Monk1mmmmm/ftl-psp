@@ -602,8 +602,24 @@ void testIntruders() {
     FCHECK(ship.intruderCount() <= 2);
 }
 
+// The enemy Ship object is reused: an escape charge from the last fight must not carry over.
+void testEnemyFtlReset() {
+    data::ShipLayout L;
+    L.rooms[L.roomCount++] = data::Room{0, 0, 0, 2, 2};
+    data::ShipBlueprint bp;
+    bp.name = "TEST";
+    bp.health = 10;
+    bp.maxPower = 4;
+    game::Ship enemy;
+    enemy.init(bp, L, nullptr);
+    enemy.setFtlCharge(0.4f);  // was escaping when the fight ended
+    enemy.init(bp, L, nullptr);  // next enemy
+    FCHECK(enemy.ftlReady() && enemy.ftlCharge() == 1.0f);
+}
+
 void testRunFixes() {
     testIntruders();
+    testEnemyFtlReset();
     testDiscardAugment();
     testDuplicateAugments();
     testStore();
