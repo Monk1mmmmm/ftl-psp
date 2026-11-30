@@ -161,6 +161,7 @@ int RunUi::shipRows(const game::Run& run, ShipRow* out, int max) const {
         if (s.system(data::SystemId(id))) add(1, id);
     for (int i = 0; i < int(s.weapons().size()); ++i) add(2, i);
     for (int i = 0; i < int(s.drones().size()); ++i) add(3, i);
+    for (int i = 0; i < int(run.augments().size()); ++i) add(6, i);
     for (int i = 0; i < int(run.cargo.size()); ++i) add(4, i);
     for (int i = 0; i < s.crewCount(); ++i)
         if (s.crew(i).alive && !s.hostile(s.crew(i)) && !s.crew(i).traits.drone) add(5, i);
@@ -251,6 +252,7 @@ void RunUi::updateShip(game::Run& run, const plat::InputState& in) {
         case 2: ok = run.unequipWeapon(r.id); break;
         case 3: ok = run.unequipDrone(r.id); break;
         case 4: ok = run.equipCargo(r.id); break;
+        case 6: return;  // augments: info only
         case 5:
             renameCrew_ = r.id;
             nameBuf_ = run.player()->crew(r.id).name;
@@ -261,6 +263,72 @@ void RunUi::updateShip(game::Run& run, const plat::InputState& in) {
     if (audio) audio->play(ok ? (r.kind <= 1 ? "upgradeSystem" : "acceptUpgrades") : "powerUpFail");
     int n2 = shipRows(run, rows, 64);
     if (sel_ >= n2) sel_ = n2 - 1;
+}
+
+// Item card: icon + title on top, the game's description, then the computed stats.
+void RunUi::drawCard(gfx::QuadBatch& qb, const ItemCard& c, int x, int y, int w, int h) const {
+    frame(qb, x, y, w, h, rgba(6, 10, 20, 235), rgba(70, 90, 130));
+    qb.flush();
+    if (!c.valid()) return;
+    const int pad = 6, lh = small->lineHeight() + 1;
+    int tx = x + pad;
+    const int iconBox = 36;
+    if (!c.icon.empty() && tc) {
+        if (const gfx::Texture* t = tc->get(c.icon.c_str())) {
+            float u0 = 0, v0 = 0, u1 = float(t->w), v1 = float(t->h);
+            if (c.srcW > 0 && c.srcH > 0) {
+                u0 = float(c.srcX) * t->sx();
+                v0 = float(c.srcY) * t->sy();
+                u1 = fminf(float(t->w), u0 + float(c.srcW) * t->sx());
+                v1 = fminf(float(t->h), v0 + float(c.srcH) * t->sy());
+            }
+            const float fw = u1 - u0, fh = v1 - v0;
+            if (fw > 0 && fh > 0) {
+                float sc = fminf(float(iconBox) / fw, float(iconBox) / fh);
+                sc = sc >= 2.0f ? 2.0f : sc >= 1.0f ? 1.0f : sc;
+                const float dw = floorf(fw * sc), dh = floorf(fh * sc);
+                plat::Sprite sp{float(x + pad) + floorf((float(iconBox) - dw) / 2), float(y + pad) + floorf((float(iconBox) - dh) / 2),
+                                dw, dh, u0, v0, u1, v1, 0xFFFFFFFF};
+                plat::drawSprites(t->handle, &sp, 1, false);
+            }
+            tx = x + pad + iconBox + 6;
+        }
+    }
+    const int tw = x + w - pad - tx;
+    const gfx::Font& tf = *body;
+    const int tl = tf.drawWrapped(0, 0, tw, c.title.c_str(), 0, 0, 3, true);
+    const int shown = tl > 3 ? 3 : tl;
+    const int titleH = shown * tf.lineHeight();
+    float ty = float(y + pad) + (tx > x + pad ? floorf((float(iconBox) - float(titleH)) / 2) : 0.0f);
+    if (ty < float(y + pad)) ty = float(y + pad);
+    tf.drawWrapped(float(tx), ty, tw, c.title.c_str(), rgba(255, 210, 60), 0, 3);
+    int cy = y + pad + (tx > x + pad ? iconBox : titleH) + 4;
+    const int iw = w - 2 * pad;
+    // Stats: consecutive ones share a line while they fit.
+    std::vector<std::string> lines;
+    for (const std::string& st : c.stats) {
+        if (!lines.empty() && small->measure((lines.back() + "   " + st).c_str()) <= iw) lines.back() += "   " + st;
+        else lines.push_back(st);
+    }
+    const int statsH = int(lines.size()) * lh;
+    const int bottom = y + h - pad;
+    int descLines = (bottom - cy - statsH - 4) / lh;
+    if (descLines < 0) descLines = 0;
+    const int full = c.desc.empty() ? 0 : small->drawWrapped(0, 0, iw, c.desc.c_str(), 0, 0, 1 << 20, true);
+    if (full > 0 && descLines > 0) {
+        const int n = full < descLines ? full : descLines;
+        small->drawWrapped(float(x + pad), float(cy), iw, c.desc.c_str(), rgba(190, 200, 215), 0, n);
+        cy += n * lh + 4;
+    }
+    for (const std::string& st : lines) {
+        if (cy + lh > bottom + 1) break;
+        small->draw(float(x + pad), float(cy), st.c_str(), rgba(235, 238, 245));
+        cy += lh;
+    }
+}
+
+namespace {
+constexpr int kListW = 200;  // list column of the ship screen and store; the item card takes the rest
 }
 
 void RunUi::drawShip(const game::Run& run, gfx::QuadBatch& qb, const game::Ship& ship) const {
@@ -277,6 +345,9 @@ void RunUi::drawShip(const game::Run& run, gfx::QuadBatch& qb, const game::Ship&
     if (first > n - visible) first = n - visible;
     if (first < 0) first = 0;
     int ry = y + 38;
+    const char* action = nullptr;
+    ItemCard card;
+    const ItemInfoSources& is = info;
     for (int i = first; i < n && i < first + visible; ++i) {
         const ShipRow& r = rows[i];
         char label[96], right[32] = "";
@@ -290,38 +361,74 @@ void RunUi::drawShip(const game::Run& run, gfx::QuadBatch& qb, const game::Ship&
                 break;
             case 1: {
                 const game::SystemState* s = ship.system(data::SystemId(r.id));
-                snprintf(label, sizeof label, "%s", data::systemName(data::SystemId(r.id)));
+                snprintf(label, sizeof label, "%s", systemTitle(info, data::SystemId(r.id)).c_str());
                 level = s ? s->capacity : 0;
                 cap = ship.systemMax(data::SystemId(r.id));
                 int c = run.upgradeCost(data::SystemId(r.id));
                 snprintf(right, sizeof right, c >= 0 ? "%d" : "MAX", c);
                 break;
             }
-            case 2: snprintf(label, sizeof label, "Weapon %d: %s  (to cargo)", r.id + 1, run.itemTitle(ship.weapons()[size_t(r.id)].bp->name).c_str()); break;
-            case 3: snprintf(label, sizeof label, "Drone %d: %s  (to cargo)", r.id + 1, run.itemTitle(ship.drones()[size_t(r.id)].bp->name).c_str()); break;
-            case 4: snprintf(label, sizeof label, "Cargo: %s  (equip)", run.itemTitle(run.cargo[size_t(r.id)]).c_str()); break;
+            case 2: snprintf(label, sizeof label, "W%d %s", r.id + 1, run.itemTitle(ship.weapons()[size_t(r.id)].bp->name).c_str()); break;
+            case 3: snprintf(label, sizeof label, "D%d %s", r.id + 1, run.itemTitle(ship.drones()[size_t(r.id)].bp->name).c_str()); break;
+            case 4: snprintf(label, sizeof label, "Cargo: %s", run.itemTitle(run.cargo[size_t(r.id)]).c_str()); break;
+            case 6: snprintf(label, sizeof label, "Augment: %s", run.itemTitle(run.augments()[size_t(r.id)]).c_str()); break;
             case 5: {
                 const game::Crew& c = ship.crew(r.id);
-                snprintf(label, sizeof label, "Crew: %s (%s)  (rename)", c.name.empty() ? "-" : c.name.c_str(), run.itemTitle(c.race).c_str());
+                snprintf(label, sizeof label, "%s (%s)", c.name.empty() ? "-" : c.name.c_str(), run.itemTitle(c.race).c_str());
                 snprintf(right, sizeof right, "%d HP", int(c.hp + 0.5f));
                 break;
             }
         }
         if (i == sel_) {
-            qb.rect(x + 6, ry, w - 12, lh, rgba(60, 90, 140, 160));
+            qb.rect(x + 6, ry, kListW - 6, lh, rgba(60, 90, 140, 160));
             qb.flush();
         }
         uint32_t col = i == sel_ ? rgba(255, 210, 60) : rgba(230, 230, 235);
+        {  // keep the label inside the list column
+            const int maxW = cap > 0 ? 106 - 16 : kListW - 22 - (right[0] ? small->measure(right) + 8 : 0);
+            for (size_t L = strlen(label); L > 2 && small->measure(label) > maxW; --L) label[L - 1] = 0;
+        }
         small->draw(float(x + 12), float(ry), label, col);
         if (cap > 0) {  // level pips
+            const int step = cap > 12 ? 3 : 5, pw = step - (cap > 12 ? 1 : 1);
             for (int b = 0; b < cap && b < 25; ++b)
-                qb.rect(x + 150 + b * 6, ry + 3, 4, lh - 6, b < level ? rgba(110, 230, 90) : rgba(50, 55, 65));
+                qb.rect(x + 106 + b * step, ry + 3, pw, lh - 6, b < level ? rgba(110, 230, 90) : rgba(50, 55, 65));
             qb.flush();
         }
-        if (right[0]) small->draw(float(x + w - 50), float(ry), right, col);
+        if (right[0]) small->draw(float(x + kListW - 8 - small->measure(right)), float(ry), right, col);
         ry += lh;
     }
-    drawFooter(x, y + h - 16, w, "{UPDOWN} Choose  {X} Upgrade / move  {O} Close", run.toast);
+    {  // the selected row's card
+        const ShipRow& r = rows[sel_ < n ? sel_ : 0];
+        switch (r.kind) {
+            case 0: card = reactorCard(ship.reactorBase(), run.reactorCost()); action = run.reactorCost() >= 0 ? "Upgrade" : nullptr; break;
+            case 1: {
+                const game::SystemState* s = ship.system(data::SystemId(r.id));
+                const int c = run.upgradeCost(data::SystemId(r.id));
+                card = systemCard(is, data::SystemId(r.id), s ? s->capacity : 0, ship.systemMax(data::SystemId(r.id)), c);
+                action = c >= 0 ? "Upgrade" : nullptr;
+                break;
+            }
+            case 2: card = weaponCard(is, *ship.weapons()[size_t(r.id)].bp); action = "To cargo"; break;
+            case 3: card = droneCard(is, *ship.drones()[size_t(r.id)].bp); action = "To cargo"; break;
+            case 4: card = cardByName(is, run.cargo[size_t(r.id)]); action = "Equip"; break;
+            case 6: card = cardByName(is, run.augments()[size_t(r.id)]); break;
+            case 5: {
+                const game::Crew& c = ship.crew(r.id);
+                card = crewCard(is, c.race);
+                card.title = (c.name.empty() ? std::string("-") : c.name) + " (" + card.title + ")";
+                char hp[40];
+                snprintf(hp, sizeof hp, "HP %d / %d", int(c.hp + 0.5f), int(c.traits.maxHp + 0.5f));
+                card.stats.insert(card.stats.begin(), hp);
+                action = "Rename";
+                break;
+            }
+        }
+    }
+    drawCard(qb, card, x + kListW + 4, y + 34, w - kListW - 10, h - 54);
+    char hint[96];
+    snprintf(hint, sizeof hint, "{UPDOWN} Choose  %s%s%s  {O} Close", action ? "{X} " : "", action ? action : "", "");
+    drawFooter(x, y + h - 16, w, hint, run.toast);
     if (renameCrew_ >= 0) drawRename(qb);
 }
 
@@ -461,6 +568,12 @@ void RunUi::updateMap(game::Run& run, const plat::InputState& in) {
         run.openSectorSelect();
         return;
     }
+    if (in.pressed & BTN_TRIANGLE && run.atExit() && run.phase() == P::Combat && run.fleeNextSector()) {
+        fleeTarget = run.current();  // main stops the fight
+        mapOpen = false;
+        mapSel_ = -1;
+        return;
+    }
     // At a store SQUARE opens it, so the distress call / wait moves to TRIANGLE there (without it
     // a ship with no fuel and no scrap could never leave).
     const bool altWait = run.canOpenStore() && !run.atExit();
@@ -496,8 +609,12 @@ void RunUi::updateMap(game::Run& run, const plat::InputState& in) {
     }
 }
 
-void RunUi::drawResources(const game::Run& run, const game::Ship& ship, float x, float y) const {
+void RunUi::drawResources(const game::Run& run, const game::Ship& ship, float x, float y, bool fuelOnly) const {
     float cx = x;
+    if (fuelOnly) {  // jump map: the header leaves no room for more
+        resBox(1, cx, y, run.fuel, run.fuel <= 3);
+        return;
+    }
     cx += float(resBox(0, cx, y - 4, run.scrap)) + 5;  // scrap art has less right margin
     cx += float(resBox(1, cx, y, run.fuel, run.fuel <= 3)) + 2;
     cx += float(resBox(2, cx, y, ship.missiles(), ship.missiles() == 0)) + 2;
@@ -661,7 +778,7 @@ void RunUi::drawMap(const game::Run& run, gfx::QuadBatch& qb, const game::Ship& 
     char hdr[128];
     snprintf(hdr, sizeof hdr, "SECTOR %d: %s", run.sector, run.sectorTitle().c_str());
     title->draw(10, 12, hdr, rgba(255, 200, 60));
-    drawResources(run, ship, float(20 + title->measure(hdr)), 8);
+    drawResources(run, ship, float(20 + title->measure(hdr)), 8, true);
     if (run.finalSector() && run.flagship() >= 0) {
         char st[96];
         if (run.baseTurns() > 0)
@@ -676,7 +793,7 @@ void RunUi::drawMap(const game::Run& run, gfx::QuadBatch& qb, const game::Ship& 
     const char* alt = !run.canOpenStore() || run.atExit() ? ""
                       : run.fuel <= 0 ? "  {TRI} Distress call" : run.canWait() ? "  {TRI} Wait" : "";
     snprintf(hint, sizeof hint, "{DPAD} Choose beacon  {X} %s  {O} Close%s%s%s", combat ? "Jump away (escape)" : "Jump (1 fuel)",
-             run.atExit() && !combat ? "  {TRI} Next sector" : "",
+             run.atExit() ? "  {TRI} Next sector" : "",
              run.canOpenStore() ? "  {SQ} Store" : run.fuel <= 0 && !combat ? "  {SQ} Distress call"
                                                    : run.canWait() ? "  {SQ} Wait" : "", alt);
     qb.rect(0, plat::kScreenH - 16, plat::kScreenW, 16, rgba(0, 0, 0, 220));
@@ -864,7 +981,7 @@ void RunUi::drawStore(const game::Run& run, gfx::QuadBatch& qb, const game::Ship
             col = dim ? rgba(110, 110, 120) : run.scrap >= it.price ? rgba(230, 230, 235) : rgba(200, 120, 110);
             char price[24];
             snprintf(price, sizeof price, it.soldOut ? "SOLD" : "%d", it.price);
-            small->draw(float(x + w - 60), float(ry + (lh - small->lineHeight()) / 2), price, col);
+            small->draw(float(x + kListW - 10 - small->measure(price)), float(ry + (lh - small->lineHeight()) / 2), price, col);
         } else {
             const char* what = "weapon";
             const std::string* name = nullptr;
@@ -880,20 +997,67 @@ void RunUi::drawStore(const game::Run& run, gfx::QuadBatch& qb, const game::Ship
                 what = "cargo";
                 name = &run.cargo[size_t(k)];
             }
-            snprintf(buf, sizeof buf, "Sell %s: %s", what, run.itemTitle(*name).c_str());
+            snprintf(buf, sizeof buf, "Sell: %s", run.itemTitle(*name).c_str());
+            (void)what;
             col = rgba(200, 200, 150);
             char price[24];
             snprintf(price, sizeof price, "+%d", run.sellPrice(*name));
-            small->draw(float(x + w - 60), float(ry + (lh - small->lineHeight()) / 2), price, col);
+            small->draw(float(x + kListW - 10 - small->measure(price)), float(ry + (lh - small->lineHeight()) / 2), price, col);
         }
         if (i == sel_) {
-            qb.rect(x + 6, ry, w - 12, lh, rgba(60, 90, 140, 160));
+            qb.rect(x + 6, ry, kListW - 6, lh, rgba(60, 90, 140, 160));
             qb.flush();
+        }
+        if (!strchr(buf, '{')) {  // keep plain labels clear of the price column
+            for (size_t L = strlen(buf); L > 2 && small->measure(buf) > kListW - 42; --L) buf[L - 1] = 0;
         }
         const int off = (lh - small->lineHeight()) / 2;  // plain text centred in the 17 px row
         drawRich(*small, float(x + 12), float(strchr(buf, '{') ? ry : ry + off), 0, buf,
                  i != sel_ ? col : dim ? rgba(170, 150, 110) : rgba(255, 210, 60));
         ry += lh;
+    }
+    if (rows > 0) {  // the selected row's card
+        int k;
+        const StoreRow kind = storeRow(run, ship, sel_ < rows ? sel_ : 0, k);
+        const ItemInfoSources& is = info;
+        ItemCard card;
+        if (kind == StoreRow::Stock) {
+            const game::StoreItem& it = run.store()[size_t(k)];
+            using SI = game::StoreItem;
+            auto simple = [&](const char* t, const char* d, int ico, int price) {
+                ItemCard c;
+                c.title = t;
+                c.desc = d;
+                c.icon = kUiIcon[ico];
+                if (price > 0) c.stats.push_back("Cost " + std::to_string(price));
+                return c;
+            };
+            switch (it.kind) {
+                case SI::Fuel: card = simple("Fuel", "Each jump to another beacon uses 1 fuel.", 1, it.price); break;
+                case SI::Missiles: card = simple("Missile", "Ammunition for missile weapons.", 2, it.price); break;
+                case SI::DroneParts: card = simple("Drone part", "One part is spent each time a drone is launched.", 3, it.price); break;
+                case SI::Repair: card = simple("Hull repair", "Restores 1 hull point.", 0, it.price); card.icon.clear(); break;
+                case SI::Crew: card = crewCard(is, it.name); break;
+                case SI::System: {
+                    const data::SystemId id = data::systemFromName(it.name.c_str());
+                    const data::ItemInfo* si = is.bps ? is.bps->systemInfo(it.name.c_str()) : nullptr;
+                    card = systemCard(is, id, 1, si && si->maxPower ? si->maxPower : 1, -1);
+                    card.stats.insert(card.stats.begin(), "Installs at level 1");
+                    break;
+                }
+                default: card = cardByName(is, it.name); break;
+            }
+            if (it.kind == SI::System) card.stats.push_back("Cost " + std::to_string(it.price));
+        } else if (kind == StoreRow::Weapon) {
+            card = weaponCard(is, *ship.weapons()[size_t(k)].bp);
+        } else if (kind == StoreRow::Drone) {
+            card = droneCard(is, *ship.drones()[size_t(k)].bp);
+        } else if (kind == StoreRow::Augment) {
+            card = cardByName(is, run.augments()[size_t(k)]);
+        } else {
+            card = cardByName(is, run.cargo[size_t(k)]);
+        }
+        drawCard(qb, card, x + kListW + 4, y + 34, w - kListW - 10, h - 54);
     }
     drawFooter(x, y + h - 16, w, "{UPDOWN} Choose  {X} Buy / sell  {O} Leave store", run.toast);
 }

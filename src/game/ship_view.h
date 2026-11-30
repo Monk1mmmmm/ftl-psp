@@ -63,6 +63,7 @@ public:
     // Barrel direction of mount i (unit vector, screen axes): rotated mounts point right, others up.
     bool mountDir(int i, float& dx, float& dy) const;
     // Shield ellipse in world px (centre, semi-axes); false if the layout has none.
+    void hullCenter(float& cx, float& cy) const;  // hull image centre, grid px
     bool shieldEllipse(float& cx, float& cy, float& a, float& b) const;
     // World center of a room.
     bool roomCenter(int roomId, float& wx, float& wy) const;
@@ -106,6 +107,7 @@ private:
 
     float gridX() const { return float(layout_.xOffset * data::kTile); }
     float gridY() const { return float(layout_.yOffset * data::kTile); }
+    void drawHull(const View& v, float wx, float wy) const;
     void drawTex(const gfx::Texture* t, const View& v, float wx, float wy, uint32_t tint = 0xFFFFFFFF) const;
 
     const data::ShipBlueprint* bp_ = nullptr;

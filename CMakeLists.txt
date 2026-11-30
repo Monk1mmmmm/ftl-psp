@@ -38,6 +38,7 @@ set(GAME_SRC
   src/ui/settings.cpp
   src/ui/power_hud.cpp
   src/ui/run_ui.cpp
+  src/ui/item_info.cpp
   src/gfx/button_icons.cpp
   src/audio/audio.cpp
 )

@@ -8,6 +8,7 @@
 #include "gfx/font.h"
 #include "gfx/texture_cache.h"
 #include "platform/platform.h"
+#include "ui/item_info.h"
 
 namespace data { class TextDb; }
 
@@ -21,6 +22,7 @@ public:
     gfx::ButtonIcons* icons = nullptr;
     gfx::TextureCache* tc = nullptr;
     audio::Audio* audio = nullptr;  // UI sounds (store, upgrades); may be null
+    ItemInfoSources info;           // blueprints / text / animations for the item cards
 
     // Resource art from the game (statusUI counter boxes). kind: 0 scrap, 1 fuel, 2 missiles, 3 drone parts.
     // Box with the value printed in its right part (FTL top-bar style); returns width.
@@ -56,10 +58,12 @@ private:
     int outcomeBox(gfx::QuadBatch& qb, int cx, int y, const std::string& summary, bool measureOnly) const;
     void drawStore(const game::Run& run, gfx::QuadBatch& qb, const game::Ship& ship) const;
     void drawSectorSelect(const game::Run& run, gfx::QuadBatch& qb) const;
-    void drawResources(const game::Run& run, const game::Ship& ship, float x, float y) const;
+    void drawResources(const game::Run& run, const game::Ship& ship, float x, float y, bool fuelOnly = false) const;
     int storeRows(const game::Run& run, const game::Ship& ship) const;
     // Ship screen rows: kind 0 reactor, 1 system(id), 2 unequip weapon(i), 3 unequip drone(i), 4 equip cargo(i),
-    // 5 rename crew(crew index)
+    // 5 rename crew(crew index), 6 augment(i) (info only)
+    // Item card panel (description, stats, icon) in the box x,y,w,h; `action` = what X does (may be null).
+    void drawCard(gfx::QuadBatch& qb, const ItemCard& c, int x, int y, int w, int h) const;
     struct ShipRow {
         int kind, id;
     };

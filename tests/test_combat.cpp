@@ -74,6 +74,7 @@ struct Fight {
         makeShip(bpB, lb, shieldsB, enginesB);
         lb.ellipseW = ellW;
         lb.ellipseH = ellH;
+        lb.imgX = 0, lb.imgY = 0, lb.imgW = 280, lb.imgH = 70;  // hull image centre (140, 35): the bubble centre
         a.setSide(0);
         a.init(bpA, la);
         b.setSide(1);
@@ -176,7 +177,7 @@ void testCombat() {
         CCHECK(gotHit);
         if (gotHit) {
             const game::Battle::Event& e = hit;
-            // Room bounds 8x2 tiles: centre (140, 35).
+            // Hull image 280x70: centre (140, 35).
             const float u = (e.gx - 140.0f) / 200.0f, v = (e.gy - 35.0f) / 100.0f;
             CCHECK(fabsf(u * u + v * v - 1.0f) < 0.02f);
         }

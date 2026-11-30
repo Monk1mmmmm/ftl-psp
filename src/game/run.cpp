@@ -560,6 +560,17 @@ bool Run::fleeTo(int b) {
     return jump(b);
 }
 
+bool Run::fleeNextSector() {
+    // At the sector exit with the FTL drive charged: leave the fight for the next sector (no fuel, as
+    // from the map). UNVERIFIED: the original may differ for fuel cost.
+    if (phase_ != Phase::Combat || !atExit() || !player_->ftlReady() || bossFight_) return false;
+    encounter_ = nullptr;
+    hostile_ = false;
+    phase_ = Phase::Map;
+    openSectorSelect();
+    return phase_ == Phase::SectorSelect;
+}
+
 void Run::waitForRescue() {
     if (fuel > 0 || phase_ != Phase::Map) return;
     fleetX_ += kFleetStep;

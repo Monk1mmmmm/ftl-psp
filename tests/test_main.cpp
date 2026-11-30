@@ -225,6 +225,34 @@ static void testShipFocus() {
     hold(0);
     hi.setTargeting(false);
     CHECK(!hi.ownFocus());
+
+    // R + Start opens the ship screen: one command (no pause), and R's release does not refocus the enemy.
+    hold(0);
+    hold(BTN_R);
+    hold(BTN_R | BTN_START);
+    CHECK(q.count == 1 && q.items[0].type == ui::Cmd::OpenShip);
+    hold(0);
+    hi.setCursor(110, 110);
+    hold(0);
+    hi.setTargeting(true);
+    hold(BTN_L);
+    hold(0);
+    CHECK(hi.ownFocus() && at() == 1);
+    hold(BTN_R);
+    hold(BTN_R | BTN_START);
+    CHECK(q.count == 1 && q.items[0].type == ui::Cmd::OpenShip);
+    hold(BTN_R);
+    hold(0);
+    CHECK(hi.ownFocus() && at() == 1);  // stayed on the own ship
+    hi.setTargeting(false);
+    // Start alone is still the pause; L+R+Start still the battery.
+    hold(BTN_START);
+    CHECK(q.count == 1 && q.items[0].type == ui::Cmd::TogglePause);
+    hold(0);
+    hold(BTN_L | BTN_R);
+    hold(BTN_L | BTN_R | BTN_START);
+    CHECK(q.count == 1 && q.items[0].type == ui::Cmd::Battery);
+    hold(0);
 }
 
 // R + face: what the press does, with and without an enemy; a dropped aim leaves no D-pad state.

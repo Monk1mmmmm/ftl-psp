@@ -712,7 +712,7 @@ struct ShipViewer {
     gfx::QuadBatch batch;
     plat::InputState in;
     int cur = 0, loaded = -1;
-    bool ok = false, zoom = false, paused = false;
+    bool ok = false, paused = false;
     float panX = 0, panY = 0;
     uint64_t loadUs = 0;
     uint32_t fps = 0;
@@ -748,7 +748,7 @@ struct ShipViewer {
         : pak(p), bps(b), anims(a), text(tx), cache(p) {}
 
     // Combat layout (PSP): player ship centered in the left ~62% of the screen, enemy ship in a
-    // panel on the right. Both at world scale 0.375 (PC layout scaled), zoom doubles the player view.
+    // panel on the right. Both at world scale 0.375 (PC layout scaled).
     static constexpr int kEnemyPanelX = 300, kEnemyPanelY = 24, kEnemyPanelW = 176, kEnemyPanelH = 196;
     // Screen rect of a ship's view (projectile legs are only drawn inside their view).
     struct Rc {
@@ -768,10 +768,10 @@ struct ShipViewer {
     static constexpr Rc kEnemyRc{float(kEnemyPanelX), float(kEnemyPanelY), float(kEnemyPanelX + kEnemyPanelW),
                                  float(kEnemyPanelY + kEnemyPanelH)};
     void computeView() {
-        view.scale = zoom ? 0.75f : 0.375f;
+        view.scale = 0.375f;
         float x0, y0, x1, y1;
         ship.bounds(x0, y0, x1, y1);
-        float cx = enemyOk && !zoom ? 150.0f : plat::kScreenW / 2.0f;
+        float cx = enemyOk ? 150.0f : plat::kScreenW / 2.0f;
         view.ox = floorf(cx - (x0 + x1) / 2 * view.scale + panX);
         view.oy = floorf(plat::kScreenH / 2 - 8 - (y0 + y1) / 2 * view.scale + panY);
         if (enemyOk) {
@@ -1002,7 +1002,7 @@ struct ShipViewer {
     void drawFx() {
         for (const Fx& f : fx) {
             if (f.t < 0) continue;
-            if (f.side == 1 && (!enemyOk || zoom)) continue;
+            if (f.side == 1 && !enemyOk) continue;
             game::ShipView& sv = f.side == 0 ? ship : enemyView;
             const game::View& v = f.side == 0 ? view : eview;
             float x = v.sx(sv.gridToWorldX(f.gx)), y = v.sy(sv.gridToWorldY(f.gy));
@@ -1179,7 +1179,12 @@ struct ShipViewer {
                 pageStack[0] = Page::Main;
                 pageSel[0] = 0;
                 break;
-            case ui::Cmd::ToggleZoom: zoom = !zoom; break;
+            case ui::Cmd::OpenShip:
+                if (runMode && run.active() && (run.phase() == game::Run::Phase::Map || run.phase() == game::Run::Phase::Combat)) {
+                    run.toast.clear();
+                    runUi.openShip();
+                }
+                break;
             case ui::Cmd::SelectCrew: {
                 // b: 0 = k-th own crew (shortcut), 1 = add k-th own crew, 2 = direct crew index (cursor)
                 int i = c.b == 2 ? c.a : ownCrew(c.a);
@@ -1495,7 +1500,9 @@ struct ShipViewer {
                 targeting = -1;
             }
             if (runUi.active(run)) {
-                if (autoplay) autoRun(1.0f / 60.0f);
+                // FTLPSP_HOLDSTORE=1 (screenshots): autoplay stops at the first store, the pad drives it.
+                static const bool holdStore = getenv("FTLPSP_HOLDSTORE") != nullptr;
+                if (autoplay && !(holdStore && run.phase() == game::Run::Phase::Store)) autoRun(1.0f / 60.0f);
                 else runUi.update(run, in);
                 if (runUi.fleeTarget >= 0) {
                     battle.stop();
@@ -1556,13 +1563,12 @@ struct ShipViewer {
         const bool ownAim = aim == Aim::Weapon && targeting >= 0 && targeting < int(sim.weapons().size()) &&
                             sim.weapons()[size_t(targeting)].bp->support();
         input.setTargeting(aim != Aim::None && !ownAim);
-        if (input.targeting()) zoom = false;  // zoom hides the enemy rooms: nothing to pick
         computeView();
         targets.clear();
         if (ok) {
             ship.addTargets(view, sim, targets);
             if (settings && settings->selectPowerBars) power.addTargets(targets);
-            if (enemyOk && !zoom) enemyView.addEnemyTargets(eview, targets);
+            if (enemyOk) enemyView.addEnemyTargets(eview, targets);
         }
         cmds.clear();
         input.update(in, targets, cmds);
@@ -1618,7 +1624,7 @@ struct ShipViewer {
         kResume, kOpenSettings, kOpenHelp, kOpenDev, kOpenSettingsControls,
         kCursorSpeed, kHintBar, kPowerBars, kControlsHelp, kDevTextures, kDevFonts,
         kDevFire, kDevBreach, kDevDamage, kDevReset, kDevNextEnemy, kDevPrevEnemy,
-        kDevSector, kDevAutoplay, kDevRestart, kDevLastStand, kNewRun, kSandbox, kShipScreen, kOpenHangar, kDevOverlay, kSaveStations, kDevKillEnemy,
+        kDevSector, kDevAutoplay, kDevRestart, kDevLastStand, kNewRun, kSandbox, kOpenHangar, kDevOverlay, kSaveStations, kDevKillEnemy,
         kOpenAchievements, kDevUnlockAll, kDevResetProfile, kMusicVolume, kSoundVolume, kMainMenu, kDifficulty, kSaveGame,
         kHangarShip0 = 100,  // + player ship index
         kAchievement0 = 300, // + achievement index (info only)
@@ -1803,8 +1809,6 @@ struct ShipViewer {
                              "Saves the last checkpoint (your arrival at this beacon) to a save slot. "
                              "LOAD on the main menu brings it back.");
                 }
-                if (runMode && run.active() && run.phase() == game::Run::Phase::Map)
-                    add(Item::Action, kShipScreen, "Ship: upgrades & cargo");
                 add(Item::Action, kSaveStations, "Save crew stations (here)");
                 add(Item::Sub, kOpenHangar, "New run: choose ship");
                 add(Item::Action, kNewRun, "New run (same ship)");
@@ -2024,11 +2028,6 @@ struct ShipViewer {
                 loaded = -1;
                 menuOpen = false;
                 break;
-            case kShipScreen:
-                menuOpen = false;
-                run.toast.clear();
-                runUi.openShip();
-                break;
             case kOpenHangar: pushPage(Page::Hangar); break;
             case kOpenAchievements: pushPage(Page::Achievements); break;
             case kDevUnlockAll:
@@ -2098,7 +2097,7 @@ struct ShipViewer {
         if (S) { snprintf(out, n, "{TRI}{X} Shields +/-  {SQ}{O} Engines +/-\n{UPDOWN} Oxygen +/-  {LEFTRIGHT} Medbay +/-"); return; }
         if (L && R) { snprintf(out, n, "{X} Jump  {SQ} Open doors  {O} Close doors  {TRI} Stations (hold: save)\n{UP} Cloak  {DOWN} Teleport  {LEFT} Hack  {RIGHT} Mind  {START} Battery"); return; }
         // R stays one line: the weapon bar under it is what you look at while holding R.
-        if (R) { snprintf(out, n, "{X}{O}{SQ}{TRI} Weapons  {UP}{RIGHT}{DOWN} Drones  {LEFT} Autofire  {START} Zoom"); return; }
+        if (R) { snprintf(out, n, "{X}{O}{SQ}{TRI} Weapons  {UP}{RIGHT}{DOWN} Drones  {LEFT} Autofire  {START} Upgrades"); return; }
         if (L) {
             char lk[48] = "";
             for (int i = 0; i < sim.crewCount(); ++i)  // selected Crystal first, else the first one
@@ -2263,7 +2262,7 @@ struct ShipViewer {
             "{R}+{X}{O}{SQ}{TRI} Weapon 1-4",
             "    No enemy: switches weapon power on / off",
             "{R}+{UP}{RIGHT}{DOWN} Drone 1-3     {R}+{LEFT} Autofire",
-            "{R}+{START} Zoom",
+            "{R}+{START} Ship upgrades & cargo",
             "#SHIP (HOLD {L}+{R})",
             "{X} FTL jump     {TRI} Return to stations (hold: save stations)",
             "{SQ} Open all doors     {O} Close all doors",
@@ -2621,7 +2620,7 @@ struct ShipViewer {
         int around = attack ? 1 - side : side;
         game::ShipView& sv = around == 0 ? ship : enemyView;
         const game::View& v = around == 0 ? view : eview;
-        if (around == 1 && (!enemyOk || zoom)) return false;
+        if (around == 1 && !enemyOk) return false;
         float x0, y0, x1, y1;
         sv.bounds(x0, y0, x1, y1);
         float cx = v.sx((x0 + x1) / 2), cy = v.sy((y0 + y1) / 2);
@@ -2670,7 +2669,7 @@ struct ShipViewer {
             game::ShipView& target = fromPlayer ? enemyView : ship;
             const game::View& sv = fromPlayer ? view : eview;
             const game::View& tv = fromPlayer ? eview : view;
-            if (!enemyOk || zoom) continue;
+            if (!enemyOk) continue;
             float mx, my;
             float tx = target.gridToWorldX(p.tx), ty = target.gridToWorldY(p.ty);
             if (p.artRoom >= 0) shooter.roomCenter(p.artRoom, mx, my);  // artillery: out of its room
@@ -2779,10 +2778,14 @@ struct ShipViewer {
             int len = a->length > 0 ? a->length : 1;
             int frame = int(p.t / (a->time > 0 ? a->time : 0.5f) * len) % len;
             int col = a->x + frame, row = rows - 1 - a->y;
-            // Projectile art points right; rotated around its centre to the flight direction.
+            // Laser art points right; missile art (frame taller than wide, nose up) points up, so it gets
+            // a +90 deg offset. Rotated around its centre to the flight direction. Bombs (square art) don't turn.
+            const bool tall = fv > fu * 1.2f;
+            const bool bomb = p.bp->kind == data::WeaponType::Bomb;
+            const float artAngle = bomb ? 0.0f : tall ? flyAngle + 1.5707963f : flyAngle;
             plat::Sprite sp{x - fu / 2, y - fv / 2, fu, fv, col * fu, row * fv, (col + 1) * fu, (row + 1) * fv, 0xFFFFFFFF};
-            sp.angle = flyAngle;
-            const bool axis = fabsf(sinf(flyAngle)) < 0.01f && cosf(flyAngle) > 0;  // plain: keep it pixel-crisp
+            sp.angle = artAngle;
+            const bool axis = fabsf(sinf(artAngle)) < 0.01f && cosf(artAngle) > 0;  // plain: keep it pixel-crisp
             if (axis) {
                 sp.angle = 0;
                 sp.x = floorf(sp.x);
@@ -2890,7 +2893,7 @@ struct ShipViewer {
         for (int i = 0; i < int(ws.size()); ++i) {
             float wx, wy;
             const bool own = ws[size_t(i)].targetOwn;  // heal / repair bomb on our ship
-            if (ws[size_t(i)].targetRoom < 0 || (zoom && !own)) continue;
+            if (ws[size_t(i)].targetRoom < 0) continue;
             if (own ? !ship.roomCenter(ws[size_t(i)].targetRoom, wx, wy)
                     : !enemyView.roomCenter(ws[size_t(i)].targetRoom, wx, wy)) continue;
             const auto& vw = own ? view : eview;
@@ -3127,7 +3130,7 @@ struct ShipViewer {
         plat::beginFrame(rgba(8, 10, 20));
         drawBackdrop();
         batch.clear();
-        if (enemyOk && !zoom) {
+        if (enemyOk) {
             batch.rect(kEnemyPanelX, kEnemyPanelY, kEnemyPanelW, kEnemyPanelH, rgba(20, 30, 50, 200));
             batch.rect(kEnemyPanelX, kEnemyPanelY, kEnemyPanelW, 1, rgba(90, 110, 140));
             batch.rect(kEnemyPanelX, kEnemyPanelY + kEnemyPanelH - 1, kEnemyPanelW, 1, rgba(90, 110, 140));
@@ -3153,7 +3156,7 @@ struct ShipViewer {
             }
             drawFx();
             drawStatusHud();
-            if (enemyOk && !zoom) {
+            if (enemyOk) {
                 if (!enemy.destroyed()) {
                     const int lvl = sensorLevel();
                     drawEnemyIon();
@@ -3368,6 +3371,7 @@ int main(int, char**) {
     sv.runUi.small = &smallFont;
     sv.runUi.icons = &icons;
     sv.runUi.tc = &sv.cache;
+    sv.runUi.info = ui::ItemInfoSources{&bps, &text, &anims};
     if (const char* e = getenv("FTLPSP_SANDBOX")) sv.runMode = atoi(e) == 0;
     if (const char* e = getenv("FTLPSP_SEED")) {
         sv.runSeed = uint64_t(atoll(e));

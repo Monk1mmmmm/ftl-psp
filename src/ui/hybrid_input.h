@@ -87,7 +87,7 @@ private:
     int lockId_ = -1;
     DpadMode dpadMode_ = DpadMode::Rooms;
     bool lDown_ = false, lChord_ = false, lWithR_ = false;
-    bool rDown_ = false, rWithL_ = false;
+    bool rDown_ = false, rWithL_ = false, rOpened_ = false;  // rOpened_: R+Start opened the ship screen
     bool systemsMode_ = false;
     bool targeting_ = false;
     bool ownFocus_ = false;

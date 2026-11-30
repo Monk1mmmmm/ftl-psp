@@ -34,3 +34,11 @@ Event semantics follow the XML (docs/formats/events.md); everything else is **UN
 
 Autoplay (`FTLPSP_AUTOPLAY=1` / Developer menu) also drives runs: first choice in every dialog, buys fuel/repairs
 when low, jumps toward the exit preferring unvisited beacons, takes the first sector offered.
+
+## Intruders persist; fleeing from the sector exit
+
+- Event `<boarders>` and `class="traitor"` crew are real hostile crew on the player ship. They stay aboard through jumps and
+  new fights until killed (only corpses are removed at a fight start). Previously `Ship::resetForCombat` erased living
+  hostiles, so boarders from an event that also started a fight (or any next fight) vanished.
+- At the sector exit beacon in combat with the FTL drive charged, the map's TRIANGLE ("Next sector") ends the fight and opens
+  the sector select (`Run::fleeNextSector`). No fuel is charged, as from the normal exit. UNVERIFIED against the original.

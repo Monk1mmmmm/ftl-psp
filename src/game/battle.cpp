@@ -237,8 +237,8 @@ void Battle::setApproach(Projectile& p) {
         p.inDist = 600.0f;
         return;
     }
-    float cx, cy;
-    L.shieldCenter(cx, cy);
+    // Bubble is centred on the hull image (same as ShipView::hullCenter).
+    const float cx = float(L.imgX) + float(L.imgW) * 0.5f, cy = float(L.imgY) + float(L.imgH) * 0.5f;
     // Ray T + s*u against ((x-cx)/a)^2 + ((y-cy)/b)^2 = 1, positive root.
     const float px = (p.tx - cx) / a, py = (p.ty - cy) / b, vx = ux / a, vy = uy / b;
     const float A = vx * vx + vy * vy, B = 2 * (px * vx + py * vy), C = px * px + py * py - 1;

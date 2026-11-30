@@ -561,7 +561,49 @@ void testDiscardAugment() {
 
 }  // namespace
 
+// Intruders from events: boarders and traitors spawn, and stay aboard through jumps / new fights.
+void testIntruders() {
+    static data::EventDb db;
+    loadEvents(db,
+               "<FTL><event name=\"START_BEACON\"><text>Hello.</text>"
+               "<boarders min=\"2\" max=\"2\" class=\"human\"/></event>"
+               "<sectorDescription name=\"CIVILIAN_SECTOR\"><startEvent>START_BEACON</startEvent></sectorDescription></FTL>");
+    static data::TextDb text;
+    static data::Blueprints bps;
+    loadBlueprints(bps, "<FTL><weaponBlueprint name=\"W_S\"><cost>45</cost></weaponBlueprint></FTL>");
+    data::ShipLayout L;
+    L.rooms[L.roomCount++] = data::Room{0, 0, 0, 2, 2};
+    L.rooms[L.roomCount++] = data::Room{1, 2, 0, 2, 2};
+    L.doors[L.doorCount++] = data::Door{2, 0, 0, 1, true};
+    data::ShipBlueprint bp;
+    bp.name = "TEST";
+    bp.health = 30;
+    bp.maxPower = 8;
+    bp.crewClasses = {"human", "human", "human"};
+    bp.crewCount = 3;
+    game::Ship ship;
+    ship.init(bp, L, &bps);
+    game::Run run;
+    run.shipName = "TEST";
+    run.start(bps, db, text, &ship, 11);
+    FCHECK(ship.intruderCount() == 2);  // the start event's boarders are aboard
+    ship.onJump();
+    FCHECK(ship.intruderCount() == 2);  // a jump doesn't remove them
+    int dead = -1;
+    for (int i = 0; i < ship.crewCount(); ++i)
+        if (!ship.hostile(ship.crew(i))) { dead = i; break; }
+    ship.crewMut(dead).alive = false;
+    const int before = ship.crewCount();
+    ship.resetForCombat();  // new fight: corpses go, living intruders stay
+    FCHECK(ship.crewCount() == before - 1 && ship.intruderCount() == 2);
+    FCHECK(!run.fleeNextSector());  // not in combat
+    // they keep acting without any enemy ship
+    for (int i = 0; i < 600; ++i) ship.tick(1.0f / 60.0f);
+    FCHECK(ship.intruderCount() <= 2);
+}
+
 void testRunFixes() {
+    testIntruders();
     testDiscardAugment();
     testDuplicateAugments();
     testStore();

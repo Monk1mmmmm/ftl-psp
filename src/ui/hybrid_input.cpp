@@ -6,7 +6,7 @@ namespace ui {
 
 const char* cmdName(Cmd c) {
     static const char* const kNames[] = {
-        "None", "TogglePause", "OpenMenu", "ToggleZoom", "SelectCrew", "SelectAllCrew", "Deselect", "MoveCrew",
+        "None", "TogglePause", "OpenMenu", "OpenShip", "SelectCrew", "SelectAllCrew", "Deselect", "MoveCrew",
         "PowerUp", "PowerDown", "ToggleWeapon", "ToggleDrone", "ToggleAutofire", "TargetRoom", "ToggleDoor",
         "OpenAllDoors", "CloseAllDoors", "ReturnToStations", "Jump", "Cloak", "TeleportSend", "Hack",
         "MindControl", "Battery", "RoomAction", "SaveStations", "CrewPower",
@@ -131,6 +131,7 @@ void HybridInput::update(const plat::InputState& in, const TargetSet& targets, C
     if (in.pressed & BTN_R) {
         rDown_ = true;
         rWithL_ = false;
+        rOpened_ = false;
     }
     if (L && R) lWithR_ = rWithL_ = true;
     if (L && (in.pressed & ~BTN_L)) lChord_ = true;
@@ -157,7 +158,7 @@ void HybridInput::update(const plat::InputState& in, const TargetSet& targets, C
         lDown_ = false;
     }
     if (in.released & BTN_R) {
-        if (rDown_ && !rWithL_ && ownFocus_) {  // back to the enemy after L
+        if (rDown_ && !rWithL_ && !rOpened_ && ownFocus_) {  // back to the enemy after L
             const int c = current(targets);
             ownFocus_ = false;
             if (c >= 0 && targets.items[c].kind == TargetKind::EnemyRoom) {
@@ -277,7 +278,10 @@ void HybridInput::update(const plat::InputState& in, const TargetSet& targets, C
         for (int i = 0; i < 3; ++i)
             if (in.pressed & kDir[i]) out.push(Cmd::ToggleDrone, i);
         if (in.pressed & BTN_LEFT) out.push(Cmd::ToggleAutofire);
-        if (in.pressed & BTN_START) out.push(Cmd::ToggleZoom);
+        if (in.pressed & BTN_START) {  // ship screen; R's release must not also move the focus
+            out.push(Cmd::OpenShip);
+            rOpened_ = true;
+        }
         return;
     }
     if (L) {  // crew

@@ -40,7 +40,7 @@ back to the enemy rooms. Heal / repair bombs always stay on your own ship.
 | R + ✕ ○ □ △ | Weapon 1–4: unpowered → power + aim; aiming → power off; powered → aim. ✕ on an enemy room sets the target. Beams: ✕ start room, then ✕ the room to sweep toward. No enemy ship: powered ↔ unpowered (a toast says which). No missiles: "NO MISSILES" warning, weapon slot name and bar red |
 | R + ↑ → ↓ | Drone 1–3 power on/off (first deploy costs a drone part) |
 | R + ← | Autofire toggle (off: a target is used for one volley) |
-| R + Start | Zoom toggle |
+| R + Start | Ship screen: upgrades, equipment, cargo, crew (in a run, on the map or in a fight; the game is paused) |
 
 ## L + R held — ship actions
 | Button | Action |
@@ -56,7 +56,7 @@ back to the enemy rooms. Heal / repair bombs always stay on your own ship.
 | Start | Battery |
 
 Aiming (any of the above) puts the cursor in enemy-room mode: D-pad jumps between enemy rooms, ○ cancels.
-Aiming at the enemy turns zoom off (zoom hides the enemy ship). A pending aim is dropped when the
+A pending aim is dropped when the
 fight ends (kill, surrender, either side's escape). Deploying a drone or hacking with no drone parts
 shows "NO DRONES".
 ## Select held — system power
@@ -74,8 +74,9 @@ Start + Select = quit (dev builds).
 |---|---|
 | Event dialog | ↑↓ choose, ✕ confirm, L/R scroll long text. Blue choices need something you have |
 | Star map (L+R+✕) | D-pad picks a connected beacon (with Adv. FTL Navigation also visited ones), ✕ jump (1 fuel), △ next sector at the exit, □ distress call when out of fuel (Last Stand with fuel: □ wait a turn), ○ close. At a store beacon □ opens the store, and on a non-exit one △ = distress call (0 fuel) or wait. In a fight it opens only when the FTL drive is charged: ✕ escapes |
-| Store | ↑↓ choose, ✕ buy (or sell a weapon from the bottom of the list), ○ leave |
+| Store | ↑↓ choose, ✕ buy (or sell from the bottom of the list), ○ leave. The same item card shows the selected stock or owned item |
 | Sector select | ↑↓ choose, ✕ jump |
+| Ship screen (R+Start) | ↑↓ choose, ✕ upgrade / move weapon or drone to cargo / equip cargo / rename crew, ○ close. A card on the right shows the selected item: icon, the game's description, stats computed from its data (weapons: damage, shots, charge, power, ion / fire / breach / stun, shield piercing, missiles, cost; drones: type, power, cost; systems: level now / next and upgrade cost; augments, crew) |
 | Game over | ✕ new run |
 The game is paused while any of these is open. Menu ▸ New run restarts with the current ship (Select+L/R changes ship).
 

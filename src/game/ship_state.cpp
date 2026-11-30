@@ -1871,9 +1871,9 @@ void Ship::resetForCombat() {
         s.active = 0;
         s.charge = 0;
     }
-    // Drop hostile crew and dead bodies.
+    // Dead bodies go; living intruders stay aboard until killed (they survive jumps and new fights).
     for (int i = int(crew_.size()) - 1; i >= 0; --i)
-        if (!crew_[size_t(i)].alive || hostile(crew_[size_t(i)])) crew_.erase(crew_.begin() + i);
+        if (!crew_[size_t(i)].alive) crew_.erase(crew_.begin() + i);
     // Augment gained since the last jump: full from this fight on (jumps recharge it, onJump).
     if (hasAugment("ENERGY_SHIELD") && superShieldMax_ < kSuperShield) superShield_ = superShieldMax_ = kSuperShield;
     if (hasAugment("WEAPON_PREIGNITE"))  // Weapon Pre-Igniter: powered weapons start the fight charged

@@ -9,7 +9,7 @@ enum class Cmd : uint8_t {
     None,
     TogglePause,
     OpenMenu,         // ship menu (upgrades / crew / cargo)
-    ToggleZoom,
+    OpenShip,         // R + Start: ship screen (upgrades, equipment, cargo, crew)
     SelectCrew,       // b=0: a = k-th own crew (0-7); b=1: same, add to selection; b=2: a = crew list index
     SelectAllCrew,
     Deselect,

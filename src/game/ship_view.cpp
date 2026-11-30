@@ -196,14 +196,22 @@ void ShipView::drawTileAnims(const View& v, const Ship& ship) const {
                 if (!ts || (fx.fire ? ts->fire : ts->breach) <= 0 || hiddenTile(ship, tx, ty)) continue;
                 float cx = v.sx(gx + (tx + 0.5f) * data::kTile), cy = v.sy(gy + (ty + 0.5f) * data::kTile);
                 float w = fu * k, h = fv * k;
+                float u0 = col * fu, u1 = (col + 1) * fu;
+                if (!fx.fire) {  // breach: static, frames run small -> large; severity from repair progress
+                    const int len = a->length > 0 ? a->length : 1;
+                    int bf = int(ceilf(ts->breach / 100.0f * float(len))) - 1;
+                    bf = bf < 0 ? 0 : bf >= len ? len - 1 : bf;
+                    u0 = (a->x + bf) * fu;
+                    u1 = u0 + fu;
+                }
                 uint32_t tint = 0xFFFFFFFF;
                 if (fx.fire) {  // weak fires fade
                     int al = 120 + int(ts->fire * 1.35f);
                     if (al > 255) al = 255;
                     tint = uint32_t(al) * 0x01010101u;
                 }
-                sp[n++] = plat::Sprite{floorf(cx - w / 2 + 0.5f), floorf(cy - h / 2 + 0.5f), w, h, col * fu, row * fv,
-                                       (col + 1) * fu, (row + 1) * fv, tint};
+                sp[n++] = plat::Sprite{floorf(cx - w / 2 + 0.5f), floorf(cy - h / 2 + 0.5f), w, h, u0, row * fv,
+                                       u1, (row + 1) * fv, tint};
             }
         if (n) plat::drawSprites(t->handle, sp, n, false);
     }
@@ -329,9 +337,17 @@ bool ShipView::mountDir(int i, float& dx, float& dy) const {
     return true;
 }
 
+// Centre of the hull image in grid pixels (the shield bubble is drawn around the hull, not the rooms).
+void ShipView::hullCenter(float& cx, float& cy) const {
+    const float w = hull_ ? float(hull_->origW) : float(layout_.imgW);
+    const float h = hull_ ? float(hull_->origH) : float(layout_.imgH);
+    cx = layout_.imgX + w * 0.5f;
+    cy = layout_.imgY + h * 0.5f;
+}
+
 bool ShipView::shieldEllipse(float& cx, float& cy, float& a, float& b) const {
     if (layout_.ellipseW <= 0 || layout_.ellipseH <= 0) return false;
-    layout_.shieldCenter(cx, cy);
+    hullCenter(cx, cy);
     cx += gridX();
     cy += gridY();
     a = float(layout_.ellipseW);
@@ -365,6 +381,24 @@ void ShipView::drawTex(const gfx::Texture* t, const View& v, float wx, float wy,
     if (!t) return;
     plat::Sprite s{v.sx(wx), v.sy(wy), t->origW * v.scale, t->origH * v.scale, 0, 0, float(t->w), float(t->h), tint};
     plat::drawSprites(t->handle, &s, 1, true);
+}
+
+// Hull: the converter stores it at ~0.375 (or 0.75 when zoomed, drawn 2x). Draw it 1:1 on whole pixels
+// with nearest filtering when the view scale matches, instead of a fractional bilinear stretch (blur).
+void ShipView::drawHull(const View& v, float wx, float wy) const {
+    const gfx::Texture* t = hull_;
+    if (!t) return;
+    const float want = t->origW * v.scale, have = float(t->w);
+    const float px = floorf(v.sx(wx) + 0.5f), py = floorf(v.sy(wy) + 0.5f);
+    if (fabsf(want - have) <= 1.0f) {
+        plat::Sprite s{px, py, float(t->w), float(t->h), 0, 0, float(t->w), float(t->h), 0xFFFFFFFF};
+        plat::drawSprites(t->handle, &s, 1, false);
+    } else if (fabsf(want - 2.0f * have) <= 2.0f) {
+        plat::Sprite s{px, py, 2.0f * t->w, 2.0f * t->h, 0, 0, float(t->w), float(t->h), 0xFFFFFFFF};
+        plat::drawSprites(t->handle, &s, 1, true);
+    } else {
+        drawTex(t, v, wx, wy);
+    }
 }
 
 void ShipView::drawWeapons(const View& v) const {
@@ -408,7 +442,7 @@ void ShipView::draw(const View& v, gfx::QuadBatch& qb, const Ship& ship) const {
     // ship below with the bubble art). No green bubble in the game data; colours match screenshots.
     if (shields_ && shieldSuper_ && shieldAlpha_ > 0.0f) {
         float cx, cy;
-        layout_.shieldCenter(cx, cy);
+        hullCenter(cx, cy);
         const float rx = (layout_.ellipseW > 0 ? float(layout_.ellipseW) : float(shields_->origW) * 0.5f) * v.scale;
         const float ry = (layout_.ellipseH > 0 ? float(layout_.ellipseH) : float(shields_->origH) * 0.5f) * v.scale;
         const float sx = v.sx(cx + gx), sy = v.sy(cy + gy);
@@ -421,7 +455,7 @@ void ShipView::draw(const View& v, gfx::QuadBatch& qb, const Ship& ship) const {
             }
         qb.flush();
     }
-    drawTex(hull_, v, gx + layout_.imgX, gy + layout_.imgY);
+    drawHull(v, gx + layout_.imgX, gy + layout_.imgY);
     // Deployed (powered) state, drawn over the hull. Unpowered weapons retract along `slide`
     // under the hull (UNVERIFIED distance) - handled when power exists.
     drawWeapons(v);
@@ -618,12 +652,12 @@ void ShipView::draw(const View& v, gfx::QuadBatch& qb, const Ship& ship) const {
     }
     qb.flush();
 
-    // Shield bubble: ellipse image centred on ShipLayout::shieldCenter, stretched to the ELLIPSE
+    // Shield bubble: ellipse image centred on the hull image (hullCenter), stretched to the ELLIPSE
     // semi-axes (player art is exactly 2a x 2b; the shared enemy_shields.png is not), so the
     // bubble matches where Battle stops shots.
     if (shields_ && shieldAlpha_ > 0.0f) {
         float cx, cy;
-        layout_.shieldCenter(cx, cy);
+        hullCenter(cx, cy);
         cx += gx;
         cy += gy;
         float w = layout_.ellipseW > 0 ? 2.0f * layout_.ellipseW : float(shields_->origW);

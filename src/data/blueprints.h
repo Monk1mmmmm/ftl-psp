@@ -39,6 +39,7 @@ struct WeaponBlueprint {
     WeaponType kind = WeaponType::Unknown;
     std::string titleId, shortId, image;  // image = projectile anim name
     std::string title, shortText;         // literal text (NOLOC blueprints)
+    std::string descId, tooltipId, desc, tooltip;  // description / tooltip (text id, or literal)
     // sysDamage / persDamage are ADDED to damage (negative heals); crew hp = 15 per point.
     int damage = 0, shots = 1, sp = 0, ion = 0, sysDamage = 0, persDamage = 0;
     int fireChance = 0, breachChance = 0, stunChance = 0;  // x10 %
@@ -69,6 +70,8 @@ struct WeaponBlueprint {
 // Purchasable things without a richer struct: crew races, augments, systems.
 struct ItemInfo {
     std::string name, titleId, title;
+    std::string descId, desc;      // description (text id, or literal)
+    std::vector<std::string> powerIds;  // crew: <powerList> text ids
     int cost = 0, rarity = 0;
     int maxPower = 0;              // systems: upgrade cap
     float value = 0;               // augments: <value> (chance / multiplier, per augment)
@@ -81,6 +84,7 @@ enum class DroneType : uint8_t { Combat, Defense, Shield, ShipRepair, Repair, Ba
 
 struct DroneBlueprint {
     std::string name, typeName, shortId, titleId, shortText, droneImage, weapon;
+    std::string descId, desc;
     DroneType kind = DroneType::Unknown;
     std::string target;  // DEFENSE: "MISSILES" (default) / "LASERS" / "DRONES"
     int power = 1, level = 0;

@@ -149,6 +149,7 @@ public:
     static int applyStatus(Ship& ship, const data::EventStatus& st);
     // Called every frame during combat. Returns true if the combat ended (phase changed).
     bool tickCombat(float dt, Battle& battle, Ship& enemy);
+    bool fleeNextSector();  // exit beacon, mid-combat, FTL charged: pick the next sector
     bool fleeTo(int b);  // jump away mid-combat (FTL charged)
     // All own crew died outside a fight (intruders, events, fire, suffocation): game over.
     void crewDied();

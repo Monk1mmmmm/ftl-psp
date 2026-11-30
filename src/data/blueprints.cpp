@@ -128,6 +128,14 @@ void Blueprints::parseWeapon(const core::XmlNode* n) {
         w.shortId = str(t->attr("id"));
         w.shortText = str(t->text);
     }
+    if (const core::XmlNode* t = n->first("desc")) {
+        w.descId = str(t->attr("id"));
+        w.desc = str(t->text);
+    }
+    if (const core::XmlNode* t = n->first("tooltip")) {
+        w.tooltipId = str(t->attr("id"));
+        w.tooltip = str(t->text);
+    }
     w.image = str(n->childText("image"));
     w.explosion = str(n->childText("explosion"));
     w.damage = n->childInt("damage");
@@ -200,6 +208,10 @@ void Blueprints::parseDrone(const core::XmlNode* n) {
         d.shortId = str(x->attr("id"));
         if (x->text && *x->text) d.shortText = str(x->text);
     }
+    if (const core::XmlNode* x = n->first("desc")) {
+        d.descId = str(x->attr("id"));
+        d.desc = str(x->text);
+    }
     d.droneImage = str(n->childText("droneImage"));
     d.weapon = str(n->childText("weaponBlueprint"));
     d.target = str(n->childText("target", "MISSILES"));
@@ -268,6 +280,13 @@ bool Blueprints::load(const core::Pak& pak) {
                 it.titleId = str(t->attr("id"));
                 it.title = str(t->text);
             }
+            if (const core::XmlNode* t = n->first("desc")) {
+                it.descId = str(t->attr("id"));
+                it.desc = str(t->text);
+            }
+            if (const core::XmlNode* pl = n->first("powerList"))
+                for (const core::XmlNode* p = pl->first("power"); p; p = p->nextNamed("power"))
+                    if (const char* id = p->attr("id")) it.powerIds.push_back(id);
             it.cost = n->childInt("cost");
             it.rarity = n->childInt("rarity");
             it.maxPower = n->childInt("maxPower");
