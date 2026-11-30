@@ -141,6 +141,11 @@ data::ShipBlueprint generateEnemy(const data::ShipBlueprint& src, const data::Bl
         if (b.droneParts < 2 * int(b.drones.size())) b.droneParts = 2 * int(b.drones.size());
     }
 
+    // A hacking drone costs one drone part: ships with a Hacking system carry at least 2 (UNVERIFIED
+    // count; the blueprints of e.g. the Flagship list none, which left their hacking unusable).
+    if (const data::ShipSystemDef* hs = b.system(data::SYS_HACKING))
+        if (hs->start && b.droneParts < 2) b.droneParts = 2;
+
     // Reactor: enough for everything installed (AI ships are not power-starved).
     int need = 0;
     for (const data::ShipSystemDef& s : b.systems)

@@ -68,10 +68,19 @@ struct Fight {
     data::ShipLayout la, lb;
     game::Ship a, b;
     game::Battle battle;
+    bool cloakB = false;  // B gets a level-1 cloaking system
     int ellW = 0, ellH = 0;  // target (B) shield ellipse semi-axes, 0 = none
     void init(int shieldsB, int enginesB = 0, uint64_t seed = 1) {
         makeShip(bpA, la, 2, 1);
         makeShip(bpB, lb, shieldsB, enginesB);
+        if (cloakB) {
+            data::ShipSystemDef d;
+            d.id = data::SYS_CLOAKING;
+            d.room = 4;
+            d.power = 1;
+            d.start = true;
+            bpB.systems.push_back(d);
+        }
         lb.ellipseW = ellW;
         lb.ellipseH = ellH;
         lb.imgX = 0, lb.imgY = 0, lb.imgW = 280, lb.imgH = 70;  // hull image centre (140, 35): the bubble centre
@@ -103,6 +112,21 @@ struct Fight {
 }  // namespace
 
 void testCombat() {
+    {  // enemy AI cloaks right at the start of the fight, and again once recharged with a volley coming
+        static data::WeaponBlueprint laser = weapon(data::WeaponType::Laser, 1, 4);
+        Fight f;
+        f.cloakB = true;
+        f.init(0);
+        f.battle.setAi(1, true);
+        f.run(0.5f);
+        CCHECK(f.b.cloaked());
+        f.run(40);  // cloak (5 s) ended, recharged (20 s)
+        CCHECK(!f.b.cloaked() && f.b.systemReady(data::SYS_CLOAKING));
+        f.addWeapon(f.a, &laser);
+        f.a.setWeaponTarget(0, 1);
+        f.run(5);  // weapon charges, AI cloaks before the volley lands
+        CCHECK(f.b.cloaked());
+    }
     {  // shields absorb a laser and recharge; missiles bypass shields
         static data::WeaponBlueprint laser = weapon(data::WeaponType::Laser, 1, 4);
         static data::WeaponBlueprint missile = weapon(data::WeaponType::Missile, 2, 6);

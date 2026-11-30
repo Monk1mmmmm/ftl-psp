@@ -1,6 +1,7 @@
 #include "game/battle.h"
 
 #include <math.h>
+#include <stdio.h>
 
 #include "data/blueprints.h"
 #include "platform/platform.h"
@@ -97,6 +98,26 @@ void Battle::start(Ship* player, Ship* enemy, uint64_t seed, const data::Bluepri
     aiTimer_[0] = aiTimer_[1] = 0;
     aiBoardWait_[0] = aiBoardWait_[1] = 0;
     hack_[0] = hack_[1] = Hack{};
+    // Enemy cloak: ready at the start of the fight, "enemies will use their cloak immediately"; they
+    // randomly fire freely while cloaked or hold fire, fixed for the fight (wiki "Cloaking").
+    aiCloakHold_[0] = aiCloakHold_[1] = false;
+    startCloak_[0] = startCloak_[1] = false;
+    if (active_) {
+        aiCloakHold_[1] = rng_.below(2) != 0;
+        startCloak_[1] = true;
+        if (SystemState* cl = enemy->systemMut(data::SYS_CLOAKING)) cl->charge = 1.0f;
+        // Hacking needs a drone part per drone; bosses skip enemy generation and list none (UNVERIFIED: 2).
+        if (enemy->system(data::SYS_HACKING) && enemy->droneParts() < 2) enemy->addDroneParts(2 - enemy->droneParts());
+        std::string info;
+        for (const SystemState& st : enemy->systems())
+            if (st.id == data::SYS_CLOAKING || st.id == data::SYS_HACKING || st.id == data::SYS_MIND ||
+                st.id == data::SYS_TELEPORTER || st.id == data::SYS_BATTERY || st.id == data::SYS_DRONES) {
+                char b[32];
+                snprintf(b, sizeof b, " %d:%d/%d", int(st.id), st.power, st.capacity);
+                info += b;
+            }
+        plat::log("battle: enemy specials (id:power/level)%s, drone parts %d", info.c_str(), enemy->droneParts());
+    }
     env_.clear();
     envTarget_.clear();
     surge_ = Surge::None;
@@ -126,6 +147,7 @@ void Battle::fireReady(int s) {
         if (w.shotsLeft > 0) continue;
         const bool ready = w.charged() || (w.early && w.chargedLevels > 0);
         if (!w.powered || !ready || w.targetRoom < 0) continue;
+        if (ai_[s] && aiCloakHold_[s] && sh->cloaked()) continue;  // AI holds fire while cloaked
         if (w.bp->missiles > 0) {  // Explosive Replicator: a chance to keep the missile
             if (sh->missiles() < w.bp->missiles) continue;
             if (!sh->augRoll("EXPLOSIVE_REPLICATOR", 0.5f)) sh->useMissiles(w.bp->missiles);
@@ -831,6 +853,22 @@ void Battle::aiCrew(int s) {
     }
 }
 
+// Cloak (wiki "Cloaking": enemies cloak at the start of a fight; later when a volley is about to
+// land). Runs every tick, not on the 0.5 s AI beat: a charged player weapon fires in the same tick.
+void Battle::aiCloak(int s) {
+    Ship* sh = side(s);
+    if (!sh->systemReady(data::SYS_CLOAKING)) return;
+    const Ship* other = side(1 - s);
+    bool threat = startCloak_[s];
+    for (const WeaponState& w : other->weapons()) threat |= w.powered && w.targetRoom >= 0 && w.chargeFrac() > 0.9f;
+    for (const Projectile& p : proj_)  // shots already in flight at us (evasion is rolled on impact)
+        threat |= p.fromSide != s && !p.resolved && p.kind == ProjKind::Shot && p.bp && p.bp->kind != data::WeaponType::Beam;
+    if (threat && sh->activateCloak()) {
+        startCloak_[s] = false;
+        plat::log("battle: side %d cloaks", s);
+    }
+}
+
 void Battle::ai(int s, float dt) {
     aiTimer_[s] -= dt;
     if (aiTimer_[s] > 0) return;
@@ -925,24 +963,21 @@ void Battle::ai(int s, float dt) {
             w.targetRoom2 = w.bp->kind == data::WeaponType::Beam ? other->randomRoom() : -1;
         }
     }
-    // Cloak when an incoming volley is about to fire.
-    if (sh->systemReady(data::SYS_CLOAKING)) {
-        bool threat = false;
-        for (const WeaponState& w : other->weapons()) threat |= w.powered && w.targetRoom >= 0 && w.chargeFrac() > 0.9f;
-        if (threat && sh->activateCloak()) plat::log("battle: side %d cloaks", s);
-    }
-    // Hacking: shields first, then weapons.
+    // Hacking (wiki "Hacking": the enemy picks a system completely at random for each drone it
+    // launches; no launch while a Zoltan shield is up or the target is cloaked), pulse when ready.
     if (sh->system(data::SYS_HACKING)) {
         if (!hack_[s].attached && !hack_[s].inFlight) {
-            const SystemState* t = other->system(data::SYS_SHIELDS);
-            if (!t) t = other->system(data::SYS_WEAPONS);
-            if (t) launchHack(s, t->room);
+            if (other->superShield() == 0 && !other->cloaked() && sh->droneParts() > 0 && !other->systems().empty()) {
+                const auto& osys = other->systems();
+                const SystemState& t = osys[rng_.below(uint32_t(osys.size()))];
+                launchHack(s, t.room);
+            }
         } else if (hack_[s].attached) {
             hackPulse(s);
         }
     }
     // Mind control as soon as it's ready (autoplay frees its own crew first).
-    if (sh->systemReady(data::SYS_MIND)) {
+    if (sh->systemReady(data::SYS_MIND) && !sh->automated()) {  // wiki: fails completely for automated ships
         int on = 0, room = -1;
         if (aiMindTarget(s, on, room)) mindControl(s, on, room);
     }
@@ -1416,7 +1451,10 @@ void Battle::tick(float dt) {
     player_->setChargePaused(enemy_->cloaked());
     enemy_->setChargePaused(player_->cloaked());
     for (int s = 0; s < 2; ++s)
-        if (ai_[s]) ai(s, dt);
+        if (ai_[s]) {
+            aiCloak(s);
+            ai(s, dt);
+        }
     tickEnvironment(dt);
     tickSurge(dt);
     tickMind();
