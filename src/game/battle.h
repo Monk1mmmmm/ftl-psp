@@ -189,6 +189,9 @@ private:
     std::vector<Event> events_;
     float aiTimer_[2] = {0, 0};
     float aiBoardWait_[2] = {0, 0};
+    bool aiCloakHold_[2] = {false, false};  // AI holds fire while cloaked (random per fight)
+    bool startCloak_[2] = {false, false};   // AI cloaks as soon as ready at the fight start
+    void aiCloak(int side);
     std::string env_, envTarget_;
     float envTimer_ = 0;
     void tickEnvironment(float dt);

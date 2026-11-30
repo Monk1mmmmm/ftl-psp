@@ -121,8 +121,8 @@ Battery: +2 reactor per battery level for 30 s, recharge 20 s; when it ends, sys
 Every 0.5 s: power shields, weapons (borrowing medbay/oxygen power when safe), engines, drones, other
 systems; retarget weapons whose target system is destroyed (lasers prefer shields, missiles prefer weapons,
 ion always shields); aim heal / repair bombs at the own room with the highest score (crew HP missing +
-40 per system damage point) if ≥ 30, else hold; cloak when a player volley is >90 % charged; hack shields (else weapons) and pulse when
-ready; board with 2 crew when ≥3 crew and the teleporter is charged. Crew: everyone but the pilot rushes
+40 per system damage point) if ≥ 30, else hold; cloak (see below); hack a uniformly random system of the player ship (wiki "Hacking": completely random per drone; not while a Zoltan shield is up or the target is cloaked) and pulse when
+ready; mind control only if not automated (wiki: fails for automated ships); board with 2 crew when ≥3 crew and the teleporter is charged. Crew: everyone but the pilot rushes
 intruders; hurt crew (<35 %) go to the medbay; idle crew repair unattended damaged systems then return.
 The same AI can drive the player ship (Developer menu / `FTLPSP_AUTOPLAY=1`) for automated tests.
 
@@ -132,6 +132,17 @@ From the blueprint: systems with `start="false"` may install from sector 3; ~2 e
 sector (shields capped at 2 + sector); weapons/drones drawn from `load=` blueprint lists to fill the
 weapons/drones system power (max 4 weapons / 2 drones or `count`); reactor sized to power everything;
 crew `amount` + up to sector/2 extra (≤ `max`). Real FTL scaling also depends on difficulty and events (M6).
+
+### Enemy cloak (wiki "Cloaking"; timings UNVERIFIED)
+
+- The enemy cloak starts charged and fires at once at fight start ("enemies will use their cloak
+  immediately"). Later uses: when ready and a player weapon is >90 % charged with a target, or a
+  non-beam player shot is in flight (evasion is rolled on impact). Checked every tick, not on the 0.5 s AI
+  beat (a charged, aimed weapon fires in the same tick, so the old beat check usually missed it).
+- Per fight the enemy randomly either fires freely while cloaked or holds fire (wiki); fixed for the fight.
+- Firing while cloaked shortens it (existing rule).
+- A Hacking system needs a drone part: generated ships with hacking get >= 2, bosses (not generated) get 2
+  at battle start (UNVERIFIED count). Battle start logs `enemy specials (id:power/level)`.
 
 ## Mind control (AE)
 
