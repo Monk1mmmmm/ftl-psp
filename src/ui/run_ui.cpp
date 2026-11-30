@@ -467,6 +467,11 @@ void RunUi::update(game::Run& run, const plat::InputState& in) {
         sel_ = 0;
         scroll_ = 0;
     }
+    if (!mapOpen) sectorView = false;
+    if (mapOpen && sectorView) {  // the sector map, viewed from the star map
+        if (in.pressed & (BTN_CIRCLE | BTN_R)) sectorView = false;
+        return;
+    }
     if (mapOpen) {
         updateMap(run, in);
         return;
@@ -517,7 +522,7 @@ void RunUi::update(game::Run& run, const plat::InputState& in) {
             if (in.pressed & BTN_CIRCLE) run.leaveStore();
             break;
         }
-        case P::SectorSelect: {
+        case P::SectorSelect: {  // choices are listed top to bottom
             int n = int(run.nextSectors().size());
             if (in.pressed & (BTN_DOWN | BTN_RIGHT)) sel_ = (sel_ + 1) % n;
             if (in.pressed & (BTN_UP | BTN_LEFT)) sel_ = (sel_ + n - 1) % n;
@@ -561,6 +566,10 @@ void RunUi::updateMap(game::Run& run, const plat::InputState& in) {
     }
     if (in.pressed & BTN_CIRCLE) {
         mapOpen = false;
+        return;
+    }
+    if (in.pressed & BTN_R) {
+        sectorView = true;
         return;
     }
     if (in.pressed & BTN_TRIANGLE && run.atExit() && run.phase() == P::Map) {
@@ -628,6 +637,10 @@ void RunUi::drawResources(const game::Run& run, const game::Ship& ship, float x,
 void RunUi::draw(const game::Run& run, gfx::QuadBatch& qb, const game::Ship& ship) const {
     if (!run.active() || !title || !body || !small || !icons) return;
     using P = game::Run::Phase;
+    if (mapOpen && sectorView) {
+        drawSectorMap(run, qb, false);
+        return;
+    }
     if (mapOpen) {
         drawMap(run, qb, ship);
         return;
@@ -792,7 +805,7 @@ void RunUi::drawMap(const game::Run& run, gfx::QuadBatch& qb, const game::Ship& 
     char hint[160];
     const char* alt = !run.canOpenStore() || run.atExit() ? ""
                       : run.fuel <= 0 ? "  {TRI} Distress call" : run.canWait() ? "  {TRI} Wait" : "";
-    snprintf(hint, sizeof hint, "{DPAD} Choose beacon  {X} %s  {O} Close%s%s%s", combat ? "Jump away (escape)" : "Jump (1 fuel)",
+    snprintf(hint, sizeof hint, "{DPAD} Beacon  {X} %s  {O} Close  {R} Sectors%s%s%s", combat ? "Jump away (escape)" : "Jump (1 fuel)",
              run.atExit() ? "  {TRI} Next sector" : "",
              run.canOpenStore() ? "  {SQ} Store" : run.fuel <= 0 && !combat ? "  {SQ} Distress call"
                                                    : run.canWait() ? "  {SQ} Wait" : "", alt);
@@ -803,8 +816,9 @@ void RunUi::drawMap(const game::Run& run, gfx::QuadBatch& qb, const game::Ship& 
 }
 
 // Event window like the original's (window_base: light 2 px outline, cut corners, warm grey fill).
-void RunUi::windowFrame(gfx::QuadBatch& qb, int x, int y, int w, int h) const {
-    const uint32_t edge = rgba(220, 240, 232), fill = rgba(66, 60, 62, 242);
+void RunUi::windowFrame(gfx::QuadBatch& qb, int x, int y, int w, int h, uint32_t fill) const {
+    const uint32_t edge = rgba(220, 240, 232);
+    if (!fill) fill = rgba(66, 60, 62, 242);
     const int c = 5;  // corner cut
     for (int i = 0; i < c; ++i) {  // fill rows with the corners cut diagonally
         int in = c - i;
@@ -1062,21 +1076,149 @@ void RunUi::drawStore(const game::Run& run, gfx::QuadBatch& qb, const game::Ship
     drawFooter(x, y + h - 16, w, "{UPDOWN} Choose  {X} Buy / sell  {O} Leave store", run.toast);
 }
 
-void RunUi::drawSectorSelect(const game::Run& run, gfx::QuadBatch& qb) const {
-    qb.rect(0, 0, plat::kScreenW, plat::kScreenH, rgba(4, 8, 20, 240));
-    qb.flush();
-    char hdr[64];
-    snprintf(hdr, sizeof hdr, "CHOOSE SECTOR %d", run.sector + 1);
-    title->draw(float(plat::kScreenW / 2 - title->measure(hdr) / 2), 40, hdr, rgba(255, 200, 60));
-    int y = 90;
-    for (int i = 0; i < int(run.nextSectors().size()); ++i) {
-        std::string label = run.sectorLabel(run.nextSectors()[size_t(i)]);
-        uint32_t c = i == sel_ ? rgba(255, 210, 60) : rgba(230, 230, 235);
-        if (i == sel_) icons->draw("RIGHT", 5, 110, float(y + 3));
-        title->draw(130, float(y), label.c_str(), c);
-        y += 30;
+namespace {
+// Filled disc (rect rows), radius r around (cx, cy).
+void disc(gfx::QuadBatch& qb, int cx, int cy, int r, uint32_t c) {
+    for (int dy = -r; dy <= r; ++dy) {
+        const int w = int(sqrtf(float(r * r - dy * dy)) + 0.5f);
+        qb.rect(cx - w, cy + dy, 2 * w + 1, 1, c);
     }
-    icons->drawRich(*small, 150, 240, "{UPDOWN} Choose  {X} Jump to sector", rgba(200, 205, 215));
+}
+uint32_t kindColor(int kind, bool dim) {
+    // Civilian green, Hostile red, Nebula purple (the sector map legend); the Last Stand red.
+    static const int kRgb[4][3] = {{70, 200, 80}, {220, 60, 50}, {150, 85, 210}, {230, 50, 40}};
+    const int* c = kRgb[kind >= 0 && kind <= 3 ? kind : 1];
+    return dim ? rgba(c[0] * 3 / 5, c[1] * 3 / 5, c[2] * 3 / 5) : rgba(c[0], c[1], c[2]);
+}
+// Sector map area (inside the window).
+constexpr int kSmX = 6, kSmY = 4, kSmW = 468, kSmH = 246;
+float smx(int col) { return 40.0f + float(col) * (400.0f / float(game::SectorTree::kCols - 1)); }
+float smy(float y) { return 40.0f + y * 168.0f; }
+}  // namespace
+
+void RunUi::drawSectorSelect(const game::Run& run, gfx::QuadBatch& qb) const { drawSectorMap(run, qb, true); }
+
+void RunUi::drawSectorMap(const game::Run& run, gfx::QuadBatch& qb, bool choosing) const {
+    qb.rect(0, 0, plat::kScreenW, plat::kScreenH, rgba(0, 0, 0, 200));
+    qb.flush();
+    windowFrame(qb, kSmX, kSmY, kSmW, kSmH, rgba(28, 22, 24, 248));
+    const game::SectorTree& tree = run.sectorTree();
+    const auto& ns = tree.nodes();
+    const std::string ttl = run.uiText("sector_title", "SECTOR MAP");
+    title->draw(float(kSmX + 12), float(kSmY + 8), ttl.c_str(), rgba(235, 235, 235));
+    char sub[48];
+    snprintf(sub, sizeof sub, "SECTOR %d", run.sector);
+    small->draw(float(kSmX + kSmW - 12 - small->measure(sub)), float(kSmY + 10), sub, rgba(190, 195, 205));
+    if (ns.empty()) return;
+    // Choices: the next column's nodes linked from here (sector select), or that would be.
+    std::vector<int> choice = choosing ? run.nextNodes()
+                                       : tree.reachable(run.sector < game::SectorTree::kCols ? run.sector : game::SectorTree::kCols - 1);
+    auto isChoice = [&](int n) {
+        for (int c : choice) if (c == n) return true;
+        return false;
+    };
+    const int cur = tree.current();
+    // Column numbers.
+    for (int c = 0; c < game::SectorTree::kCols; ++c) {
+        char b[4];
+        snprintf(b, sizeof b, "%d", c + 1);
+        small->draw(floorf(smx(c) - float(small->measure(b)) / 2), 26, b,
+                    c == run.sector - 1 ? rgba(255, 210, 60) : rgba(120, 120, 130));
+    }
+    // Links: dotted grey; the path flown solid white; from here to the choices yellow.
+    for (int i = 0; i < int(ns.size()); ++i)
+        for (int l : ns[size_t(i)].next) {
+            const float x0 = smx(ns[size_t(i)].col), y0 = smy(ns[size_t(i)].y);
+            const float x1 = smx(ns[size_t(l)].col), y1 = smy(ns[size_t(l)].y);
+            if (ns[size_t(i)].visited && ns[size_t(l)].visited) thickLine(qb, x0, y0, x1, y1, rgba(225, 225, 230), 1, 0);
+            else if (i == cur && isChoice(l)) thickLine(qb, x0, y0, x1, y1, rgba(255, 210, 60), 1, 0);
+            else line(qb, x0, y0, x1, y1, rgba(120, 120, 135));
+        }
+    qb.flush();
+    // Nodes.
+    for (int i = 0; i < int(ns.size()); ++i) {
+        const game::SectorNode& n = ns[size_t(i)];
+        const int x = int(smx(n.col)), y = int(smy(n.y));
+        const bool fin = n.kind == game::SectorNode::Final;
+        const int r = fin ? 7 : 5;
+        disc(qb, x, y, r + 1, rgba(0, 0, 0));
+        if (fin) disc(qb, x, y, r, rgba(235, 235, 235));
+        disc(qb, x, y, fin ? r - 1 : r, kindColor(n.kind, n.visited && i != cur));
+        if (n.visited && i != cur) disc(qb, x, y, 1, rgba(20, 20, 20));  // been there
+    }
+    qb.flush();
+    // Reachable next nodes: yellow bracket corners (the selected one green).
+    for (int k = 0; k < int(choice.size()); ++k) {
+        const int c = choice[size_t(k)];
+        if (c < 0) continue;
+        const int x = int(smx(ns[size_t(c)].col)), y = int(smy(ns[size_t(c)].y));
+        const bool s = choosing && k == sel_;
+        const uint32_t bc = s ? rgba(120, 255, 120) : rgba(255, 210, 60);
+        for (int sx = -1; sx <= 1; sx += 2)
+            for (int sy = -1; sy <= 1; sy += 2) {
+                const int cx = x + sx * 9, cy = y + sy * 9;  // corner pixel
+                qb.rect(sx < 0 ? cx : cx - 4, sy < 0 ? cy : cy - 1, 5, 2, bc);
+                qb.rect(sx < 0 ? cx : cx - 1, sy < 0 ? cy : cy - 4, 2, 5, bc);
+            }
+        qb.flush();
+    }
+    // The ship, left of the current node.
+    if (cur >= 0) {
+        const int x = int(smx(ns[size_t(cur)].col)), y = int(smy(ns[size_t(cur)].y));
+        if (const gfx::Texture* t = tc ? tc->get("img/map/map_icon_ship.png") : nullptr) {
+            // 1:1 (the art's ship is small inside its 32 px frame), centred left of the node.
+            plat::Sprite sp{float(x - 18 - t->w / 2), float(y - t->h / 2), float(t->w), float(t->h), 0, 0, float(t->w), float(t->h), 0xFFFFFFFF};
+            plat::drawSprites(t->handle, &sp, 1, false);
+        } else {
+            for (int k = 0; k < 5; ++k) qb.rect(x - 16 + k, y - k / 2 - 1, 1, k + 2, rgba(120, 200, 255));
+            qb.flush();
+        }
+    }
+    // The Last Stand's name under its node.
+    for (int i = 0; i < int(ns.size()); ++i)
+        if (ns[size_t(i)].kind == game::SectorNode::Final && !isChoice(i)) {
+            const std::string l = run.nodeLabel(i);
+            const float x = smx(ns[size_t(i)].col), y = smy(ns[size_t(i)].y);
+            float lx = x - float(small->measure(l.c_str())) / 2;
+            if (lx + float(small->measure(l.c_str())) > float(kSmX + kSmW - 6)) lx = float(kSmX + kSmW - 6 - small->measure(l.c_str()));
+            small->draw(floorf(lx), y + 10, l.c_str(), rgba(235, 150, 140));
+        }
+    // Label boxes "1. <name>" next to the choices (right of the node, else left).
+    float lastBottom = -100;
+    const int lh = small->lineHeight();
+    for (int k = 0; k < int(choice.size()); ++k) {
+        const int c = choice[size_t(k)];
+        std::string label = c >= 0 ? run.nodeLabel(c) : run.sectorLabel(run.nextSectors()[size_t(k)]);
+        char b[96];
+        snprintf(b, sizeof b, "%d. %s", k + 1, label.c_str());
+        const int w = small->measure(b) + 8, h = lh + 4;
+        float x = c >= 0 ? smx(ns[size_t(c)].col) : float(plat::kScreenW / 2);
+        float y = c >= 0 ? smy(ns[size_t(c)].y) : 120.0f;
+        float bx = x + 13, by = y - float(h) / 2;
+        if (bx + float(w) > float(kSmX + kSmW - 4)) bx = x - 13 - float(w);
+        if (by < lastBottom + 1) by = lastBottom + 1;
+        lastBottom = by + float(h);
+        const bool s = choosing && k == sel_;
+        frame(qb, int(bx), int(by), w, h, rgba(0, 0, 0, 170), s ? rgba(120, 255, 120) : rgba(255, 210, 60));
+        qb.flush();
+        small->draw(floorf(bx + 4), floorf(by + 2), b, s ? rgba(140, 255, 140) : rgba(240, 240, 240));
+    }
+    // Legend.
+    static const char* const kLegend[3][2] = {{"sector_legend_civilian", "Civilian"},
+                                              {"sector_legend_hostile", "Hostile"},
+                                              {"sector_legend_nebula", "Nebula"}};
+    float lx = float(kSmX + 16);
+    const float ly = float(kSmY + kSmH - 20);
+    for (int k = 0; k < 3; ++k) {
+        disc(qb, int(lx) + 4, int(ly) + 5, 5, rgba(0, 0, 0));
+        disc(qb, int(lx) + 4, int(ly) + 5, 4, kindColor(k, false));
+        qb.flush();
+        const std::string t = run.uiText(kLegend[k][0], kLegend[k][1]);
+        body->draw(lx + 13, ly, t.c_str(), rgba(225, 225, 230));
+        lx += float(13 + body->measure(t.c_str()) + 16);
+    }
+    const char* hint = choosing ? "{DPAD} Choose  {X} Jump to sector" : "{O} Close";
+    icons->drawRich(*small, float(kSmX + kSmW - 10 - icons->measureRich(*small, hint)), ly + 1, hint, rgba(200, 205, 215));
 }
 
 }  // namespace ui

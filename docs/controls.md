@@ -73,9 +73,9 @@ Start + Select = quit (dev builds).
 | Screen | Controls |
 |---|---|
 | Event dialog | ↑↓ choose, ✕ confirm, L/R scroll long text. Blue choices need something you have |
-| Star map (L+R+✕) | D-pad picks a connected beacon (with Adv. FTL Navigation also visited ones), ✕ jump (1 fuel), △ next sector at the exit, □ distress call when out of fuel (Last Stand with fuel: □ wait a turn), ○ close. At a store beacon □ opens the store, and on a non-exit one △ = distress call (0 fuel) or wait. In a fight it opens only when the FTL drive is charged: ✕ escapes |
+| Star map (L+R+✕) | D-pad picks a connected beacon (with Adv. FTL Navigation also visited ones), ✕ jump (1 fuel), △ next sector at the exit, □ distress call when out of fuel (Last Stand with fuel: □ wait a turn), ○ close, R shows the sector map (○ / R closes it). At a store beacon □ opens the store, and on a non-exit one △ = distress call (0 fuel) or wait. In a fight it opens only when the FTL drive is charged: ✕ escapes |
 | Store | ↑↓ choose, ✕ buy (or sell from the bottom of the list), ○ leave. While you stay at the beacon, reopen it from the menu (Select ▸ Store) or the star map (□) The same item card shows the selected stock or owned item |
-| Sector select | ↑↓ choose, ✕ jump |
+| Sector select (sector map) | D-pad choose (choices numbered top to bottom), ✕ jump |
 | Ship screen (R+Start) | ↑↓ choose, ✕ upgrade / move weapon or drone to cargo / equip cargo / rename crew, ○ close. A card on the right shows the selected item: icon, the game's description, stats computed from its data (weapons: damage, shots, charge, power, ion / fire / breach / stun, shield piercing, missiles, cost; drones: type, power, cost; systems: level now / next and upgrade cost; augments, crew) |
 | Game over | ✕ new run |
 The game is paused while any of these is open. Menu ▸ New run restarts with the current ship (Select+L/R changes ship).
