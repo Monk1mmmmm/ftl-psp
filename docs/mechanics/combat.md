@@ -21,6 +21,7 @@ Sources: weapon/drone/ship XML (stats), public FTL wiki / modding docs (rules), 
 | Shields: a projectile hitting ≥1 layer pops exactly one layer and does nothing else (regardless of damage) | wiki |
 | Shield piercing (`pierces()`): only bombs always bypass. Every other shot, missiles included, passes only when `sp` ≥ shield layers (all real missile blueprints: sp 5; Crystal shards: sp 1 = one layer only) | XML + wiki |
 | Ion: each `ion` point locks one bar of the hit system for 5 s (timer refreshes on each hit). Ion hitting shields pops a layer **and** ionizes the shield system | wiki, timing UNVERIFIED |
+| System power bars (HUD): ionized, event-limited (`limit`) and (while hacked) powered bars are cyan with the original crossed-out bar art (`img/systemUI/manning_bar_ion.png`); Zoltan bars yellow | user-reported original look |
 | Beams (Zoltan shield: see Defenses): never miss (60 % blocked while target cloaked, UNVERIFIED); `sp` cancels layers: layers = max(0, layers at first contact − `sp`); damage per room = `damage − layers`; each room hit once; don't pop layers; zero-damage beams (fire/bio) blocked by any remaining layer. Federation artillery: sp 5 | wiki + XML |
 | Beam geometry: starts at the chosen room's center, sweeps `length` original px toward the second chosen room over 1 s | UNVERIFIED |
 | Flak (`BURST`): each real `<projectile>` (fake="false") is a piece landing uniformly within `radius` px; pieces outside rooms miss; each piece rolls evasion/shields separately | XML + wiki |

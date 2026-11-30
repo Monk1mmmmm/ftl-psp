@@ -759,10 +759,12 @@ void Ship::updateZoltanPower() {
         if (n > s.usable()) n = s.usable();
         const int was = s.zoltan;
         s.zoltan = n;
-        if (n > was) {  // free bars: top the system up
-            if (s.id == data::SYS_WEAPONS || s.id == data::SYS_DRONES) continue;  // slots: player's choice
-            s.power = s.power + (n - was) > s.usable() ? s.usable() : s.power + (n - was);
-        } else if (n < was) {
+        if (n > 0 && s.id != data::SYS_WEAPONS && s.id != data::SYS_DRONES) {
+            // A Zoltan bar replaces a reactor bar of the system (total power unchanged, the reactor
+            // is relieved); it only adds power where the system has fewer bars than Zoltans.
+            if (s.power < n) s.power = n;
+        }
+        if (n < was) {
             while (reactorFree() < 0 && s.power > 0) {
                 if (s.id == data::SYS_WEAPONS) {
                     int k = int(weapons_.size()) - 1;
@@ -817,7 +819,8 @@ void Ship::tickSystemsState(float dt) {
     // Restore requested power after damage / ion if the reactor allows.
     for (SystemState& s : systems_) {
         if (s.subsystem || s.id == data::SYS_WEAPONS || s.id == data::SYS_DRONES) continue;
-        s.power = evenFloor(s, s.power);  // damage / ion / limits can leave shields odd
+        // damage / ion / limits can leave shields odd; a lone Zoltan bar may fill the buffer
+        if (s.power != s.zoltan) s.power = evenFloor(s, s.power);
         const int step = powerStep(s);
         while (s.power + step <= s.want && s.power + step <= s.usable()) {
             s.power += step;

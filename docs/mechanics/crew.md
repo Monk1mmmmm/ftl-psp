@@ -61,8 +61,9 @@ See docs/mechanics/sensors.md. Mind control immunity: `crew_slug_power_2`.
 
 | Rule | Value / behaviour |
 |---|---|
-| Free bar | each own Zoltan standing (not walking) in a non-subsystem room gives +1 bar, up to the system's usable level; counted in `power`, not in the reactor (`SystemState::zoltan`) |
-| On arrival | other systems get the bar added at once; weapons / drones only get free slot power (nothing is powered automatically) |
+| Free bar | each own Zoltan standing (not walking) in a non-subsystem room gives 1 yellow bar, up to the system's usable level; counted in `power`, not in the reactor (`SystemState::zoltan`); drawn on top of the green reactor bars |
+| On arrival | the Zoltan bar *replaces* a reactor bar: total `power` stays, reactor cost drops by one (shields at 2 stay 2 = 1 reactor + 1 Zoltan, never jump to 4). `power` is only raised when it is below the Zoltan count (unpowered / ionized system; a lone Zoltan fills the odd shield buffer: wiki "Zoltans"). Weapons / drones: no automatic power (slots) |
+| Not modelled (UNVERIFIED) | ion-proofing of Zoltan bars, cooldown-lock "cleaning" of activated systems, slot priority of Zoltan power in weapons/drones |
 | On leaving | if the reactor can't cover the bar, that system loses power; a weapon cut this way is flagged `autoOff` (re-powers, docs/mechanics/combat.md) |
 
 ## Suffocation by race

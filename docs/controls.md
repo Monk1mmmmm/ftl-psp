@@ -39,6 +39,7 @@ back to the enemy rooms. Heal / repair bombs always stay on your own ship.
 |---|---|
 | R + ✕ ○ □ △ | Weapon 1–4: unpowered → power + aim; aiming → power off; powered → aim. ✕ on an enemy room sets the target. Beams: ✕ start room, then ✕ the room to sweep toward. No enemy ship: powered ↔ unpowered (a toast says which). No missiles: "NO MISSILES" warning, weapon slot name and bar red |
 | R + ↑ → ↓ | Drone 1–3 power on/off (first deploy costs a drone part) |
+The drone list (top left) shows its key hints (`R↑` etc.) only while R is held; the drone name is shown always.
 | R + ← | Autofire toggle (off: a target is used for one volley) |
 | R + Start | Ship screen: upgrades, equipment, cargo, crew (in a run, on the map or in a fight; the game is paused) |
 
@@ -78,6 +79,8 @@ Start + Select = quit (dev builds).
 | Sector select | ↑↓ choose, ✕ jump |
 | Ship screen (R+Start) | ↑↓ choose, ✕ upgrade / move weapon or drone to cargo / equip cargo / rename crew, ○ close. A card on the right shows the selected item: icon, the game's description, stats computed from its data (weapons: damage, shots, charge, power, ion / fire / breach / stun, shield piercing, missiles, cost; drones: type, power, cost; systems: level now / next and upgrade cost; augments, crew) |
 | Game over | ✕ new run |
+Menu ▸ Achievements shows the selected achievement's icon on the right (greyed while not earned).
+
 The game is paused while any of these is open. Menu ▸ New run restarts with the current ship (Select+L/R changes ship).
 
 ## Help

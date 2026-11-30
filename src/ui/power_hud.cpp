@@ -133,12 +133,30 @@ void PowerHud::draw(const game::Ship& ship, gfx::TextureCache& tc, gfx::QuadBatc
         for (int b = 0; b < s->capacity; ++b) {
             int y = kBaseY - kIcon - 2 - (b + 1) * (kBarH + kBarGap);
             // top bars: damaged (red), then ionized (blue outline); below: powered / unpowered.
+            // Top bars: damaged (red), then ionized and event-limited (cyan, crossed out). A hacked
+            // system's powered bars are crossed out too. Zoltan bars (yellow) sit on top of the reactor bars.
+            const int lost = s->capacity - s->damage - s->ion - s->usable();  // event limit
+            const bool disabled = b >= s->capacity - s->damage - s->ion - lost && b < s->capacity - s->damage;
+            const bool hackedOn = s->hacked > 0 && b < s->power && !disabled;
+            const bool zol = !s->subsystem && b < s->power && b >= s->power - s->zoltan;
             uint32_t col = b >= s->capacity - s->damage ? dmg
-                         : b >= s->capacity - s->damage - s->ion ? rgba(70, 120, 255)
+                         : disabled || hackedOn ? rgba(60, 200, 215)
+                         : zol ? rgba(255, 215, 60)
                          : b < s->power ? (s->subsystem ? sub : on) : off;
             int bx = x + (kIcon - kBarW) / 2;
             qb.rect(bx - 1, y - 1, kBarW + 2, kBarH + 2, rim);
             qb.rect(bx, y, kBarW, kBarH, col);
+            if (disabled || hackedOn) {
+                // The original's crossed-out bar (img/systemUI/manning_bar_ion.png: end caps plus a
+                // slash) redrawn pixel for pixel at bar size: its 8 px art is unreadable squeezed to 3 px.
+                const uint32_t ink = rgba(24, 70, 80), cy = rgba(60, 200, 215);
+                qb.rect(bx, y, kBarW, kBarH, ink);
+                qb.rect(bx, y, 2, kBarH, cy);
+                qb.rect(bx + kBarW - 2, y, 2, kBarH, cy);
+                qb.rect(bx + 2, y + 2, 4, 1, cy);
+                qb.rect(bx + 5, y + 1, 6, 1, cy);
+                qb.rect(bx + 10, y, 4, 1, cy);
+            }
             // Repair progress: the lowest damaged bar fills back to the working colour.
             if (s->damage > 0 && b == s->capacity - s->damage && s->repairProgress > 0)
                 qb.rect(bx, y, int(kBarW * (s->repairProgress < 1.0f ? s->repairProgress : 1.0f)), kBarH,

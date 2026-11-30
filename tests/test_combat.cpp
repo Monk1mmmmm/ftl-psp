@@ -577,17 +577,41 @@ void testCombat() {
         // Zoltan power
         Fight z;
         z.init(0);
+        z.a.powerUp(data::SYS_ENGINES);
+        z.a.powerUp(data::SYS_ENGINES);
+        z.a.powerUp(data::SYS_SHIELDS);  // 2 bars (one layer)
         const int free0 = z.a.reactorFree();
         const int z0 = z.a.system(data::SYS_ENGINES)->power;
         const int zi = z.a.addCrewMember("energy");
         CCHECK(zi >= 0);
+        {  // unpowered system: the Zoltan bar adds power (nothing from the reactor)
+            Fight u;
+            u.init(0);
+            const int uf = u.a.reactorFree(), ui = u.a.addCrewMember("energy");
+            const int ur = u.a.system(data::SYS_ENGINES)->room;
+            u.a.moveCrew(ui, ur);
+            u.run(8);
+            CCHECK(u.a.system(data::SYS_ENGINES)->power == 1 && u.a.system(data::SYS_ENGINES)->zoltan == 1 && u.a.reactorFree() == uf);
+        }
         z.a.moveCrew(zi, 3);  // engines room
         z.run(8);
         CCHECK(z.a.system(data::SYS_ENGINES)->zoltan == 1);
-        CCHECK(z.a.system(data::SYS_ENGINES)->power == z0 + 1 && z.a.reactorFree() == free0);
+        // the Zoltan bar replaces a reactor bar: same total power, reactor relieved by one
+        CCHECK(z0 >= 1 && z.a.system(data::SYS_ENGINES)->power == z0 && z.a.reactorFree() == free0 + 1);
         z.a.moveCrew(zi, 0);
         z.run(8);
         CCHECK(z.a.system(data::SYS_ENGINES)->zoltan == 0 && z.a.reactorFree() >= 0);
+        CCHECK(z.a.system(data::SYS_ENGINES)->power == z0);  // room 0 may hold a system the Zoltan now feeds
+        // shields (pairs): one Zoltan at 2 power keeps 2 (1 reactor + 1 Zoltan), never jumps to 4
+        Fight w;
+        w.init(0);
+        w.a.powerUp(data::SYS_SHIELDS);
+        const game::SystemState* sh = w.a.system(data::SYS_SHIELDS);
+        const int s0 = sh->power, sfree = w.a.reactorFree(), wi = w.a.addCrewMember("energy");
+        CCHECK(s0 == 2 && wi >= 0);
+        w.a.moveCrew(wi, sh->room);
+        w.run(8);
+        CCHECK(sh->zoltan == 1 && sh->power == 2 && w.a.reactorFree() == sfree + 1 && w.a.shieldMax() == 1);
         // crystal: half suffocation damage
         CCHECK(game::raceTraits("crystal").suffocateMul == 0.5f);
     }

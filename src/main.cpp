@@ -2232,6 +2232,16 @@ struct ShipViewer {
         }
         if (first > 0) lf->draw(float(x0 - 20), 56, "^", dim);
         if (first + rows < n) lf->draw(float(x0 - 20), float(56 + (rows - 1) * rowH), "v", dim);
+        if (page == Page::Achievements && achDb && sel >= 0 && sel < n && items[sel].id >= kAchievement0) {
+            const size_t ai = size_t(items[sel].id - kAchievement0);  // icon of the selected one
+            if (ai < achDb->all().size())
+                if (const gfx::Texture* t = cache.get(achDb->all()[ai].img.c_str())) {
+                    const float s = t->w <= 40 ? 2.0f : 1.0f;  // stored at half size: draw 2x, nearest
+                    plat::Sprite sp{390.0f, 70.0f, float(t->w) * s, float(t->h) * s, 0, 0, float(t->w), float(t->h),
+                                    items[sel].dim ? 0xFF808080u : 0xFFFFFFFFu};
+                    plat::drawSprites(t->handle, &sp, 1, false);
+                }
+        }
         if (notes && sel >= 0 && sel < n && items[sel].note[0]) {  // word-wrapped, up to 3 lines
             const char* s = items[sel].note;
             float ly = 204;
@@ -2528,7 +2538,10 @@ struct ShipViewer {
             batch.flush();
             const char* nm = !d.bp->shortId.empty() ? text.get(d.bp->shortId.c_str()) : d.bp->shortText.c_str();
             char label[64];
-            snprintf(label, sizeof label, "{R}%s %s", kKeys[i], uiShort(nm, *small, 56).c_str());
+            if (in.held & plat::BTN_R)  // key hints only while R is held
+                snprintf(label, sizeof label, "{R}%s %s", kKeys[i], uiShort(nm, *small, 56).c_str());
+            else
+                snprintf(label, sizeof label, "%s", uiShort(nm, *small, 70).c_str());
             icons->drawRich(*small, 6, float(y - 3), label,
                             d.powered ? rgba(235, 235, 235) : d.deployed ? rgba(170, 200, 170) : rgba(130, 130, 140));
             y += 13;
