@@ -12,6 +12,7 @@
 #include "data/blueprints.h"
 #include "data/events.h"
 #include "game/battle.h"
+#include "game/sector_tree.h"
 #include "game/ship_state.h"
 
 namespace data { class TextDb; }
@@ -183,7 +184,13 @@ public:
 
     // ---- Sector select ----
     const std::vector<std::string>& nextSectors() const { return nextSectors_; }
+    const std::vector<int>& nextNodes() const { return nextNodes_; }  // tree nodes of nextSectors()
     std::string sectorLabel(const std::string& name) const;
+    // The whole-run sector map (docs/mechanics/sector-map.md). Node names: visited and the next
+    // choices by name, the rest "Unidentified <type> Sector" (game text sector_civilian etc.).
+    const SectorTree& sectorTree() const { return tree_; }
+    std::string nodeLabel(int node) const;
+    std::string uiText(const char* id, const char* fallback) const;  // game text with a fallback
     void pickSector(int i);
     void openSectorSelect();
 
@@ -270,6 +277,8 @@ private:
     std::string sectorName_, sectorTitle_;
     std::vector<std::string> usedSectors_, usedUnique_;
     std::vector<std::string> nextSectors_;
+    std::vector<int> nextNodes_;
+    SectorTree tree_;
     std::vector<int> pendingQuests_;  // quest events waiting for room in a later sector
     // dialog
     int evIdx_ = -1;

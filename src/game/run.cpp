@@ -94,7 +94,10 @@ void Run::start(const data::Blueprints& bps, const data::EventDb& ev, const data
     bossFight_ = bossAuto_ = won_ = false;
     bossPhase_ = 1;
     devSkipped = false;
-    genSector("CIVILIAN_SECTOR");
+    tree_.generate(ev, seed);
+    nextSectors_.clear();
+    nextNodes_.clear();
+    genSector(tree_.nodes()[0].name);
     snapshot(Pending::SectorStart);
     enterSectorStart();
 }
@@ -130,6 +133,7 @@ void Run::snapshot(Pending p) {
     for (const std::string& s : usedUnique_) w.key("used_unique").s(s);
     for (const std::string& s : cargo) w.key("cargo").s(s);
     for (int q : pendingQuests_) w.key("pending_quest").i(q);
+    tree_.save(w);
     if (devSkipped) w.key("dev_skipped");
     if (mapRevealed_) w.key("map_revealed");
     if (flagship_ >= 0 || won_)
@@ -192,10 +196,13 @@ bool Run::restore(const std::string& blob, const data::Blueprints& bps, const da
     bossFight_ = bossAuto_ = won_ = false;
     devSkipped = false;
     difficulty = kNormal;  // saves from before difficulty select
+    tree_.clear();
     Pending pend = Pending::None;
     bool ended = false, shipOk = false, dataOk = false;
     while (r.next()) {
-        if (r.is("data")) {
+        if (tree_.load(r)) {
+            continue;
+        } else if (r.is("data")) {
             dataOk = r.i(0) == ev.eventCount();
         } else if (r.is("ship_bp")) {
             shipName = r.s(0);
@@ -293,6 +300,14 @@ bool Run::restore(const std::string& blob, const data::Blueprints& bps, const da
         return false;
     }
     player_ = player;
+    if (!tree_.valid()) {  // saves from before the sector map: the run's tree, placed at this sector
+        tree_.generate(ev, seed_);
+        if (sectorName_ != kSecretSector) tree_.place(sector - 1, sectorName_, ev);
+        else {  // in the hidden sector: somewhere in the column before it
+            std::vector<int> c;
+            if (tree_.column(sector - 2, c)) tree_.enter(c[0]);
+        }
+    }
     const data::SectorDesc* desc = ev_->sector(sectorName_.c_str());
     sectorTitle_ = desc && !desc->nameId.empty() ? std::string(text_->get(desc->nameId.c_str())) : sectorName_;
     encounter_ = nullptr;
@@ -304,6 +319,7 @@ bool Run::restore(const std::string& blob, const data::Blueprints& bps, const da
     choices_.clear();
     toast.clear();
     nextSectors_.clear();
+    nextNodes_.clear();
     shipChanged = true;
     ++dialogId;
     phase_ = Phase::Map;
@@ -692,6 +708,8 @@ void Run::devGotoFinal() {
     inCombatDialog_ = false;
     encounter_ = nullptr;
     hostile_ = false;
+    std::vector<int> fin;
+    if (tree_.column(SectorTree::kCols - 1, fin)) tree_.enter(fin[0]);
     genSector("FINAL");
     snapshot(Pending::SectorStart);
     enterSectorStart();
@@ -824,26 +842,40 @@ std::string Run::sectorLabel(const std::string& name) const {
     return d && !d->nameId.empty() ? std::string(text_->get(d->nameId.c_str())) : name;
 }
 
+std::string Run::uiText(const char* id, const char* fallback) const {
+    const char* t = text_ ? text_->get(id) : id;
+    return t && strcmp(t, id) != 0 ? std::string(t) : std::string(fallback);
+}
+
+std::string Run::nodeLabel(int node) const {
+    const std::vector<SectorNode>& ns = tree_.nodes();
+    if (node < 0 || node >= int(ns.size())) return std::string();
+    const SectorNode& n = ns[size_t(node)];
+    bool named = n.visited || n.kind == SectorNode::Final;
+    for (int x : nextNodes_) named |= x == node && phase_ == Phase::SectorSelect;
+    for (int x : tree_.reachable(sector < SectorTree::kCols ? sector : SectorTree::kCols - 1)) named |= x == node;
+    if (named) return sectorLabel(n.name);
+    switch (n.kind) {
+        case SectorNode::Civilian: return uiText("sector_civilian", "Unidentified Civilian Sector");
+        case SectorNode::Nebula: return uiText("sector_nebula", "Unidentified Nebula Sector");
+        default: return uiText("sector_hostile", "Unidentified Hostile Sector");
+    }
+}
+
 void Run::openSectorSelect() {
     if (!atExit() || phase_ != Phase::Map) return;
     nextSectors_.clear();
-    if (sector >= 7) {
-        nextSectors_.push_back("FINAL");
-    } else {
-        static const char* kTypes[] = {"CIVILIAN", "OVERRIDE_HOSTILE", "NEBULA"};
-        for (int tries = 0; tries < 30 && nextSectors_.size() < 2; ++tries) {
-            const std::vector<std::string>* l = ev_->sectorType(kTypes[rng_.below(3)]);
-            if (!l || l->empty()) continue;
-            const std::string& s = (*l)[rng_.below(uint32_t(l->size()))];
-            const data::SectorDesc* d = ev_->sector(s.c_str());
-            if (!d || d->minSector > sector) continue;
-            bool dup = false;
-            for (const std::string& x : nextSectors_) dup |= x == s;
-            if (d->unique)
-                for (const std::string& x : usedSectors_) dup |= x == s;
-            if (!dup) nextSectors_.push_back(s);
-        }
-        if (nextSectors_.empty()) nextSectors_.push_back("STANDARD_SPACE");
+    nextNodes_.clear();
+    // Next column (0-based = sector) nodes linked from the current one; after the hidden Crystal
+    // sector (no node of its own) the column after it, reached through any linked node.
+    const int col = sector < SectorTree::kCols ? sector : SectorTree::kCols - 1;
+    for (int n : tree_.reachable(col)) {
+        nextNodes_.push_back(n);
+        nextSectors_.push_back(tree_.nodes()[size_t(n)].name);
+    }
+    if (nextSectors_.empty()) {
+        nextNodes_.push_back(-1);
+        nextSectors_.push_back(sector >= 7 ? "FINAL" : "STANDARD_SPACE");
     }
     phase_ = Phase::SectorSelect;
 }
@@ -852,6 +884,7 @@ void Run::pickSector(int i) {
     if (phase_ != Phase::SectorSelect || i < 0 || i >= int(nextSectors_.size())) return;
     ++sector;
     std::string name = nextSectors_[size_t(i)];
+    if (size_t(i) < nextNodes_.size()) tree_.enter(nextNodes_[size_t(i)]);
     player_->clearPowerLimits();  // event <status> limits end with the beacon, also at a sector exit
     enemyStatus_.clear();
     genSector(name);

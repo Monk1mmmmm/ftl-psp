@@ -35,6 +35,7 @@ public:
     static constexpr int kIconPx = 16;  // ui_icons are 32 px art stored at 0.5
 
     bool mapOpen = false;
+    bool sectorView = false;     // star map: R shows the run's sector map
     bool shipOpen = false;       // upgrades & cargo screen
     bool wantNewRun = false;     // game over: start again
     int fleeTarget = -1;         // set when the player jumps away mid-combat (main stops the fight)
@@ -59,11 +60,13 @@ private:
     void drawMap(const game::Run& run, gfx::QuadBatch& qb, const game::Ship& ship) const;
     void drawEvent(const game::Run& run, gfx::QuadBatch& qb) const;
     void drawFooter(int x, int y, int w, const char* hint, const std::string& toast) const;
-    void windowFrame(gfx::QuadBatch& qb, int x, int y, int w, int h) const;
+    void windowFrame(gfx::QuadBatch& qb, int x, int y, int w, int h, uint32_t fill = 0) const;
     // Outcome box centred on cx; returns its height (0 = nothing to show).
     int outcomeBox(gfx::QuadBatch& qb, int cx, int y, const std::string& summary, bool measureOnly) const;
     void drawStore(const game::Run& run, gfx::QuadBatch& qb, const game::Ship& ship) const;
     void drawSectorSelect(const game::Run& run, gfx::QuadBatch& qb) const;
+    // The whole-run sector map; choosing = sector select (numbered choices, selection).
+    void drawSectorMap(const game::Run& run, gfx::QuadBatch& qb, bool choosing) const;
     void drawResources(const game::Run& run, const game::Ship& ship, float x, float y, bool fuelOnly = false) const;
     int storeRows(const game::Run& run, const game::Ship& ship) const;
     // Ship screen rows: kind 0 reactor, 1 system(id), 2 unequip weapon(i), 3 unequip drone(i), 4 equip cargo(i),
