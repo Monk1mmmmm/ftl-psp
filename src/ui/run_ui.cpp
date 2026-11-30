@@ -1174,34 +1174,67 @@ void RunUi::drawSectorMap(const game::Run& run, gfx::QuadBatch& qb, bool choosin
             qb.flush();
         }
     }
+    // Obstacles for the label boxes: every node, the ship, the Last Stand's name.
+    struct R {
+        float x, y, w, h;
+        bool hit(const R& o) const { return x < o.x + o.w && o.x < x + w && y < o.y + o.h && o.y < y + h; }
+    };
+    std::vector<R> nodeBoxes, placed;
+    for (int i = 0; i < int(ns.size()); ++i)
+        nodeBoxes.push_back(R{smx(ns[size_t(i)].col) - 7, smy(ns[size_t(i)].y) - 7, 15, 15});
+    if (cur >= 0) nodeBoxes.push_back(R{smx(ns[size_t(cur)].col) - 30, smy(ns[size_t(cur)].y) - 8, 20, 16});
     // The Last Stand's name under its node.
     for (int i = 0; i < int(ns.size()); ++i)
         if (ns[size_t(i)].kind == game::SectorNode::Final && !isChoice(i)) {
             const std::string l = run.nodeLabel(i);
             const float x = smx(ns[size_t(i)].col), y = smy(ns[size_t(i)].y);
-            float lx = x - float(small->measure(l.c_str())) / 2;
-            if (lx + float(small->measure(l.c_str())) > float(kSmX + kSmW - 6)) lx = float(kSmX + kSmW - 6 - small->measure(l.c_str()));
+            const float lw = float(small->measure(l.c_str()));
+            float lx = x - lw / 2;
+            if (lx + lw > float(kSmX + kSmW - 6)) lx = float(kSmX + kSmW - 6) - lw;
             small->draw(floorf(lx), y + 10, l.c_str(), rgba(235, 150, 140));
+            placed.push_back(R{lx, y + 10, lw, float(small->lineHeight())});
         }
-    // Label boxes "1. <name>" next to the choices (right of the node, else left).
-    float lastBottom = -100;
-    const int lh = small->lineHeight();
-    for (int k = 0; k < int(choice.size()); ++k) {
+    // Label boxes "1. <name>": compact, directly above (upper choices) or below (lower ones) the
+    // node; the middle of three takes the freer side. Horizontally centred on the node, or
+    // starting / ending at it; clamped to the panel. Least overlap with nodes and labels wins.
+    const int nc = int(choice.size());
+    const float minX = float(kSmX + 4), maxX = float(kSmX + kSmW - 4);
+    const float minY = 36.0f, maxY = float(kSmY + kSmH - 24);  // below the column numbers, above the legend
+    for (int k = 0; k < nc; ++k) {
         const int c = choice[size_t(k)];
         std::string label = c >= 0 ? run.nodeLabel(c) : run.sectorLabel(run.nextSectors()[size_t(k)]);
         char b[96];
         snprintf(b, sizeof b, "%d. %s", k + 1, label.c_str());
-        const int w = small->measure(b) + 8, h = lh + 4;
-        float x = c >= 0 ? smx(ns[size_t(c)].col) : float(plat::kScreenW / 2);
-        float y = c >= 0 ? smy(ns[size_t(c)].y) : 120.0f;
-        float bx = x + 13, by = y - float(h) / 2;
-        if (bx + float(w) > float(kSmX + kSmW - 4)) bx = x - 13 - float(w);
-        if (by < lastBottom + 1) by = lastBottom + 1;
-        lastBottom = by + float(h);
+        const float w = float(small->measure(b) + 6), h = 13;  // ink is ~8 px of the 19 px line
+        const float x = c >= 0 ? smx(ns[size_t(c)].col) : float(plat::kScreenW / 2);
+        const float y = c >= 0 ? smy(ns[size_t(c)].y) : 120.0f;
+        const int pref = 2 * k + 1 < nc ? 0 : 2 * k + 1 > nc ? 1 : -1;  // 0 above, 1 below, -1 either
+        R best{0, 0, w, h};
+        int bestScore = 1 << 30;
+        for (int side = 0; side < 2; ++side)
+            for (int hz = 0; hz < 3; ++hz) {
+                R r{hz == 0 ? x - w / 2 : hz == 1 ? x - 6 : x + 6 - w, side == 0 ? y - 9 - h : y + 9, w, h};
+                if (r.x + r.w > maxX) r.x = maxX - r.w;
+                if (r.x < minX) r.x = minX;
+                int score = (pref >= 0 && side != pref ? 30 : 0) + hz;  // centred first
+                if (r.y < minY - 12 || r.y + r.h > maxY) score += 400;  // title / legend rows
+                else if (r.y < minY) score += 40;                       // over the column numbers
+                for (size_t q = 0; q < nodeBoxes.size(); ++q)
+                    if (int(q) != c && r.hit(nodeBoxes[q])) score += 100;
+                for (const R& o : placed)
+                    if (r.hit(o)) score += 1000;
+                if (score < bestScore) {
+                    bestScore = score;
+                    best = r;
+                }
+            }
+        if (best.y < minY - 12) best.y = minY - 12;
+        if (best.y + best.h > maxY) best.y = maxY - best.h;
+        placed.push_back(best);
         const bool s = choosing && k == sel_;
-        frame(qb, int(bx), int(by), w, h, rgba(0, 0, 0, 170), s ? rgba(120, 255, 120) : rgba(255, 210, 60));
+        frame(qb, int(best.x), int(best.y), int(w), int(h), rgba(0, 0, 0, 200), s ? rgba(120, 255, 120) : rgba(255, 210, 60));
         qb.flush();
-        small->draw(floorf(bx + 4), floorf(by + 2), b, s ? rgba(140, 255, 140) : rgba(240, 240, 240));
+        small->draw(floorf(best.x + 3), small->inkCenterY(b, best.y + h / 2), b, s ? rgba(140, 255, 140) : rgba(240, 240, 240));
     }
     // Legend.
     static const char* const kLegend[3][2] = {{"sector_legend_civilian", "Civilian"},
