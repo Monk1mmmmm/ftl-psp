@@ -784,7 +784,7 @@ void Battle::aiCrew(int s) {
     bool pilotKept = false;
     for (int i = 0; i < sh->crewCount(); ++i) {
         const Crew& c = sh->crew(i);
-        if (!c.alive || sh->hostile(c) || c.traits.drone || c.stun > 0 || c.fighting) continue;
+        if (!c.alive || sh->hostile(c) || c.traits.drone || c.stun > 0 || c.fighting || c.punching) continue;
         if (intruderRoom >= 0) {
             if (!pilotKept && pilot && c.room == pilot->room && c.manning) {
                 pilotKept = true;

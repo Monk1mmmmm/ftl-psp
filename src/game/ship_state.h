@@ -20,6 +20,8 @@ constexpr int kMaxPath = 64;
 // Crystal lockdown power (FTL wiki "Crystal": coating lasts 12 s, 50 s to recharge, recharged by a jump).
 constexpr float kCrystalLockTime = 12.0f;
 constexpr float kCrystalRecharge = 50.0f;
+// Crew and intruders sharing a tile are drawn this many grid px apart (own side left, hostile right).
+constexpr float kShareOffset = 8.0f;
 
 enum class Facing : uint8_t { Down, Up, Left, Right };
 
@@ -50,7 +52,9 @@ struct Crew {
     float hp = 100;
     bool alive = true;
     bool working = false;  // fighting fire / fixing breach / repairing (plays type anim)
-    bool fighting = false; // melee with a hostile in the same room
+    bool fighting = false; // melee with a hostile in the same room (plays <race>_shoot_<dir>)
+    int fightUid = 0;      // uid of the crewman being fought (render: crewLaser bolt), 0 none
+    bool punching = false; // breaking a door / sabotaging a system (plays <race>_punch_up/down)
     int workX = -1, workY = -1;  // tile of the current job
     float x = 0, y = 0;  // grid px, tile center when standing
     int room = -1;
@@ -347,6 +351,11 @@ public:
     bool hostile(const Crew& c) const { return c.owner != side_; }
     // Crew of `owner` currently in the teleporter room.
     int teleporterRoom() const;
+    // A hostile-to-each-other pair stands on this crewman's tile (both standing).
+    bool sharesTile(int crewIndex) const;
+    // Render/fight x (grid px): crew sharing a tile with the other side are pushed apart by kShareOffset.
+    float crewDrawX(int crewIndex) const;
+    int crewIndexByUid(int uid) const;  // -1 if not aboard
 
     // Geometry helpers (grid px).
     int roomAtPoint(float gx, float gy) const;
@@ -383,7 +392,7 @@ public:
 private:
     int roomAt(int tx, int ty) const;
     bool findPath(int sx, int sy, int dx, int dy, Crew& c) const;
-    bool tileReserved(int tx, int ty, int exceptCrew) const;
+    bool tileReserved(int tx, int ty, int exceptCrew, int owner) const;  // owner's slots only
     int doorBetween(int ax, int ay, int bx, int by) const;  // door index or -1
     void updateManning(Crew& c);
     void tickOxygen(float dt);

@@ -125,35 +125,46 @@ const ShipView::RaceGfx* ShipView::race(const std::string& name) const {
         if (r.name == name) return &r;
     RaceGfx g;
     g.name = name;
-    static const char* kAct[2] = {"walk", "type"};
-    for (int act = 0; act < 2; ++act)
+    // Female humans: same layout as the human sheet, own texture.
+    auto texFor = [&](const data::AnimSheet* sh) -> const gfx::Texture* {
+        const gfx::Texture* t = nullptr;
+        if (sh && name == "female") {
+            std::string p = sh->path;
+            size_t k = p.find("human_base");
+            if (k != std::string::npos) t = tc_->get(p.replace(k, 5, "female").c_str());
+        }
+        if (!t) t = sh ? tc_->get(sh->path.c_str()) : nullptr;
+        return t;
+    };
+    auto fill = [&](AnimRef& r, const data::Anim* a) {
+        const data::AnimSheet* sh = a ? anims_->sheet(a->sheet.c_str()) : nullptr;
+        const gfx::Texture* t = texFor(sh);
+        if (!t) return;
+        r.tex = t;
+        r.cols = gridCount(t->origW, sh->fw);
+        r.rows = gridCount(t->origH, sh->fh);
+        r.x = a->x;
+        r.y = a->y;
+        r.len = a->length > 0 ? a->length : 1;
+        r.time = a->time > 0 ? a->time : 1.0f;
+    };
+    // Anim names from data/animations.xml: <race>_walk_<dir>, _type_<dir>, _shoot_<dir> (melee),
+    // _punch_up / _punch_down (no left/right in the data: left/right/down use punch_down).
+    static const char* kAct[4] = {"walk", "type", "shoot", "punch"};
+    const char* raceName = name == "female" ? "human" : name.c_str();
+    for (int act = 0; act < 4; ++act)
         for (int f = 0; f < 4; ++f) {
+            const char* dir = act == 3 ? (Facing(f) == Facing::Up ? "up" : "down") : facingName(Facing(f));
             char an[64];
-            snprintf(an, sizeof an, "%s_%s_%s", name.c_str(), kAct[act], facingName(Facing(f)));
+            snprintf(an, sizeof an, "%s_%s_%s", raceName, kAct[act], dir);
             const data::Anim* a = anims_->anim(an);
-            if (!a) {
-                snprintf(an, sizeof an, "human_%s_%s", kAct[act], facingName(Facing(f)));
+            if (!a && act < 2) {  // walk / type: human art for races without their own
+                snprintf(an, sizeof an, "human_%s_%s", kAct[act], dir);
                 a = anims_->anim(an);
             }
-            if (!a) continue;
-            const data::AnimSheet* sh = anims_->sheet(a->sheet.c_str());
-            const gfx::Texture* t = nullptr;
-            if (sh && name == "female") {  // female humans: same layout as the human sheet
-                std::string p = sh->path;
-                size_t k = p.find("human_base");
-                if (k != std::string::npos) t = tc_->get(p.replace(k, 5, "female").c_str());
-            }
-            if (!t) t = sh ? tc_->get(sh->path.c_str()) : nullptr;
-            if (!t) continue;
-            AnimRef& r = g.anim[act][f];
-            r.tex = t;
-            r.cols = gridCount(t->origW, sh->fw);
-            r.rows = gridCount(t->origH, sh->fh);
-            r.x = a->x;
-            r.y = a->y;
-            r.len = a->length > 0 ? a->length : 1;
-            r.time = a->time > 0 ? a->time : 1.0f;
+            fill(g.anim[act][f], a);  // missing shoot / punch fall back to type at draw time
         }
+    fill(g.laser, anims_->anim("crewLaser"));
     races_.push_back(g);
     return &races_.back();
 }
@@ -602,22 +613,28 @@ void ShipView::draw(const View& v, gfx::QuadBatch& qb, const Ship& ship) const {
     // Breaches and fires (per tile, anims from data/animations.xml, art at native 0.5 size).
     drawTileAnims(v, ship);
 
-    // Crew: walk anim while moving, type anim while manning, walk frame 0 when idle.
+    // Crew: walk anim while moving, type anim while manning / working, shoot anim in melee, punch
+    // anim breaking doors or sabotaging, walk frame 0 when idle. Crew sharing a tile with the
+    // other side are drawn kShareOffset apart (Ship::crewDrawX).
     const float k = v.scale >= 0.7f ? 2.0f : 1.0f;
+    static const std::string kFemale = "female";
     for (int i = 0; i < ship.crewCount(); ++i) {
         const Crew& c = ship.crew(i);
         if (!c.alive || (hiddenRoom(c.room) && !(lifeforms_ && c.owner != 0 && !c.traits.drone))) continue;
-        static const std::string kFemale = "female";
         const RaceGfx* rg = race(c.female ? kFemale : c.race);
-        const bool busy = c.manning || c.fighting || (c.working && !c.moving);
-        const AnimRef& a = rg->anim[busy ? 1 : 0][int(c.facing)];
+        const int act = c.fighting ? 2 : c.punching ? 3 : (c.manning || (c.working && !c.moving)) ? 1 : 0;
+        const AnimRef* ap = &rg->anim[act][int(c.facing)];
+        if (!ap->tex && act >= 2) ap = &rg->anim[1][int(c.facing)];
+        if (!ap->tex) ap = &rg->anim[0][int(c.facing)];
+        const AnimRef& a = *ap;
         if (!a.tex) continue;
-        int frame = (c.moving || busy) && c.stun <= 0 ? int(c.animTime / a.time * a.len) % a.len : 0;
+        const bool animated = c.moving || act > 0;
+        int frame = animated && c.stun <= 0 ? int(c.animTime / a.time * a.len) % a.len : 0;
         // Anim desc y counts rows from the BOTTOM of the sheet (docs/formats/animations.md).
         int col = a.x + frame, row = a.rows - 1 - a.y;
         float fu = float(a.tex->w) / a.cols, fv = float(a.tex->h) / a.rows;
         float w = fu * k, h = fv * k;
-        float cx = v.sx(gx + c.x), cy = v.sy(gy + c.y);
+        float cx = v.sx(gx + ship.crewDrawX(i)), cy = v.sy(gy + c.y);
         // Boarders: enemy crew on our ship tinted red, our crew on the enemy ship tinted green.
         uint32_t tint = !ship.hostile(c) ? 0xFFFFFFFF : c.owner == 0 ? rgba(150, 255, 150) : rgba(255, 140, 140);
         if (c.mind) tint = rgba(240, 140, 255);  // mind controlled (either way): purple
@@ -625,8 +642,29 @@ void ShipView::draw(const View& v, gfx::QuadBatch& qb, const Ship& ship) const {
         plat::Sprite s{floorf(cx - w / 2 + 0.5f), floorf(cy - h / 2 + 0.5f), w, h, col * fu, row * fv,
                        (col + 1) * fu, (row + 1) * fv, tint};
         plat::drawSprites(a.tex->handle, &s, 1, false);
+        // Melee bolt (crewLaser): one shot per shoot cycle, flying from the shooter to its target
+        // during the second half of the cycle (timing UNVERIFIED).
+        if (act == 2 && c.stun <= 0 && rg->laser.tex && c.fightUid != 0) {
+            const int ti = ship.crewIndexByUid(c.fightUid);
+            float ph = fmodf(c.animTime / a.time, 1.0f);
+            if (ti >= 0 && ph >= 0.5f) {
+                const AnimRef& l = rg->laser;
+                float tx = v.sx(gx + ship.crewDrawX(ti)), ty = v.sy(gy + ship.crew(ti).y);
+                float t = (ph - 0.5f) * 2.0f;
+                float bx = cx + (tx - cx) * t, by = cy + (ty - cy) * t;
+                float lu = float(l.tex->w) / l.cols, lv = float(l.tex->h) / l.rows;
+                int lr = l.rows - 1 - l.y;
+                const bool horiz = fabsf(tx - cx) > fabsf(ty - cy);
+                float lw = (horiz ? lv : lu) * k, lh = (horiz ? lu : lv) * k;  // dst rect turns with the art
+                plat::Sprite b{floorf(bx - lw / 2 + 0.5f), floorf(by - lh / 2 + 0.5f), lw, lh, l.x * lu, lr * lv,
+                               (l.x + 1) * lu, (lr + 1) * lv, 0xFFFFFFFF};
+                b.rot = horiz ? 1 : 0;  // the bolt art is vertical
+                plat::drawSprites(l.tex->handle, &b, 1, false);
+            }
+        }
         if (c.hp < c.traits.maxHp) {  // health bar above head
             int bw = int(w) - 2, bx = int(floorf(cx - bw / 2.0f)), by = int(floorf(cy - h / 2 - 2));
+            if (ship.hostile(c) && ship.sharesTile(i)) by -= 3;  // shared tile: stagger the two bars
             float f = c.hp / c.traits.maxHp;
             qb.rect(bx - 1, by - 1, bw + 2, 3, rgba(0, 0, 0, 200));
             qb.rect(bx, by, int(bw * f + 0.5f), 1, f > 0.5f ? rgba(90, 230, 90) : f > 0.25f ? rgba(240, 200, 60) : rgba(240, 60, 50));

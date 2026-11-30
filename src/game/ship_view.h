@@ -92,7 +92,8 @@ private:
     };
     struct RaceGfx {
         std::string name;
-        AnimRef anim[2][4];  // [walk, type][Facing]
+        AnimRef anim[4][4];  // [walk, type, shoot (melee), punch (doors / sabotage)][Facing]
+        AnimRef laser;       // crewLaser: the bolt crew fire at each other in melee
     };
     const RaceGfx* race(const std::string& name) const;
 
