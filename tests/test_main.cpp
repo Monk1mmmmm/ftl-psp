@@ -13,6 +13,7 @@ void testSim();
 void testCombat();
 void testRun();
 void testRunFixes();
+void testSectorTree();
 void testMeta();
 #define CHECK(cond)                                                       \
     do {                                                                  \
@@ -289,6 +290,7 @@ int main() {
     testCombat();
     testRun();
     testRunFixes();
+    testSectorTree();
     testMeta();
     testPcgReference();
     testRange();

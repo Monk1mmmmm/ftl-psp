@@ -32,6 +32,7 @@ set(GAME_SRC
   src/game/enemy_gen.cpp
   src/game/profile.cpp
   src/game/run.cpp
+  src/game/sector_tree.cpp
   src/game/ship_state.cpp
   src/game/ship_view.cpp
   src/ui/hybrid_input.cpp
@@ -84,8 +85,8 @@ else()
 
   enable_testing()
   add_executable(unit_tests tests/test_main.cpp tests/test_sim.cpp src/core/xml.cpp src/core/pak.cpp
-    tests/test_combat.cpp tests/test_run.cpp tests/test_run_fixes.cpp src/game/ship_state.cpp src/game/battle.cpp src/game/enemy_gen.cpp
-    src/game/run.cpp src/data/events.cpp src/data/text_db.cpp src/data/names.cpp
+    tests/test_combat.cpp tests/test_run.cpp tests/test_run_fixes.cpp tests/test_sector_tree.cpp src/game/ship_state.cpp src/game/battle.cpp src/game/enemy_gen.cpp
+    src/game/run.cpp src/game/sector_tree.cpp src/data/events.cpp src/data/text_db.cpp src/data/names.cpp
     src/data/ship_layout.cpp src/data/blueprints.cpp tests/test_platform_stub.cpp
     tests/test_meta.cpp src/game/profile.cpp src/game/achievements.cpp src/data/achievements.cpp
     src/ui/hybrid_input.cpp)
