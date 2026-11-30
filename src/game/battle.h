@@ -56,6 +56,7 @@ public:
     void stop() {
         releaseMind();
         active_ = false;
+        solo_ = false;
         result_ = Result::None;
         proj_.clear();
         ownBombs_.clear();
@@ -78,6 +79,10 @@ public:
     int surgeDroneCount() const { return difficulty_ == 0 ? 4 : difficulty_ == 2 ? 7 : 6; }
     // Beacon hazard: "", nebula, asteroid, sun, pulsar, storm, PDS (target: player/enemy/all).
     void setEnvironment(const std::string& env, const std::string& target);
+    // Hazard with no enemy (after a fight, or a beacon without a ship): only the player is hit.
+    void startHazard(Ship* player, uint64_t seed, const std::string& env, const std::string& target);
+    void tickHazard(float dt);
+    bool hazardOnly() const { return solo_; }
     const std::string& environment() const { return env_; }
     float hazardTimer() const { return envTimer_; }
 
@@ -174,6 +179,8 @@ private:
     Ship* enemy_ = nullptr;
     const data::Blueprints* bps_ = nullptr;
     bool active_ = false;
+    bool solo_ = false;  // hazard-only mode (no enemy ship)
+    void tickProjectiles(float dt);
     bool ai_[2] = {false, true};
     int difficulty_ = 1;
     Result result_ = Result::None;

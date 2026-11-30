@@ -538,6 +538,24 @@ struct ShipViewer {
         if (noAmmo(slot)) say(text.get("warning_no_missiles"));
     }
 
+    // Beacon hazard without a fight (wiki "Environmental Hazards"): it lasts while you stay at the
+    // beacon, enemy or not, so it carries on after the fight and at beacons without a ship. Stops on the jump.
+    int hazardJump = -1;
+    void syncHazard() {
+        const std::string& env = runMode ? run.environment() : std::string();
+        const bool want = runMode && !enemyOk && !battle.active() && !run.fighting() && !env.empty() && env != "nebula" &&
+                          run.phase() != game::Run::Phase::GameOver && run.phase() != game::Run::Phase::SectorSelect;
+        if (want && !(battle.hazardOnly() && hazardJump == run.jumps && battle.environment() == env)) {
+            battle.startHazard(&sim, run.seed() * 131 + uint64_t(run.jumps), env, run.environmentTarget());
+            hazardJump = run.jumps;
+            plat::log("run: hazard %s continues (no enemy)", env.c_str());
+        } else if (!want && battle.hazardOnly()) {
+            battle.stop();
+            sim.setIonStorm(false);
+            hazardJump = -1;
+        }
+    }
+
     // Loads the encounter's enemy and starts the fight.
     void startRunCombat() {
         cancelAim();  // fleeing mid-aim can lead straight into the next fight
@@ -1600,6 +1618,8 @@ struct ShipViewer {
             if (godMode) sim.repairHull(100);
             game::Battle::Result before = battle.result();
             if (enemyOk) battle.tick(1.0f / 60.0f);
+            syncHazard();
+            battle.tickHazard(1.0f / 60.0f);
             metaTick(1.0f / 60.0f);  // reads this frame's battle events
             collectFx();
             tickFx(1.0f / 60.0f);
@@ -2683,10 +2703,11 @@ struct ShipViewer {
             game::ShipView& target = fromPlayer ? enemyView : ship;
             const game::View& sv = fromPlayer ? view : eview;
             const game::View& tv = fromPlayer ? eview : view;
-            if (!enemyOk) continue;
-            float mx, my;
+            if (!enemyOk && !(battle.hazardOnly() && p.kind == game::ProjKind::Shot && !fromPlayer)) continue;
+            float mx = 0, my = 0;  // hazard-only: rocks come from nowhere (outTime 0)
             float tx = target.gridToWorldX(p.tx), ty = target.gridToWorldY(p.ty);
-            if (p.artRoom >= 0) shooter.roomCenter(p.artRoom, mx, my);  // artillery: out of its room
+            if (!enemyOk) {
+            } else if (p.artRoom >= 0) shooter.roomCenter(p.artRoom, mx, my);  // artillery: out of its room
             else if (!shooter.mountWorld(p.weaponSlot, mx, my)) shooter.roomCenter(0, mx, my);
             float ax = sv.sx(mx), ay = sv.sy(my), bx = tv.sx(tx), by = tv.sy(ty);
             if (p.droneSlot >= 0 && p.kind != game::ProjKind::BoarderDrone) {

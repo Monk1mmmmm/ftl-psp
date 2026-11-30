@@ -85,6 +85,22 @@ void testSim() {
         run(s, 15);
         SCHECK(s.roomOxygen(2) < 50.0f);
     }
+    {  // airlock: the room it opens into empties instantly, connected rooms drain quickly (wiki "Oxygen")
+        game::Ship s;
+        s.init(bp, L);
+        run(s, 2);
+        SCHECK(s.roomOxygen(2) > 90.0f);
+        s.toggleDoor(1);  // B|C open
+        s.toggleDoor(2);
+        run(s, 0.1f);
+        SCHECK(s.roomOxygen(2) < 0.01f);
+        run(s, 8);
+        SCHECK(s.roomOxygen(1) < 20.0f);  // B, through the open door
+        SCHECK(s.roomOxygen(2) < 0.01f);
+        s.toggleDoor(2);  // closing the airlock lets the oxygen system refill
+        run(s, 10);
+        SCHECK(s.roomOxygen(2) > 5.0f);
+    }
     {  // fire starves without oxygen
         game::Ship s;
         s.init(bp, L);
