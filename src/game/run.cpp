@@ -16,6 +16,10 @@ namespace {
 constexpr int kCols = 6, kRows = 4, kSkip = 3;
 constexpr float kLinkDist = 1.65f;      // in cell units
 constexpr float kFleetStep = 1.0f / 7.5f;  // map width per jump
+// Sector start: the fleet's edge reaches the map's left border on the 3rd jump (observed:
+// "the rebel fleet appears after your 3rd jump", gaming.stackexchange / TV Tropes; it starts
+// "a couple of jumps" left of the map). Was -0.12, which showed it after the 1st jump.
+constexpr float kFleetStart = 0.01f - 3.0f * kFleetStep;
 constexpr int kStartFuel = 16;  // all difficulties; starting scrap depends on difficulty
 constexpr float kOutcomeDelay = 2.8f;  // s between a fight's end and its dialog (explosion)
 constexpr int kRepairArmHull = 2;      // FTL wiki "Augmentations": hull per scrap pickup
@@ -453,7 +457,7 @@ void Run::genSector(const std::string& name) {
     cur_ = start;
     beacons_[size_t(start)].visited = true;
     // Distraction Buoys: the fleet starts <value> (1) jumps further back (not in the Last Stand).
-    fleetX_ = -0.12f - kFleetStep * player_->augValue("FLEET_DISTRACTION", 1.0f);
+    fleetX_ = kFleetStart - kFleetStep * player_->augValue("FLEET_DISTRACTION", 1.0f);
     flagship_ = flagNext_ = -1;
     if (name == "FINAL") {
         // No exit: the Federation base sits a little right of centre, the flagship starts at the
