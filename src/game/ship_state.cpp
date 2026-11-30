@@ -252,7 +252,7 @@ bool Ship::init(const data::ShipBlueprint& bp, const data::ShipLayout& layout, c
         const data::Room& r = layout_.rooms[i];
         for (int slot = 0; slot < r.w * r.h && next < bp.crewClasses.size(); ++slot) {
             int tx = r.x + slot % r.w, ty = r.y + slot / r.w;
-            if (!tileReserved(tx, ty, -1)) place(r.id, slot);
+            if (!tileReserved(tx, ty, -1, side_)) place(r.id, slot);
             break;  // one per room while filling
         }
     }
@@ -289,10 +289,28 @@ int Ship::doorBetween(int ax, int ay, int bx, int by) const {
     return -1;
 }
 
-bool Ship::tileReserved(int tx, int ty, int exceptCrew) const {
-    for (int i = 0; i < int(crew_.size()); ++i)
-        if (i != exceptCrew && crew_[i].alive && crew_[i].destX == tx && crew_[i].destY == ty) return true;
+bool Ship::tileReserved(int tx, int ty, int exceptCrew, int owner) const {
+    // Each side has its own slots: crew and intruders reserve tiles independently, so a 4-tile room
+    // holds 4 of each (observed in the original; docs/mechanics/crew.md "Room slots").
+    for (int i = 0; i < int(crew_.size()); ++i) {
+        const Crew& o = crew_[size_t(i)];
+        if (i != exceptCrew && o.alive && o.owner == owner && o.destX == tx && o.destY == ty) return true;
+    }
     return false;
+}
+
+bool Ship::sharesTile(int ci) const {
+    const Crew& c = crew_[size_t(ci)];
+    if (!c.alive || c.moving) return false;
+    for (const Crew& o : crew_)
+        if (o.alive && !o.moving && o.owner != c.owner && o.tileX == c.tileX && o.tileY == c.tileY) return true;
+    return false;
+}
+
+float Ship::crewDrawX(int ci) const {
+    const Crew& c = crew_[size_t(ci)];
+    if (!sharesTile(ci)) return c.x;
+    return c.x + (hostile(c) ? kShareOffset : -kShareOffset);
 }
 
 const SystemState* Ship::system(data::SystemId id) const {
@@ -402,7 +420,7 @@ bool Ship::moveCrew(int ci, int roomId) {
         if (!sys || i != sys->stationSlot || hostile(c)) slots[n++] = i;
     for (int k = 0; k < n; ++k) {
         int tx = r->x + slots[k] % r->w, ty = r->y + slots[k] / r->w;
-        if (tileReserved(tx, ty, ci)) continue;
+        if (tileReserved(tx, ty, ci, c.owner)) continue;
         // path from current tile (crew snaps to its current tile as the start)
         int sx = int(floorf(c.x / T)), sy = int(floorf(c.y / T));
         if (roomAt(sx, sy) < 0) {
@@ -428,7 +446,7 @@ bool Ship::moveCrewToTile(int ci, int tx, int ty) {
     if (ci < 0 || ci >= int(crew_.size())) return false;
     Crew& c = crew_[size_t(ci)];
     int room = roomAt(tx, ty);
-    if (!c.alive || room < 0 || tileReserved(tx, ty, ci)) return false;
+    if (!c.alive || room < 0 || tileReserved(tx, ty, ci, c.owner)) return false;
     if (c.destX == tx && c.destY == ty) {
         c.stationRoom = room;
         return true;
@@ -478,7 +496,9 @@ void Ship::returnToStations() {
             // it, then send j to ours.
             for (int j = 0; j < int(crew_.size()); ++j) {
                 Crew& o = crew_[size_t(j)];
-                if (j == i || done[size_t(j)] || !o.alive || o.destX != c.stationX || o.destY != c.stationY) continue;
+                if (j == i || done[size_t(j)] || !o.alive || o.owner != c.owner || o.destX != c.stationX ||
+                    o.destY != c.stationY)
+                    continue;
                 if (o.stationX != c.destX || o.stationY != c.destY) break;
                 const int ox = o.destX, oy = o.destY;
                 o.destX = o.destY = -9999;
@@ -578,7 +598,7 @@ void Ship::tick(float dt) {
                 const int lvl = !hostile(c) ? (door.locked ? 3 : 0) : door.locked ? 0 : doorLevel();
                 if (lvl >= 2 && !door.open()) {
                     door.hp += fmaxf(c.traits.fightMul, 0.5f) * dt;
-                    c.fighting = true;  // attack animation
+                    c.punching = true;  // attack animation (punch up/down)
                     if (door.hp >= kDoorBreak[lvl > 4 ? 4 : lvl]) door.broken = kDoorBrokenTime;
                     continue;
                 }
@@ -992,7 +1012,7 @@ void Ship::stunRoom(int roomId, float seconds) {
     for (Crew& c : crew_)
         if (c.alive && c.room == roomId && !c.traits.drone) {
             c.stun = fmaxf(c.stun, seconds);
-            c.fighting = c.working = false;
+            c.fighting = c.punching = c.working = false;
         }
 }
 
@@ -1051,13 +1071,13 @@ int Ship::addCrew(Crew c, int roomId) {
             const data::Room& rr = pass == 0 && r ? *r : layout_.rooms[ri];
             for (int slot = 0; slot < rr.w * rr.h; ++slot) {
                 int tx = rr.x + slot % rr.w, ty = rr.y + slot / rr.w;
-                if (tileReserved(tx, ty, -1)) continue;
+                if (tileReserved(tx, ty, -1, c.owner)) continue;
                 c.tileX = c.destX = tx;
                 c.tileY = c.destY = ty;
                 c.x = (tx + 0.5f) * T;
                 c.y = (ty + 0.5f) * T;
                 c.room = rr.id;
-                c.moving = c.working = c.manning = c.fighting = false;
+                c.moving = c.working = c.manning = c.fighting = c.punching = false;
                 c.pathLen = c.pathPos = 0;
                 c.workX = c.workY = -1;
                 if (!hostile(c)) {
@@ -1089,6 +1109,12 @@ int Ship::nativeCount() const {
     return n;
 }
 
+int Ship::crewIndexByUid(int uid) const {
+    for (int i = 0; i < int(crew_.size()); ++i)
+        if (crew_[size_t(i)].uid == uid) return i;
+    return -1;
+}
+
 int Ship::teleporterRoom() const {
     const SystemState* s = system(data::SYS_TELEPORTER);
     return s ? s->room : -1;
@@ -1102,23 +1128,35 @@ bool Ship::hostileInRoom(int roomId, int owner) const {
 
 void Ship::tickFights(float dt) {
     // Crew standing in a room with hostile crew fight the first hostile there. UNVERIFIED rates.
+    // Target: the hostile on the same tile if any, else the nearest one in the room (our choice).
+    // Facing uses the drawn positions (crewDrawX), so two crew sharing a tile face each other.
+    for (Crew& c : crew_) c.punching = false;
     for (size_t i = 0; i < crew_.size(); ++i) {
         Crew& c = crew_[i];
         c.fighting = false;
+        c.fightUid = 0;
         if (!c.alive || c.stun > 0 || c.moving || c.traits.ionizer) continue;
-        Crew* target = nullptr;
-        for (Crew& o : crew_)
-            if (o.alive && o.owner != c.owner && o.room == c.room) {
-                target = &o;
-                break;
+        int target = -1;
+        float best = 1e9f;
+        for (size_t j = 0; j < crew_.size(); ++j) {
+            const Crew& o = crew_[j];
+            if (!o.alive || o.owner == c.owner || o.room != c.room) continue;
+            float d = fabsf(o.x - c.x) + fabsf(o.y - c.y);
+            if (d < best) {
+                best = d;
+                target = int(j);
             }
-        if (!target) continue;
+        }
+        if (target < 0) continue;
+        Crew& t = crew_[size_t(target)];
         c.fighting = true;
+        c.fightUid = t.uid;
         c.working = false;
         c.manning = false;
-        if (fabsf(target->x - c.x) > fabsf(target->y - c.y)) c.facing = target->x > c.x ? Facing::Right : Facing::Left;
-        else if (target->y != c.y) c.facing = target->y > c.y ? Facing::Down : Facing::Up;
-        target->hp -= kCrewDps * c.traits.fightMul * dt;
+        const float dx = crewDrawX(target) - crewDrawX(int(i)), dy = t.y - c.y;
+        if (fabsf(dx) >= fabsf(dy) && fabsf(dx) > 0.01f) c.facing = dx > 0 ? Facing::Right : Facing::Left;
+        else if (fabsf(dy) > 0.01f) c.facing = dy > 0 ? Facing::Down : Facing::Up;
+        t.hp -= kCrewDps * c.traits.fightMul * dt;
     }
 }
 
@@ -1147,6 +1185,7 @@ void Ship::tickIntruders(float dt) {
         }
         // Sabotage the system in this room while no defenders are present.
         if (here && !c.traits.ionizer) {
+            c.punching = true;  // punch anim while sabotaging (UNVERIFIED which anim the original uses)
             here->damageAcc += kSabotage * c.traits.fightMul * dt;
             while (here->damageAcc >= 1.0f && here->damage < here->capacity) {
                 here->damageAcc -= 1.0f;
@@ -1555,7 +1594,7 @@ void Ship::tickCrewHazards(float dt) {
         if (c.hp <= 0) {
             c.hp = 0;
             c.alive = false;
-            c.moving = c.working = c.manning = c.fighting = false;
+            c.moving = c.working = c.manning = c.fighting = c.punching = false;
             c.destX = c.destY = -9999;  // free reservation
             if (c.trueOwner() == side_) {  // ours: to our clone bay (others: Battle hands them over)
                 c.cloneSeen = true;
@@ -1633,7 +1672,7 @@ bool Ship::killCrew(const std::string& race) {
     Crew& c = crew_[size_t(alive[rng_.below(uint32_t(n))])];
     c.hp = 0;
     c.alive = false;
-    c.moving = c.working = c.manning = c.fighting = false;
+    c.moving = c.working = c.manning = c.fighting = c.punching = false;
     c.destX = c.destY = -9999;
     return true;
 }
@@ -1733,7 +1772,7 @@ void Ship::reviveClone() {
     clones_.erase(clones_.begin());
     c.alive = true;
     c.hp = c.traits.maxHp;
-    c.moving = c.working = c.manning = c.fighting = false;
+    c.moving = c.working = c.manning = c.fighting = c.punching = false;
     c.stun = 0;
     c.pathLen = c.pathPos = 0;
     c.cloneSeen = false;
@@ -2017,7 +2056,7 @@ bool Ship::loadState(core::SaveReader& r, const data::Blueprints& bps) {
                 c.stationY = int(r.i(10));
             }
             int room = roomAt(tx, ty);
-            if (room >= 0 && !tileReserved(tx, ty, -1)) {
+            if (room >= 0 && !tileReserved(tx, ty, -1, c.owner)) {
                 c.tileX = c.destX = tx;
                 c.tileY = c.destY = ty;
                 c.x = (tx + 0.5f) * T;

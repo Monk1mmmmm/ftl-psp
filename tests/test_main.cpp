@@ -10,6 +10,7 @@
 
 int g_fail = 0, g_pass = 0;
 void testSim();
+void testCrewSlots();
 void testCombat();
 void testRun();
 void testRunFixes();
@@ -286,6 +287,7 @@ int main() {
     testDpadSnap();
     testShipFocus();
     testSim();
+    testCrewSlots();
     testCombat();
     testRun();
     testRunFixes();

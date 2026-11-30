@@ -5,7 +5,8 @@ Implementation: `src/game/ship_state.cpp`.
 - Pathing: BFS over tiles. Inside a room 8-neighbour (diagonal only if both orthogonal tiles are in the room);
   between rooms only orthogonally through a door. (design choice; FTL pathing details UNVERIFIED)
 - Destination slot: the room's station slot first (if the room has a manned system and it's free), else first free
-  tile row-major. Tiles are reserved by destination so two crew never target the same tile.
+  tile row-major. Tiles are reserved by destination so two crew of the same side never target the same tile
+  (sides have separate slots, see "Room slots and melee").
 - Walk speed: 60 grid px/s (~1.7 tiles/s). UNVERIFIED — tune against PC.
 - Doors auto-open while crew pass (0.6 s), independent of player-forced open state (exceptions: Doors below).
 - Manning: crew standing on a station tile faces the station direction and plays `<race>_type_<dir>`.
@@ -13,6 +14,23 @@ Implementation: `src/game/ship_state.cpp`.
   (and full engine evasion), engines +5 evasion, weapons +10 % charge speed, shields ×1.1 recharge. None for
   sensors / doors; no crew skills.
 - Initial crew placement: pilot, engines, weapons, shields stations, then one per other room. Placeholder.
+
+## Room slots and melee
+
+`Ship::tileReserved` (per side), `Ship::tickFights`, `Ship::crewDrawX`; render in `ShipView::draw`.
+
+| Rule | Value / behaviour | Source |
+|---|---|---|
+| Slots | each side (`Crew::owner`) has its own slot per tile: a 4-tile room holds 4 crew AND 4 intruders. Crew walk into a room full of intruders and take free slots of their own side; a 5th of a side is refused / placed elsewhere | observed in the original (user playtest). Wiki "Boarding" only says they fight when in the same room |
+| Who fights | standing (not walking), unstunned crew with a hostile in the room; target = hostile on the same tile, else the nearest one | wiki "Boarding" (same room = fight); target choice our own, UNVERIFIED |
+| Facing | toward the target's drawn position; a pair on one tile faces each other | observed |
+| Shared tile drawing | the ship's own side drawn `kShareOffset` = 8 grid px left of the tile centre, the other side 8 px right; the hostile's health bar 3 px higher | offset matches "slight offset" seen in the original; exact value UNVERIFIED |
+| Melee anim | `<race>_shoot_<dir>` (data/animations.xml; 3 frames, 1 s) and a `crewLaser` bolt flying shooter -> target in the second half of each cycle | anim names from the data; bolt timing UNVERIFIED; races without shoot anims (drones) use their type anim |
+| Door breaking / sabotage anim | `<race>_punch_up` when facing up, else `_punch_down` (the data has no left/right punch) | which anim the original uses for these is UNVERIFIED |
+| Mind-controlled crew | counted on the controller's side (`owner`) for slots and fights | UNVERIFIED |
+
+Both ships use the same code (player ship with enemy boarders, enemy ship with our boarders).
+Tests: `tests/test_crew.cpp` (4 + 4 in a 2x2 room, walking into an occupied room, both sides of each ship).
 
 ## Doors (FTL wiki "Door System", "Boarding", "Hacking"; ftl.fandom.com (web.archive.org copy))
 
