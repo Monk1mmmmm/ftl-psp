@@ -16,6 +16,7 @@ void testRun();
 void testRunFixes();
 void testSectorTree();
 void testMeta();
+void testProgression();
 #define CHECK(cond)                                                       \
     do {                                                                  \
         if (cond) ++g_pass;                                               \
@@ -294,6 +295,7 @@ int main() {
     testRunFixes();
     testSectorTree();
     testMeta();
+    testProgression();
     testPcgReference();
     testRange();
     printf("%d passed, %d failed\n", g_pass, g_fail);
