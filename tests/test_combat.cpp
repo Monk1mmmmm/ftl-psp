@@ -296,6 +296,36 @@ void testCombat() {
         CCHECK(sawThree);
         CCHECK(f.b.hull() < 20);
     }
+    {  // flak spread: shard points within radius of the room centre, neighbours hit, empty space misses
+        static data::WeaponBlueprint flak = weapon(data::WeaponType::Burst, 1, 4);
+        flak.burstProjectiles = 7;
+        flak.radius = 60;
+        Fight f;
+        f.init(0);
+        f.addWeapon(f.a, &flak);
+        float cx = 0, cy = 0;
+        CCHECK(f.b.roomCenterPx(2, cx, cy));
+        bool inside = true, sawNeighbour = false, sawOutside = false, sawOwn = false;
+        int total = 0;
+        for (int v = 0; v < 40; ++v) {
+            Fight g;
+            g.init(0, 0, uint64_t(v + 1));
+            g.addWeapon(g.a, &flak);
+            g.a.setWeaponTarget(0, 2);
+            for (int i = 0; i < 6 * 60 && g.battle.projectiles().size() < 7; ++i) g.run(1.0f / 60);
+            for (const auto& p : g.battle.projectiles()) {
+                ++total;
+                const float dx = p.tx - cx, dy = p.ty - cy;
+                inside &= sqrtf(dx * dx + dy * dy) <= 60.01f;
+                if (p.targetRoom == 2) sawOwn = true;
+                else if (p.targetRoom >= 0) sawNeighbour = true;
+                else sawOutside = true;
+            }
+        }
+        CCHECK(total >= 40 * 7 / 2);
+        CCHECK(inside);
+        CCHECK(sawOwn && sawNeighbour && sawOutside);  // outside = empty space: such shards never hit
+    }
     {  // evasion table and pilot requirement
         Fight f;
         f.init(0, 2);
