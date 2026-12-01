@@ -28,6 +28,21 @@ Writer: `tools/pak.py`. Reader: `src/core/pak.cpp`. All integers **little-endian
 | 20 | u16 | type: 0 raw, 1 texture, 2 data (xml/txt), 3 font, 4 sound, 5 music |
 | 22 | u16 | flags: bit0 = zlib |
 
+## Owner metadata (`meta/owner.txt`, type 2 data)
+
+Ties the PAK to the user's own game executable (`tools/owner.py`, `src/core/owner.cpp`). Written by the
+converter (`--game-exe`, default `FTLGame.exe` next to `ftl.dat`). Plain UTF-8 text, LF lines:
+
+```
+ftlpsp-owner 1
+name=FTLGame.exe
+sha256=<64 lowercase hex: SHA-256 of the whole file>
+```
+
+`name` is a bare file name (no path separators). At start the EBOOT looks for that file in the same
+directory as the PAK, hashes it (64 KB chunks) and refuses to run if it is missing, differs, or if the
+PAK has no such entry (old PAK). Deterministic: same exe -> same entry.
+
 ## Sound / music payload (types 4 and 5)
 
 Written by `tools/native/ftlaudio.c`. Sound entries (type 4) are zlib-packed; music entries (type 5)

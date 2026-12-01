@@ -57,11 +57,17 @@ docs/              outline, mechanics notes, format notes (formats/ftl-dat.md, f
 - PSP emulator: build memstick dir `<scratch>/ms/PSP/GAME/FTLPSP/` with EBOOT + PAK, then
   `PPSSPPHeadless --memstick=<scratch>/ms --timeout-emulated=5 --press=SEC:PSPMASK:DUR,... --screenshot-at=SEC:<scratch>/p.png <scratch>/ms/PSP/GAME/FTLPSP/EBOOT.PBP`
   (PSP masks: 0x10 up, 0x40 down, 0x100 L, 0x200 R, 0x1000 △, 0x2000 ○, 0x4000 ✕, 0x8000 □)
-- Converter tests run in ctest (`tests/test_img.py`, synthetic images only).
+- Converter tests run in ctest (`tests/test_img.py`, `tests/test_owner.py`, synthetic data only). If `bin/` is a
+  symlink (worktree), configure with `-DFTLPSP_PYTHON=<main repo>/bin/python` (a venv needs its own dir tree).
 - Extract game data for inspection (gitignored): `./bin/python -I tools/ftldat.py extract "<ftl.dat>" extracted --filter 'data/*'`
 - Assets: `./bin/python -I tools/convert.py --ftl-dat "<ftl.dat>" --out out/FTLPSP.PAK [--preview out/preview]
-  [--audio-rate 22050|44100] [--no-music]` (~10 s, ~159 MB at 22 kHz, writes `out/FTLPSP_report.json`)
-- Deploy to PSP: copy `EBOOT.PBP` + `out/FTLPSP.PAK` to `ms0:/PSP/GAME/FTLPSP/`
+  [--audio-rate 22050|44100] [--no-music] [--game-exe PATH]` (~10 s, ~159 MB at 22 kHz, writes `out/FTLPSP_report.json`)
+- `--game-exe`: the game executable of the same install (default: `FTLGame.exe` / `FTL` / `FTL.exe` next to
+  `--ftl-dat`; error if none). Its name + SHA-256 go into the PAK (`meta/owner.txt`).
+- Deploy to PSP: copy `EBOOT.PBP` + `out/FTLPSP.PAK` + the same `FTLGame.exe` (5.5 MB, the copy the PAK was
+  converted from) to `ms0:/PSP/GAME/FTLPSP/`. The EBOOT hashes the exe at start ("Verifying game files...")
+  and shows an error screen if it is missing or differs. Desktop reads the exe from the data dir too;
+  dev/test bypass (desktop only): `FTLPSP_SKIP_OWNER_CHECK=1`. ctest does not need the exe.
 - XMB icon / background / hover music (optional, user's own files, never committed):
   `./bin/python -I tools/pbp_art.py --icon <logo> --background <art> --ftl-dat "<ftl.dat>"` writes
   `local/ICON0.PNG` (144x80), `local/PIC1.PNG` (480x272) and `local/SND0.AT3` (28 s of the title
