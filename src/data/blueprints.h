@@ -49,6 +49,8 @@ struct WeaponBlueprint {
     float speed = 0;
     int radius = 0;            // flak spread (original px)
     int burstProjectiles = 0;  // flak: real (non-fake) projectiles per shot
+    int fakeProjectiles = 0;   // flak: cosmetic (fake="true") pieces per shot
+    std::string fakeImage;     // flak: first fake projectile image
     std::string burstImage;    // flak: first real projectile image
     std::string explosion;     // impact anim (may be "explosion_random")
     int chargeLevels = 0;      // AE charge weapons: volleys stored

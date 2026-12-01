@@ -71,6 +71,8 @@ void Battle::start(Ship* player, Ship* enemy, uint64_t seed, const data::Bluepri
     result_ = Result::None;
     rng_ = core::Rng(seed, 77);
     proj_.clear();
+    fake_.clear();
+    fakeSeq_ = 0;
     ownBombs_.clear();
     events_.clear();
     shotSeq_ = 0;
@@ -246,6 +248,27 @@ void Battle::spawnShot(int s, const data::WeaponBlueprint* bp, int room, int roo
             setApproach(q);
             proj_.push_back(q);
         }
+        // Fake pieces: same spread, own counter-hash RNG (rng_ and shotSeq_ stay untouched).
+        const uint32_t keepSeq = shotSeq_;
+        for (int k = 0; k < bp->fakeProjectiles; ++k) {
+            Projectile q = p;
+            q.fake = true;
+            auto rnd = [&]() {
+                uint32_t h = (++fakeSeq_ + uint32_t(s) * 40503u) * 2654435761u;
+                h ^= h >> 15;
+                h *= 2246822519u;
+                h ^= h >> 13;
+                return float(h % 10001u) / 10000.0f;
+            };
+            const float a = rnd() * 6.2831853f, d = r * sqrtf(rnd());
+            q.tx = p.tx + cosf(a) * d;
+            q.ty = p.ty + sinf(a) * d;
+            q.targetRoom = target->roomAtPoint(q.tx, q.ty);
+            q.inTime += 0.04f * float(k);
+            setApproach(q);
+            fake_.push_back(q);
+        }
+        shotSeq_ = keepSeq;
         return;
     }
     if (bp->kind != data::WeaponType::Bomb) setApproach(p);
@@ -330,9 +353,10 @@ void Battle::spawnVolleyShots(int s, float dt) {
         ++stats_[s].artilleryShots;
         if (a.bp->kind == data::WeaponType::Missile) ++stats_[s].missileShots;
         pushEvent(Event::Fired, s, -1, 0, 0, a.bp);
-        const size_t n0 = proj_.size();
+        const size_t n0 = proj_.size(), f0 = fake_.size();
         spawnShot(s, a.bp, a.volleyRoom, a.volleyRoom2, -1, -1);
         for (size_t k = n0; k < proj_.size(); ++k) proj_[k].artRoom = sh->systems()[size_t(a.sys)].room;
+        for (size_t k = f0; k < fake_.size(); ++k) fake_[k].artRoom = sh->systems()[size_t(a.sys)].room;
     }
 }
 
@@ -1422,6 +1446,7 @@ void Battle::checkResult() {
         for (WeaponState& w : player_->artilleryMut()) w.shotsLeft = 0;
         for (WeaponState& w : enemy_->artilleryMut()) w.shotsLeft = 0;
         proj_.clear();
+        fake_.clear();
         releaseMind();
     }
 }
@@ -1456,6 +1481,19 @@ void Battle::tickProjectiles(float dt) {
         if (keep) proj_[k++] = p;
     }
     proj_.resize(k);
+    // Cosmetic pieces: fly in, stop at an up shield bubble or on arrival; those outside any room fly on.
+    k = 0;
+    for (size_t i = 0; i < fake_.size(); ++i) {
+        Projectile& p = fake_[i];
+        p.t += dt;
+        const Ship* tg = side(1 - p.fromSide);
+        const bool shielded = tg->superShield() > 0 || tg->shieldLayers() > 0;
+        float end = p.outTime + p.inTime;
+        if (shielded && p.shieldF < 1.0f) end = p.outTime + p.inTime * p.shieldF;
+        else if (p.targetRoom < 0) end += 0.5f;
+        if (p.t < end) fake_[k++] = p;
+    }
+    fake_.resize(k);
 }
 
 void Battle::tick(float dt) {

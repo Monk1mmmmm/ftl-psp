@@ -44,6 +44,7 @@ struct Projectile {
     bool superHit = false;     // beams: this swipe has already damaged a super shield
     bool superPassed = false;  // resisted ion shot that goes through the super shield (a game bug)
     int bioKills = 0;  // Anti-Bio beam: crew this shot has killed (achievements)
+    bool fake = false; // cosmetic flak piece (Battle::fakeShots): never touches the sim
     bool sure = false; // can't be dodged (Crystal Vengeance shard)
     int layersAtContact = -1;  // beam: shield layers when it first touched the hull (fixed for the sweep)
 };
@@ -69,6 +70,8 @@ public:
 
     Ship* side(int i) const { return i == 0 ? player_ : enemy_; }
     const std::vector<Projectile>& projectiles() const { return proj_; }
+    // Cosmetic flak pieces: drawn like shots, but no damage / evasion / shield / drone interaction.
+    const std::vector<Projectile>& fakeShots() const { return fake_; }
 
     // AI per side (enemy always on by default; player side for autoplay / tests).
     void setAi(int side, bool on) { ai_[side] = on; }
@@ -160,6 +163,8 @@ private:
     void resolve(Projectile& p);
     void setApproach(Projectile& p);         // entry direction + shield crossing (no rng_ use)
     bool shieldStops(const Projectile& p) const;
+    std::vector<Projectile> fake_;
+    uint32_t fakeSeq_ = 0;                   // cosmetic RNG for fake flak (never rng_)
     uint32_t shotSeq_ = 0;                   // render-path variety, independent of rng_
     SideStats stats_[2];
     void tickBeam(Projectile& p, float dt);

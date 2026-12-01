@@ -157,7 +157,11 @@ void Blueprints::parseWeapon(const core::XmlNode* n) {
     if (const core::XmlNode* pl = n->first("projectiles"))
         for (const core::XmlNode* p = pl->first("projectile"); p; p = p->nextNamed("projectile")) {
             const char* fake = p->attr("fake", "false");
-            if (strcmp(fake, "true") == 0) continue;
+            if (strcmp(fake, "true") == 0) {
+                w.fakeProjectiles += p->attrInt("count", 1);
+                if (w.fakeImage.empty()) w.fakeImage = str(p->text);
+                continue;
+            }
             w.burstProjectiles += p->attrInt("count", 1);
             if (w.burstImage.empty()) w.burstImage = str(p->text);
         }

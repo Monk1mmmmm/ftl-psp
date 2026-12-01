@@ -326,6 +326,37 @@ void testCombat() {
         CCHECK(inside);
         CCHECK(sawOwn && sawNeighbour && sawOutside);  // outside = empty space: such shards never hit
     }
+    {  // fake flak: cosmetic pieces, same outcome as without them
+        static data::WeaponBlueprint plain = weapon(data::WeaponType::Burst, 1, 4);
+        plain.burstProjectiles = 5;
+        plain.radius = 60;
+        static data::WeaponBlueprint fakey = plain;
+        fakey.fakeProjectiles = 6;
+        int hullA = 0, hullB = 0, fakesSeen = 0, realA = 0, realB = 0;
+        for (int v = 0; v < 12; ++v) {
+            Fight a, b;
+            a.init(1, 3, uint64_t(v + 1));
+            b.init(1, 3, uint64_t(v + 1));
+            a.addWeapon(a.a, &plain);
+            b.addWeapon(b.a, &fakey);
+            a.a.setWeaponTarget(0, 2);
+            b.a.setWeaponTarget(0, 2);
+            for (int i = 0; i < 14 * 60; ++i) {
+                a.run(1.0f / 60);
+                b.run(1.0f / 60);
+                fakesSeen = std::max(fakesSeen, int(b.battle.fakeShots().size()));
+                CCHECK(a.battle.fakeShots().empty());
+                realA = std::max(realA, int(a.battle.projectiles().size()));
+                realB = std::max(realB, int(b.battle.projectiles().size()));
+            }
+            hullA += a.b.hull();
+            hullB += b.b.hull();
+            CCHECK(a.b.hull() == b.b.hull() && a.b.shieldLayers() == b.b.shieldLayers());
+            CCHECK(b.battle.fakeShots().empty());  // all finished
+        }
+        CCHECK(fakesSeen == 6);
+        CCHECK(hullA == hullB && realA == realB && realA == 5);
+    }
     {  // evasion table and pilot requirement
         Fight f;
         f.init(0, 2);
