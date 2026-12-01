@@ -650,7 +650,20 @@ void testEnemyFtlReset() {
     FCHECK(enemy.ftlReady() && enemy.ftlCharge() == 1.0f);
 }
 
+// The fleet front is the arc drawn on the beacon map: at mid-height it is at the apex, toward the
+// top / bottom edge it bends back (left), so a beacon there left of the apex can still be safe.
+void testFleetArc() {
+    using R = game::Run;
+    FCHECK(fabsf(R::frontX(0.4f, 0.5f) - 0.4f) < 1e-6f);
+    const float top = R::frontX(0.4f, 0.0f), bot = R::frontX(0.4f, 1.0f);
+    FCHECK(fabsf(top - bot) < 1e-6f);
+    // 94 px off centre on a 316 px radius: ~14 px back = ~0.034 of the map width.
+    FCHECK(top < 0.4f - 0.03f && top > 0.4f - 0.04f);
+    FCHECK(R::frontX(0.4f, 0.25f) > top && R::frontX(0.4f, 0.25f) < 0.4f);
+}
+
 void testRunFixes() {
+    testFleetArc();
     testIntruders();
     testEnemyFtlReset();
     testDistressKnown();

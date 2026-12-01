@@ -763,11 +763,10 @@ void RunUi::drawMap(const game::Run& run, gfx::QuadBatch& qb, const game::Ship& 
     const float fx = run.fleetX();
     const int to = run.reachable(mapSel_) ? mapSel_ : -1;
     const float nx = run.fleetNextX(to);
-    const float rad = 1.45f * float(kViewH), cyv = vt + float(kViewH) / 2;
-    auto arcX = [&](float apex, float y) {
-        float dy = y - cyv;
-        return apex - rad + sqrtf(rad * rad - dy * dy);
-    };
+    // Same arc as Run::overtaken (Run::frontX), so the drawn front and the "!" marks agree.
+    static_assert(game::Run::kFrontMapW == kMapW && game::Run::kFrontMapH == kMapH, "fleet arc scale");
+    const float cyv = my(game::Run::kFrontMidY);
+    auto arcX = [&](float apex, float y) { return mx(game::Run::frontX((apex - kMapX) / kMapW, (y - kMapY) / kMapH)); };
     const float apexNow = mx(fx), apexNext = mx(nx);
     if (arcX(apexNext, vt) > vl || apexNext > vl) {
         const gfx::Texture* tile = tex("img/map/map_warningcircle_tile.png");
@@ -883,9 +882,10 @@ void RunUi::drawMap(const game::Run& run, gfx::QuadBatch& qb, const game::Ship& 
             qb.rect(int(x) - 2, int(y) - 2, 5, 5, b.visited ? rgba(90, 100, 230) : rgba(250, 220, 90));
         }
         // Lost after the next jump / taken at the end of the next turn (Last Stand): warning, faint or flashing.
-        if (!run.overtaken(i) && (b.x < nx || (b.warn && blink)) && warnIcon)
+        const bool lostNext = run.behindFront(nx, i);
+        if (!run.overtaken(i) && (lostNext || (b.warn && blink)) && warnIcon)
             icon(warnIcon, x + 6, y - 6, b.warn ? 0xFFFFFFFF : rgba(255, 255, 255, 150));
-        else if (!run.overtaken(i) && (b.x < nx || (b.warn && blink)))
+        else if (!run.overtaken(i) && (lostNext || (b.warn && blink)))
             frame(qb, int(x) - 4, int(y) - 4, 9, 9, 0, rgba(255, 90, 70));
         if (*run.scanHazard(i)) {  // known environment hazard (Long-Ranged Scanners / revealed)
             if (hazIcon) icon(hazIcon, x - 7, y - 9);

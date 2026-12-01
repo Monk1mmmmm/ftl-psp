@@ -3,6 +3,7 @@
 // No rendering here; ui/run_ui draws it and main.cpp drives combat when phase() == Combat.
 // Rules / assumptions: docs/mechanics/events.md (UNVERIFIED values marked there).
 #pragma once
+#include <math.h>
 #include <stdint.h>
 
 #include <string>
@@ -80,7 +81,17 @@ public:
     // Fleet advance when jumping to beacon `to` (-1 = a normal beacon), and where it ends up.
     float fleetStep(int to = -1) const;
     float fleetNextX(int to = -1) const { return fleetX_ + fleetStep(to); }
-    bool overtaken(int b) const { return b >= 0 && (beacons_[size_t(b)].x < fleetX_ || beacons_[size_t(b)].rebel); }
+    // The fleet front is an arc (apex at fleet x, at mid-height of the map), as drawn on the beacon
+    // map: a beacon is behind it when its x is left of the arc at its y. Arc radius 1.45 x the map
+    // view height (art match, UNVERIFIED); in map units x 0..1 spans kFrontMapW px, y kFrontMapH px.
+    static constexpr float kFrontRadPx = 1.45f * 218.0f, kFrontMapW = 424.0f, kFrontMapH = 188.0f, kFrontMidY = 0.5f;
+    static float frontX(float apex, float y) {
+        const float dy = (y - kFrontMidY) * kFrontMapH;
+        const float d = kFrontRadPx * kFrontRadPx - dy * dy;
+        return apex + ((d > 0 ? sqrtf(d) : 0.0f) - kFrontRadPx) / kFrontMapW;
+    }
+    bool behindFront(float apex, int b) const { return beacons_[size_t(b)].x < frontX(apex, beacons_[size_t(b)].y); }
+    bool overtaken(int b) const { return b >= 0 && (behindFront(fleetX_, b) || beacons_[size_t(b)].rebel); }
     // Run augments (docs/mechanics/augments.md). reachable: linked to the current beacon, or visited
     // before with FTL_JUMPER (ignores phase and fuel; canJump / fleeTo check those).
     bool reachable(int b) const;
