@@ -15,6 +15,8 @@ add_compile_options(-Wall -Wextra
 set(GAME_SRC
   src/main.cpp
   src/core/pak.cpp
+  src/core/sha256.cpp
+  src/core/owner.cpp
   src/core/xml.cpp
   src/gfx/debug_text.cpp
   src/gfx/texture.cpp
@@ -75,6 +77,7 @@ else()
   find_package(ZLIB REQUIRED)
   add_executable(ftlpsp_desktop ${GAME_SRC} src/platform/sdl/platform_sdl.cpp)
   target_include_directories(ftlpsp_desktop PRIVATE src)
+  target_compile_definitions(ftlpsp_desktop PRIVATE FTLPSP_DESKTOP)  # enables FTLPSP_SKIP_OWNER_CHECK
   target_link_libraries(ftlpsp_desktop PRIVATE SDL2::SDL2 ZLIB::ZLIB)
 
   option(FTLPSP_ASAN "Enable AddressSanitizer/UBSan on desktop" ON)
@@ -84,7 +87,7 @@ else()
   endif()
 
   enable_testing()
-  add_executable(unit_tests tests/test_main.cpp tests/test_sim.cpp tests/test_crew.cpp src/core/xml.cpp src/core/pak.cpp
+  add_executable(unit_tests tests/test_main.cpp tests/test_sim.cpp tests/test_crew.cpp src/core/xml.cpp src/core/pak.cpp src/core/sha256.cpp src/core/owner.cpp tests/test_owner.cpp
     tests/test_combat.cpp tests/test_run.cpp tests/test_run_fixes.cpp tests/test_sector_tree.cpp src/game/ship_state.cpp src/game/battle.cpp src/game/enemy_gen.cpp
     src/game/run.cpp src/game/sector_tree.cpp src/data/events.cpp src/data/text_db.cpp src/data/names.cpp
     src/data/ship_layout.cpp src/data/blueprints.cpp tests/test_platform_stub.cpp
@@ -99,6 +102,7 @@ else()
   set(FTLPSP_PYTHON "${CMAKE_SOURCE_DIR}/bin/python" CACHE FILEPATH "Python (venv) for tool tests")
   if(EXISTS "${FTLPSP_PYTHON}")
     add_test(NAME converter_tests COMMAND "${FTLPSP_PYTHON}" -I "${CMAKE_SOURCE_DIR}/tests/test_img.py")
+    add_test(NAME converter_owner_tests COMMAND "${FTLPSP_PYTHON}" -I "${CMAKE_SOURCE_DIR}/tests/test_owner.py")
     add_test(NAME converter_audio_tests COMMAND "${FTLPSP_PYTHON}" -I "${CMAKE_SOURCE_DIR}/tests/test_audio.py")
   endif()
 endif()

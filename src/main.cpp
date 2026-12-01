@@ -18,6 +18,7 @@
 
 #include <string>
 
+#include "core/owner.h"
 #include "core/pak.h"
 #include "audio/audio.h"
 #include "data/achievements.h"
@@ -3462,6 +3463,70 @@ void fatalScreen(const char* msg) {
     }
 }
 
+// "Verifying game files..." with a progress bar (the exe hash takes a moment on the PSP).
+void verifyProgress(uint64_t done, uint64_t total, void*) {
+    gfx::QuadBatch& b = g_fatalBatch;
+    plat::beginFrame(rgba(0, 0, 0));
+    b.clear();
+    gfx::debugText(b, 16, 110, "Verifying game files...", rgba(255, 255, 255), 2);
+    const int w = 448;
+    b.rect(16, 140, w, 8, rgba(50, 50, 60));
+    b.rect(16, 140, total ? int(uint64_t(w) * done / total) : 0, 8, rgba(240, 200, 60));
+    b.flush();
+    plat::endFrame();
+}
+
+// Owner check: the PAK only runs next to the user's own game executable (same install it was
+// converted from). Returns true if the game may start.
+bool ownerCheck(const core::Pak& pak) {
+#ifdef FTLPSP_DESKTOP
+    if (const char* e = getenv("FTLPSP_SKIP_OWNER_CHECK"))  // dev/test bypass, desktop builds only
+        if (atoi(e) != 0) return true;
+#endif
+    verifyProgress(0, 1, nullptr);
+    core::OwnerMeta meta;
+    const uint64_t t0 = plat::timeUs();
+    const core::OwnerResult r = core::checkOwner(pak, plat::dataDir(), meta, verifyProgress, nullptr);
+    plat::log("owner check: %d, %u ms", int(r), unsigned((plat::timeUs() - t0) / 1000));
+    if (r == core::OwnerResult::Ok) return true;
+    char msg[512];
+    const char* dir = *plat::dataDir() ? plat::dataDir() : "ms0:/PSP/GAME/FTLPSP/  (next to EBOOT.PBP)";
+    switch (r) {
+        case core::OwnerResult::NoMeta:
+            snprintf(msg, sizeof msg,
+                     "This FTLPSP.PAK is too old: it has no game-file check.\n\n"
+                     "Re-run the converter (tools/convert.py) with your FTL install\n"
+                     "and copy the new FTLPSP.PAK to:\n%s", dir);
+            break;
+        case core::OwnerResult::Missing:
+            snprintf(msg, sizeof msg,
+                     "%s not found.\n\n"
+                     "Copy %s from your FTL install into:\n%s\n"
+                     "(the same copy you converted FTLPSP.PAK from).", meta.name, meta.name, dir);
+            break;
+        default:
+            snprintf(msg, sizeof msg,
+                     "%s does not match this FTLPSP.PAK.\n\n"
+                     "Copy %s from the same FTL install you converted from into:\n%s\n"
+                     "or re-run the converter with this copy of the game.", meta.name, meta.name, dir);
+            break;
+    }
+    gfx::QuadBatch& b = g_fatalBatch;
+    plat::InputState in;
+    while (!plat::shouldQuit()) {
+        plat::pollInput(in);
+        if (in.pressed & plat::BTN_START) break;
+        plat::beginFrame(rgba(40, 0, 0));
+        b.clear();
+        gfx::debugText(b, 16, 16, "GAME FILES NOT VERIFIED", rgba(255, 255, 255), 2);
+        gfx::debugText(b, 16, 50, msg, rgba(255, 255, 255), 1);
+        gfx::debugText(b, 16, 250, "PRESS START TO EXIT", rgba(200, 200, 200), 1);
+        b.flush();
+        plat::endFrame();
+    }
+    return false;
+}
+
 }  // namespace
 
 int main(int, char**) {
@@ -3471,6 +3536,10 @@ int main(int, char**) {
     snprintf(path, sizeof path, "%sFTLPSP.PAK", plat::dataDir());
     if (!pak.open(path)) {
         fatalScreen("FTLPSP.PAK NOT FOUND OR INVALID.\nRUN THE CONVERTER AND COPY IT\nNEXT TO EBOOT.PBP.");
+        plat::shutdown();
+        return 0;
+    }
+    if (!ownerCheck(pak)) {
         plat::shutdown();
         return 0;
     }

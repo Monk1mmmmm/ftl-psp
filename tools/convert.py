@@ -23,6 +23,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import font  # noqa: E402
 import img  # noqa: E402
 import menu_art  # noqa: E402
+import owner  # noqa: E402
 import pak  # noqa: E402
 from ftldat import FtlDat  # noqa: E402
 
@@ -149,6 +150,8 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--jobs", type=int, default=os.cpu_count() or 1)
     ap.add_argument("--preview", help="write decoded textures as PNG here for inspection")
     ap.add_argument("--only", help="glob: only include matching entries (debug)")
+    ap.add_argument("--game-exe", help="the game executable of the same install (FTLGame.exe); the EBOOT "
+                    "only runs if this exact file sits next to the PAK. Default: found next to --ftl-dat")
     ap.add_argument("--no-music", action="store_true", help="leave out the music")
     ap.add_argument("--audio-rate", type=int, default=22050,
                     help="sample rate for music and sounds (default 22050; 44100 = full quality, "
@@ -156,6 +159,13 @@ def main(argv: list[str]) -> int:
     a = ap.parse_args(argv)
 
     t0 = time.time()
+    exe = a.game_exe or owner.find_game_exe(a.ftl_dat)
+    if not exe or not os.path.isfile(exe):
+        print("error: game executable not found" + (f": {exe}" if exe else f" next to {a.ftl_dat}") +
+              "\n  The EBOOT only runs with your own copy of the game executable (FTLGame.exe) next to the PAK."
+              "\n  Pass it with --game-exe PATH (use the same install as --ftl-dat).", file=sys.stderr)
+        return 2
+    owner_blob = owner.owner_meta(exe)
     dat = FtlDat(a.ftl_dat)
     grids = load_anim_grids(dat)
     entries = [e for e in dat.entries if not _excluded(e.name)]
@@ -163,6 +173,7 @@ def main(argv: list[str]) -> int:
         entries = [e for e in entries if fnmatch.fnmatch(e.name, a.only)]
 
     w = pak.PakWriter()
+    w.add(owner.META_NAME, pak.TYPE_DATA, owner_blob)
     report = {"textures": [], "errors": [], "skipped": []}
 
     img_jobs = []
