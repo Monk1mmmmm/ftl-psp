@@ -176,6 +176,9 @@ public:
     int upgradeCost(data::SystemId id) const;  // -1 = not installed / at max
     bool upgrade(data::SystemId id);
     int reactorCost() const;                   // -1 = at max
+    static int reactorCostAt(int reactorBase);  // scrap for the next bar, -1 = at max (25)
+    // Scrap reward range of a tier (0 low, 1 medium, 2 high) in a sector (1..8) and difficulty.
+    static void scrapRange(int sector, int difficulty, int tier, int& lo, int& hi);
     bool upgradeReactor();
     bool equipCargo(int i);                    // move cargo item i into a free slot
     bool unequipWeapon(int i);                 // weapon slot i -> cargo

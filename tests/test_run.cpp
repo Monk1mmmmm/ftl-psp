@@ -684,19 +684,18 @@ void testRun() {
         sys(data::SYS_MEDBAY, 1, 2, false);
         core::Rng r(3, 3);
         RCHECK(game::progressionSector(1, 0) == 0 && game::progressionSector(1, 1) == 1 && game::progressionSector(8, 2) == 8);
-        RCHECK(game::upgradeBudgetMax(4, 1) == 11 && game::upgradeBudgetMax(4, 2) == 12 && game::upgradeBudgetMax(0, 0) == 0);
         bool easyMin = true, s1Ok = true, s4Ok = true, s8Ok = true;
         for (int k = 0; k < 50; ++k) {
-            data::ShipBlueprint a = game::generateEnemy(e, bps, 1, r, 0);  // Easy sector 1: Sp 0, no budget
-            easyMin &= a.health == 9 && a.systems[0].power == 2 && a.systems[1].power == 2 && !a.systems[4].start &&
-                       a.crewCount == 3;
+            data::ShipBlueprint a = game::generateEnemy(e, bps, 1, r, 0);  // Easy sector 1: every cap at the min
+            easyMin &= a.health == 9 && a.systems[0].power == 2 && a.systems[1].power == 2 && a.systems[2].power == 2 &&
+                       a.systems[3].power == 1 && a.crewCount == 3;
             data::ShipBlueprint b = game::generateEnemy(e, bps, 1, r, 1);  // Normal sector 1: one shield layer
             s1Ok &= b.health == 10 && b.systems[0].power >= 2 && b.systems[0].power <= 3 && b.systems[1].power <= 3;
-            data::ShipBlueprint c = game::generateEnemy(e, bps, 4, r, 1);  // the wiki's Sp 4 example
-            s4Ok &= c.health == 13 && c.systems[0].power >= 4 && c.systems[0].power <= 6 && c.systems[2].power >= 3 &&
-                    c.systems[2].power <= 5 && c.systems[3].power >= 1 && c.systems[3].power <= 3;
+            data::ShipBlueprint c = game::generateEnemy(e, bps, 4, r, 1);  // caps of the wiki's Sp 4 example
+            s4Ok &= c.health == 13 && c.systems[0].power >= 2 && c.systems[0].power <= 6 && c.systems[2].power <= 5 &&
+                    c.systems[3].power <= 3;
             data::ShipBlueprint d = game::generateEnemy(e, bps, 8, r, 1);
-            s8Ok &= d.health == 17 && d.systems[0].power >= 7 && d.crewCount == 5;  // crew never reaches max
+            s8Ok &= d.health == 17 && d.systems[0].power >= 3 && d.crewCount == 5;  // crew never reaches max
         }
         RCHECK(easyMin);
         RCHECK(s1Ok);

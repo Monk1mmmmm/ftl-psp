@@ -39,10 +39,10 @@ Run::ChoiceView plainChoice(const char* text) {
 }  // namespace
 
 // Scrap reward of a tier (0 low, 1 medium, 2 high) at the current "scrap sector": the sector on
-// Easy, one less on Normal, two less on Hard (min 0). Ranges from the FTL wiki
-// (Template:Scrap rewards (Easy/Normal/Hard)); uniform within the range (the original makes the
-// extremes slightly rarer).
-int Run::scrapReward(int tier) {
+// Easy, one less on Normal, two less on Hard (min 0). Ranges from Mike Hopley's tables / FTL wiki
+// (Template:Scrap rewards (Easy/Normal/Hard)) [Data]; uniform within the range (the original makes
+// the extremes slightly rarer).
+void Run::scrapRange(int sector, int difficulty, int tier, int& lo, int& hi) {
     static const int16_t kScrap[9][3][2] = {
         {{7, 10}, {12, 19}, {19, 23}},  {{10, 14}, {16, 27}, {27, 32}}, {{13, 18}, {21, 35}, {35, 41}},
         {{16, 23}, {26, 42}, {42, 51}}, {{19, 27}, {31, 50}, {50, 60}}, {{22, 31}, {36, 58}, {58, 69}},
@@ -51,7 +51,14 @@ int Run::scrapReward(int tier) {
     int ss = sector - (difficulty == kEasy ? 0 : difficulty == kHard ? 2 : 1);
     ss = ss < 0 ? 0 : ss > 8 ? 8 : ss;
     tier = tier < 0 ? 0 : tier > 2 ? 2 : tier;
-    return rng_.range(kScrap[ss][tier][0], kScrap[ss][tier][1]);
+    lo = kScrap[ss][tier][0];
+    hi = kScrap[ss][tier][1];
+}
+
+int Run::scrapReward(int tier) {
+    int lo, hi;
+    scrapRange(sector, difficulty, tier, lo, hi);
+    return rng_.range(lo, hi);
 }
 
 // Resource amounts by tier, the same on every difficulty (FTL wiki, Template:Resources rewards).
@@ -2012,10 +2019,14 @@ bool Run::upgrade(data::SystemId id) {
     return true;
 }
 
-int Run::reactorCost() const {
-    int r = player_->reactorBase();
+int Run::reactorCost() const { return reactorCostAt(player_->reactorBase()); }
+
+int Run::reactorCostAt(int r) {
     if (r >= 25) return -1;
-    return 30 + 5 * (r > 10 ? (r - 10) / 2 : 0);  // UNVERIFIED
+    // Scrap per bar by the reactor level reached (FTL wiki "Reactor" [Wiki]: 1-5 30, 6-10 20,
+    // 11-15 25, 16-20 30, 21-25 35; 8 -> 25 costs 490). docs/mechanics/power.md.
+    const int reached = r + 1;
+    return reached <= 5 ? 30 : reached <= 10 ? 20 : reached <= 15 ? 25 : reached <= 20 ? 30 : 35;
 }
 
 bool Run::upgradeReactor() {

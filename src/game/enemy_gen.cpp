@@ -1,46 +1,37 @@
 #include "game/enemy_gen.h"
 
-#include <math.h>
-
 namespace game {
 
-// Enemy scaling by sector and difficulty (docs/mechanics/difficulty.md; FTL wiki "Enemy Ships"
-// and the "Calculated FTL" guide it cites):
-// - progression sector Sp = sector on Normal / Hard, sector - 1 on Easy;
-// - hull = blueprint hull - 1 + Sp;
-// - each system's level window at Sp: centre c = round(base + (max - base) * Sp / 8),
-//   window [c - 1, c - 1 + B] clamped to [base, max], B = 1 at Sp 1-2 and 2 from Sp 3
-//   (Easy: 0 at Sp 0, else 1). Systems start at the window minimum;
-// - an upgrade budget (random, at most 0 4 6 8 11 13 15 18 20 by Sp, +1 on Hard) raises levels
-//   inside the windows and installs optional systems (start="false");
-// - crew: the same centre formula between the blueprint count and max, minus one (the listed
-//   max is never reached);
+// Enemy scaling by sector and difficulty (docs/mechanics/difficulty.md). Model from the
+// community write-up of the ship generator (r/ftlgame "Details on enemy ship generation",
+// Nov 2021) [Analysis], hull from the FTL wiki "Enemy Ships" ranges [Wiki]:
+// - effective sector E = sector, sector - 1 on Easy;
+// - hull = blueprint hull - 1 + E (Rebel Fighter 10-17, Elite 14-21 on Normal; Easy 1 lower);
+// - per system a level cap: blueprint min (power) -> max interpolated over sectors 1..9 at E,
+//   rounded down (UNVERIFIED rounding; it reproduces the "Calculated FTL" Rebel Fighter example),
+//   plus a random 0..bonus (enemyLevelBonusMax), capped at the blueprint max; all artillery
+//   shares one roll;
+// - optional systems installed with enemyOptionalChance, at their blueprint min level, free
+//   (UNVERIFIED: whether installation costs budget);
+// - systems start at the blueprint min; offensive / defensive / general budgets (enemyBudget)
+//   add one bar at a time to a random eligible system below its cap; unspent offensive and
+//   defensive bars roll into general;
+// - weapons: at weapons level 3+ the first weapon costs at least 2 power; if no listed weapon
+//   fits, a weapon override raises the system (up to the blueprint max) to the cheapest one;
+// - drones: at drone level 4+ each drone costs less than the system's power;
+// - crew = floor(interpolation count -> max over 1..9 at E) (the max is never reached);
 // - Easy, sector 1: no Zoltan shield; Auto-Scouts have 5 hull.
-// The window formula is reconstructed from the guide's worked example (Rebel Fighter, Sp 4):
-// UNVERIFIED in general. The lower end of the random budget is UNVERIFIED (half the maximum).
 
 namespace {
 const char* const kRaces[] = {"human", "engi", "mantis", "rock", "energy", "slug", "crystal", "anaerobic"};
 
+int clampSector(int s) { return s < 1 ? 1 : s > 8 ? 8 : s; }
+
 int sysMax(const data::ShipSystemDef& s, int difficulty) {
     int m = s.maxPower > 0 ? s.maxPower : 8;
     const int cap = difficulty == 0 ? 9 : 10;
-    return m > cap ? cap : m;
-}
-
-struct Window {
-    int lo, hi;
-};
-Window window(int base, int max, int sp, int difficulty) {
-    if (max < base) max = base;
-    const int c = int(floorf(float(base) + float(max - base) * float(sp) / 8.0f + 0.5f));
-    int b = difficulty == 0 ? (sp <= 0 ? 0 : 1) : (sp <= 0 ? 0 : sp <= 2 ? 1 : 2);
-    Window w{c - 1, c - 1 + b};
-    if (w.lo < base) w.lo = base;
-    if (w.hi < w.lo) w.hi = w.lo;
-    if (w.hi > max) w.hi = max;
-    if (w.lo > max) w.lo = max;
-    return w;
+    m = m > cap ? cap : m;
+    return m < s.power ? s.power : m;
 }
 }  // namespace
 
@@ -49,53 +40,111 @@ int progressionSector(int sector, int difficulty) {
     return sp < 0 ? 0 : sp > 8 ? 8 : sp;
 }
 
-int upgradeBudgetMax(int sp, int difficulty) {
-    static const int kBudget[9] = {0, 4, 6, 8, 11, 13, 15, 18, 20};
-    sp = sp < 0 ? 0 : sp > 8 ? 8 : sp;
-    return kBudget[sp] + (difficulty == 2 ? 1 : 0);
+EnemyBudget enemyBudget(int sector, int difficulty) {
+    // [sector-1][difficulty] = {offensive, defensive, general}; the write-up's three numbers per
+    // cell read as Easy / Normal / Hard (column labels UNVERIFIED). Indexed by the real sector:
+    // the Easy column already equals Normal one sector earlier, so the Easy delay is built in.
+    static const int8_t kB[8][3][3] = {
+        {{1, 1, 1}, {1, 2, 1}, {1, 2, 2}}, {{1, 2, 1}, {2, 3, 1}, {2, 3, 2}}, {{2, 3, 1}, {3, 4, 1}, {3, 4, 2}},
+        {{3, 4, 1}, {4, 5, 2}, {4, 5, 3}}, {{4, 5, 2}, {5, 6, 2}, {5, 6, 3}}, {{5, 6, 2}, {6, 7, 2}, {6, 7, 3}},
+        {{6, 7, 2}, {7, 8, 3}, {7, 8, 4}}, {{7, 8, 3}, {8, 9, 3}, {8, 9, 4}},
+    };
+    const int d = difficulty < 0 ? 0 : difficulty > 2 ? 2 : difficulty;
+    const int8_t* b = kB[clampSector(sector) - 1][d];
+    return EnemyBudget{b[0], b[1], b[2]};
+}
+
+bool enemySystemOffensive(data::SystemId id) {
+    return id == data::SYS_WEAPONS || id == data::SYS_DRONES || id == data::SYS_TELEPORTER || id == data::SYS_HACKING ||
+           id == data::SYS_MIND || id == data::SYS_ARTILLERY;
+}
+
+bool enemySystemDefensive(data::SystemId id) {
+    return id == data::SYS_SHIELDS || id == data::SYS_ENGINES || id == data::SYS_CLOAKING;
+}
+
+int enemyLevelCapBase(int min, int max, int effSector) {
+    if (max < min) max = min;
+    if (effSector <= 1) return min;
+    if (effSector > 9) effSector = 9;
+    return min + (max - min) * (effSector - 1) / 8;
+}
+
+int enemyLevelBonusMax(int sector, int difficulty) {
+    sector = clampSector(sector);
+    if (difficulty == 0) return sector == 1 ? 0 : 1;
+    return sector <= 2 ? 1 : 2;
+}
+
+int enemyOptionalChance(int sector, int difficulty) {
+    int c = 20 + 10 * progressionSector(clampSector(sector), difficulty);
+    if (difficulty == 0) c -= 10;
+    if (difficulty == 2) c += 10;
+    return c < 0 ? 0 : c > 100 ? 100 : c;
+}
+
+int enemyCrewCount(int count, int max, int effSector) {
+    if (max <= count || effSector <= 1) return count;
+    if (effSector > 9) effSector = 9;
+    return count + (max - count) * (effSector - 1) / 8;
 }
 
 data::ShipBlueprint generateEnemy(const data::ShipBlueprint& src, const data::Blueprints& bps, int sector, core::Rng& rng,
                                   int difficulty) {
     data::ShipBlueprint b = src;
-    if (sector < 1) sector = 1;
-    if (sector > 8) sector = 8;
-    const int sp = progressionSector(sector, difficulty);
+    sector = clampSector(sector);
+    const int eff = progressionSector(sector, difficulty);
 
     // Hull.
-    if (b.health > 0) b.health = b.health - 1 + sp;
+    if (b.health > 0) b.health = b.health - 1 + eff;
     if (difficulty == 0 && sector == 1 && b.name.compare(0, 10, "AUTO_BASIC") == 0) b.health = 5;
     if (b.health < 1) b.health = 1;
 
-    // Systems: window minimum, then the budget.
-    std::vector<Window> win(b.systems.size());
+    // Level caps (one roll per system, one shared by all artillery) and optional systems.
+    const int bonusMax = enemyLevelBonusMax(sector, difficulty);
+    const int optChance = enemyOptionalChance(sector, difficulty);
+    std::vector<int> cap(b.systems.size());
+    int artilleryBonus = -1;
     for (size_t i = 0; i < b.systems.size(); ++i) {
         data::ShipSystemDef& s = b.systems[i];
-        const int base = s.power > 0 ? s.power : 1;
-        win[i] = window(base, sysMax(s, difficulty), sp, difficulty);
-        if (s.start) s.power = win[i].lo;
-    }
-    const int bmax = upgradeBudgetMax(sp, difficulty);
-    int budget = bmax > 0 ? rng.range(bmax / 2, bmax) : 0;
-    for (int guard = 0; budget > 0 && guard < 400; ++guard) {
-        const size_t i = rng.below(uint32_t(b.systems.size()));
-        data::ShipSystemDef& s = b.systems[i];
-        if (!s.start) {  // optional system: install at its window minimum
-            const int cost = win[i].lo;
-            if (cost > budget || rng.below(3) != 0) continue;
-            s.start = true;
-            s.power = win[i].lo;
-            budget -= cost;
-        } else if (s.power < win[i].hi) {
-            ++s.power;
-            --budget;
+        if (s.power < 1) s.power = 1;
+        const int mx = sysMax(s, difficulty);
+        int bonus;
+        if (s.id == data::SYS_ARTILLERY) {
+            if (artilleryBonus < 0) artilleryBonus = rng.range(0, bonusMax);
+            bonus = artilleryBonus;
         } else {
-            bool any = false;  // anything left to spend on?
-            for (size_t k = 0; k < b.systems.size() && !any; ++k)
-                any = b.systems[k].start ? b.systems[k].power < win[k].hi : win[k].lo <= budget;
-            if (!any) break;
+            bonus = rng.range(0, bonusMax);
         }
+        int c = enemyLevelCapBase(s.power, mx, eff) + bonus;
+        cap[i] = c > mx ? mx : c;
+        if (!s.start && int(rng.below(100)) < optChance) s.start = true;
     }
+
+    // Budgets: one bar at a time to a random eligible system below its cap.
+    std::vector<size_t> elig;
+    elig.reserve(b.systems.size());
+    auto spend = [&](int bars, int kind) {  // kind 0 offensive, 1 defensive, 2 general; returns unspent
+        while (bars > 0) {
+            elig.clear();
+            for (size_t i = 0; i < b.systems.size(); ++i) {
+                const data::ShipSystemDef& s = b.systems[i];
+                if (!s.start || s.power >= cap[i]) continue;
+                if (kind == 0 && !enemySystemOffensive(s.id)) continue;
+                if (kind == 1 && !enemySystemDefensive(s.id)) continue;
+                elig.push_back(i);
+            }
+            if (elig.empty()) break;
+            ++b.systems[elig[rng.below(uint32_t(elig.size()))]].power;
+            --bars;
+        }
+        return bars;
+    };
+    const EnemyBudget bud = enemyBudget(sector, difficulty);
+    int general = bud.general;
+    general += spend(bud.offensive, 0);
+    general += spend(bud.defensive, 1);
+    spend(general, 2);
 
     // Easy, sector 1: no Zoltan shield (FTL wiki "Zoltan Ships").
     if (difficulty == 0 && sector == 1)
@@ -106,25 +155,37 @@ data::ShipBlueprint generateEnemy(const data::ShipBlueprint& src, const data::Bl
             }
 
     // Weapons from the random list, filling the weapons system's power (rarity ignored).
-    const data::ShipSystemDef* ws = b.system(data::SYS_WEAPONS);
-    int wpower = ws && ws->start ? ws->power : 0;
-    if (!b.weaponLoad.empty()) {
+    data::ShipSystemDef* ws = nullptr;
+    for (data::ShipSystemDef& s : b.systems)
+        if (s.id == data::SYS_WEAPONS && s.start) ws = &s;
+    if (!b.weaponLoad.empty() && ws) {
         b.weapons.clear();
         const std::vector<std::string>* l = bps.list(b.weaponLoad.c_str());
+        // Weapon override: the system must fit at least the cheapest listed weapon.
+        int cheapest = 0;
+        for (size_t k = 0; l && k < l->size(); ++k)
+            if (const data::WeaponBlueprint* w = bps.weapon((*l)[k].c_str()))
+                if (cheapest == 0 || w->power < cheapest) cheapest = w->power;
+        const int wmax = ws->maxPower > ws->power ? (ws->maxPower > 10 ? 10 : ws->maxPower) : ws->power;
+        if (cheapest > ws->power) ws->power = cheapest < wmax ? cheapest : wmax;
         int maxN = b.weaponCount > 0 ? b.weaponCount : (b.weaponSlots < 4 ? b.weaponSlots : 4);
         if (maxN > 4) maxN = 4;
+        const int wpower = ws->power;
         int left = wpower;
-        for (int tries = 0; l && !l->empty() && tries < 40 && int(b.weapons.size()) < maxN && left > 0; ++tries) {
+        for (int tries = 0; l && !l->empty() && tries < 60 && int(b.weapons.size()) < maxN && left > 0; ++tries) {
             const std::string& n = (*l)[rng.below(uint32_t(l->size()))];
             const data::WeaponBlueprint* w = bps.weapon(n.c_str());
             if (!w || w->power > left) continue;
+            if (b.weapons.empty() && wpower >= 3 && w->power < 2 && tries < 40) continue;  // first weapon >= 2 power
             b.weapons.push_back(n);
             left -= w->power;
         }
+    } else if (!b.weaponLoad.empty()) {
+        b.weapons.clear();
     }
     // Drones likewise; drone parts at least twice the drone count (FTL wiki "Enemy Ships").
     const data::ShipSystemDef* dsys = b.system(data::SYS_DRONES);
-    int dpower = dsys && dsys->start ? dsys->power : 0;
+    const int dpower = dsys && dsys->start ? dsys->power : 0;
     if (!b.droneLoad.empty()) {
         b.drones.clear();
         const std::vector<std::string>* l = bps.list(b.droneLoad.c_str());
@@ -134,6 +195,7 @@ data::ShipBlueprint generateEnemy(const data::ShipBlueprint& src, const data::Bl
             const std::string& n = (*l)[rng.below(uint32_t(l->size()))];
             const data::DroneBlueprint* d = bps.drone(n.c_str());
             if (!d || d->power > left) continue;
+            if (dpower >= 4 && d->power >= dpower) continue;  // drone rule
             b.drones.push_back(n);
             left -= d->power;
         }
@@ -154,15 +216,9 @@ data::ShipBlueprint generateEnemy(const data::ShipBlueprint& src, const data::Bl
             need += s.power;
     if (b.maxPower < need) b.maxPower = need;
 
-    // Crew: centre formula between the blueprint count and max, minus one, never below the count.
-    if (b.crewMax > b.crewCount) {
-        const float c = float(b.crewCount) + float(b.crewMax - b.crewCount) * float(sp) / 8.0f;
-        int n = int(floorf(c + 0.5f)) - 1;
-        if (n < b.crewCount) n = b.crewCount;
-        if (n > b.crewMax - 1) n = b.crewMax - 1;
-        for (int i = b.crewCount; i < n; ++i)
-            b.crewClasses.push_back(b.crewClass.empty() ? "human" : b.crewClass);
-    }
+    // Crew.
+    const int n = enemyCrewCount(b.crewCount, b.crewMax, eff);
+    for (int i = b.crewCount; i < n; ++i) b.crewClasses.push_back(b.crewClass.empty() ? "human" : b.crewClass);
     for (std::string& c : b.crewClasses)
         if (c == "random") c = kRaces[rng.below(8)];
     b.crewCount = int(b.crewClasses.size());
