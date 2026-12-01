@@ -1,5 +1,5 @@
 # Python venv lives in repo root
-/bin/
+/bin
 /include/
 /lib/
 /lib64
@@ -8,7 +8,7 @@ __pycache__/
 
 # Build outputs
 /build/
-/out/
+/out
 
 # Anything derived from original game files — never commit
 /extracted/
