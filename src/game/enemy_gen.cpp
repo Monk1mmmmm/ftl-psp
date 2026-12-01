@@ -11,11 +11,14 @@ namespace game {
 //   rounded down (UNVERIFIED rounding; it reproduces the "Calculated FTL" Rebel Fighter example),
 //   plus a random 0..bonus (enemyLevelBonusMax), capped at the blueprint max; all artillery
 //   shares one roll;
-// - optional systems installed with enemyOptionalChance, at their blueprint min level, free
-//   (UNVERIFIED: whether installation costs budget);
+// - optional systems installed with enemyOptionalChance, at their blueprint min level; an
+//   optional weapons / drone control / teleporter (not artillery) takes 1 from the offensive
+//   budget (Reddit write-up comments, via the user's FTL_progression.md);
 // - systems start at the blueprint min; offensive / defensive / general budgets (enemyBudget)
 //   add one bar at a time to a random eligible system below its cap; unspent offensive and
-//   defensive bars roll into general;
+//   defensive bars (or a negative offensive budget after optional systems) roll into general.
+//   Offensive = weapons, drone control, teleporter, artillery; defensive = shields, engines,
+//   cloaking; hacking, mind control and the rest draw on general only;
 // - weapons: at weapons level 3+ the first weapon costs at least 2 power; if no listed weapon
 //   fits, a weapon override raises the system (up to the blueprint max) to the cheapest one;
 // - drones: at drone level 4+ each drone costs less than the system's power;
@@ -41,9 +44,9 @@ int progressionSector(int sector, int difficulty) {
 }
 
 EnemyBudget enemyBudget(int sector, int difficulty) {
-    // [sector-1][difficulty] = {offensive, defensive, general}; the write-up's three numbers per
-    // cell read as Easy / Normal / Hard (column labels UNVERIFIED). Indexed by the real sector:
-    // the Easy column already equals Normal one sector earlier, so the Easy delay is built in.
+    // [sector-1][difficulty] = {offensive, defensive, general}, columns Easy / Normal / Hard,
+    // already adjusted for the Easy sector delay (confirmed in the write-up's comments), so the
+    // table is indexed by the real sector.
     static const int8_t kB[8][3][3] = {
         {{1, 1, 1}, {1, 2, 1}, {1, 2, 2}}, {{1, 2, 1}, {2, 3, 1}, {2, 3, 2}}, {{2, 3, 1}, {3, 4, 1}, {3, 4, 2}},
         {{3, 4, 1}, {4, 5, 2}, {4, 5, 3}}, {{4, 5, 2}, {5, 6, 2}, {5, 6, 3}}, {{5, 6, 2}, {6, 7, 2}, {6, 7, 3}},
@@ -55,8 +58,7 @@ EnemyBudget enemyBudget(int sector, int difficulty) {
 }
 
 bool enemySystemOffensive(data::SystemId id) {
-    return id == data::SYS_WEAPONS || id == data::SYS_DRONES || id == data::SYS_TELEPORTER || id == data::SYS_HACKING ||
-           id == data::SYS_MIND || id == data::SYS_ARTILLERY;
+    return id == data::SYS_WEAPONS || id == data::SYS_DRONES || id == data::SYS_TELEPORTER || id == data::SYS_ARTILLERY;
 }
 
 bool enemySystemDefensive(data::SystemId id) {
@@ -105,6 +107,7 @@ data::ShipBlueprint generateEnemy(const data::ShipBlueprint& src, const data::Bl
     const int optChance = enemyOptionalChance(sector, difficulty);
     std::vector<int> cap(b.systems.size());
     int artilleryBonus = -1;
+    int optionalOffense = 0;  // optional weapons / drones / teleporter installed: 1 offensive bar each
     for (size_t i = 0; i < b.systems.size(); ++i) {
         data::ShipSystemDef& s = b.systems[i];
         if (s.power < 1) s.power = 1;
@@ -118,13 +121,16 @@ data::ShipBlueprint generateEnemy(const data::ShipBlueprint& src, const data::Bl
         }
         int c = enemyLevelCapBase(s.power, mx, eff) + bonus;
         cap[i] = c > mx ? mx : c;
-        if (!s.start && int(rng.below(100)) < optChance) s.start = true;
+        if (!s.start && int(rng.below(100)) < optChance) {
+            s.start = true;
+            if (s.id == data::SYS_WEAPONS || s.id == data::SYS_DRONES || s.id == data::SYS_TELEPORTER) ++optionalOffense;
+        }
     }
 
     // Budgets: one bar at a time to a random eligible system below its cap.
     std::vector<size_t> elig;
     elig.reserve(b.systems.size());
-    auto spend = [&](int bars, int kind) {  // kind 0 offensive, 1 defensive, 2 general; returns unspent
+    auto spend = [&](int bars, int kind) {  // kind 0 offensive, 1 defensive, 2 general; returns unspent (may be < 0)
         while (bars > 0) {
             elig.clear();
             for (size_t i = 0; i < b.systems.size(); ++i) {
@@ -142,7 +148,7 @@ data::ShipBlueprint generateEnemy(const data::ShipBlueprint& src, const data::Bl
     };
     const EnemyBudget bud = enemyBudget(sector, difficulty);
     int general = bud.general;
-    general += spend(bud.offensive, 0);
+    general += spend(bud.offensive - optionalOffense, 0);
     general += spend(bud.defensive, 1);
     spend(general, 2);
 

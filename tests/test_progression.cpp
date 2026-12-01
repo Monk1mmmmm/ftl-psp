@@ -79,6 +79,8 @@ void testBudgets() {
            !game::enemySystemDefensive(data::SYS_PILOT));
     PCHECK(game::enemySystemOffensive(data::SYS_WEAPONS) && game::enemySystemOffensive(data::SYS_DRONES) &&
            !game::enemySystemOffensive(data::SYS_SHIELDS) && !game::enemySystemOffensive(data::SYS_MEDBAY));
+    PCHECK(game::enemySystemOffensive(data::SYS_TELEPORTER) && game::enemySystemOffensive(data::SYS_ARTILLERY) &&
+           !game::enemySystemOffensive(data::SYS_HACKING) && !game::enemySystemOffensive(data::SYS_MIND));
 }
 
 void testCaps() {

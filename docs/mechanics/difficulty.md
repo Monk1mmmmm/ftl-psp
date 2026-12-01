@@ -76,9 +76,8 @@ The generator only looks at sector and difficulty, never at the player's ship [A
   "at most level 1 in Sector 1"; Rebel Elites (shields min 4) start at 2 layers. Easy sector 1:
   every system at its blueprint min.
 - Systems start at the blueprint min. Then three budgets of power bars by sector and difficulty
-  [Analysis; the write-up gives three numbers per cell without labels, read as Easy / Normal /
-  Hard: UNVERIFIED]. Indexed by the **real** sector: the Easy column already equals Normal one
-  sector earlier, so applying E again would delay Easy twice (our reading, UNVERIFIED).
+  [Analysis; columns Easy / Normal / Hard, "already adjusted for easy sector delay" per the
+  write-up's comments]. Indexed by the **real** sector.
 
   | Sector | Offensive | Defensive | General | Normal total |
   |---|---|---|---|---|
@@ -93,12 +92,15 @@ The generator only looks at sector and difficulty, never at the player's ship [A
 
   Each bar goes to a random installed system of the budget's kind still below its rolled cap;
   offensive first, then defensive; leftovers of both roll into general (any system). Defensive =
-  shields, engines, cloaking [Analysis]. Offensive = weapons, drones, teleporter, hacking, mind
-  control, artillery (the source only says "offensive": our assumption, UNVERIFIED). General
-  bars left when every system is at its cap are lost.
+  shields, engines, cloaking [Analysis]. Offensive = weapons, drone control, teleporter,
+  artillery [Analysis, write-up comments; drone control makes it not purely offensive]. Hacking,
+  mind control and every other system get general bars only. General bars left when every
+  system is at its cap are lost.
 - Optional systems (`start="false"`) [Analysis]: each installed with 20 % + 10 %·E (Normal), +10 %
-  on Hard, −10 % on Easy (with the E delay: Easy S1 10 %), at its blueprint min level, without
-  spending budget (UNVERIFIED), and then eligible for budget bars.
+  on Hard, −10 % on Easy (with the E delay: Easy S1 10 %), at its blueprint min level, and then
+  eligible for budget bars. An optional weapons / drone control / teleporter (not artillery)
+  takes 1 from the offensive budget; a shortfall (negative offensive budget) is carried into
+  general like unspent bars [Analysis, write-up comments].
 - Crew [Analysis] = floor(count + (max − count)·(E − 1)/8), at least the blueprint count; the
   blueprint max is never reached.
 - Weapons / drones fill the system's power from the ship's lists (rarity ignored) [ours]. Rules
