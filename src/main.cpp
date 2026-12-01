@@ -3030,6 +3030,20 @@ struct ShipViewer {
         for (int i = 0; i < int(ws.size()); ++i) {
             float wx, wy;
             if (ws[size_t(i)].beam.set) continue;  // beams: drawBeamAim shows the planned segment
+            if (!ws[size_t(i)].targetOwn && ws[size_t(i)].targetRoom >= 0 && ws[size_t(i)].bp->kind == data::WeaponType::Burst &&
+                ws[size_t(i)].bp->radius > 0 && enemyView.roomCenter(ws[size_t(i)].targetRoom, wx, wy)) {
+                // Flak: pieces land anywhere inside this circle (radius in ship px, centred on the room).
+                const float rr = float(ws[size_t(i)].bp->radius);
+                const uint32_t cc = ws[size_t(i)].powered ? rgba(255, 70, 50, 200) : rgba(150, 150, 150, 160);
+                float px = eview.sx(wx + rr), py = eview.sy(wy);
+                for (int k = 1; k <= 32; ++k) {
+                    const float a = float(k) * 6.2831853f / 32.0f;
+                    const float qx = eview.sx(wx + cosf(a) * rr), qy = eview.sy(wy + sinf(a) * rr);
+                    drawLine(px, py, qx, qy, cc, 1);
+                    px = qx;
+                    py = qy;
+                }
+            }
             const bool own = ws[size_t(i)].targetOwn;  // heal / repair bomb on our ship
             if (ws[size_t(i)].targetRoom < 0) continue;
             if (own ? !ship.roomCenter(ws[size_t(i)].targetRoom, wx, wy)

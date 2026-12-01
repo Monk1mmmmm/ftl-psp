@@ -238,7 +238,7 @@ void Battle::spawnShot(int s, const data::WeaponBlueprint* bp, int room, int roo
         float r = float(bp->radius > 0 ? bp->radius : 35);
         for (int k = 0; k < bp->burstProjectiles; ++k) {
             Projectile q = p;
-            float a = float(rng_.below(628)) / 100.0f, d = r * float(rng_.below(101)) / 100.0f;
+            float a = float(rng_.below(628)) / 100.0f, d = r * sqrtf(float(rng_.below(10001)) / 10000.0f);  // uniform over the disc area
             q.tx = p.tx + cosf(a) * d;
             q.ty = p.ty + sinf(a) * d;
             q.targetRoom = target->roomAtPoint(q.tx, q.ty);
