@@ -73,6 +73,8 @@ public:
     // Ship grid px (sim coordinates) -> world.
     float gridToWorldX(float gx) const { return gridX() + gx; }
     float gridToWorldY(float gy) const { return gridY() + gy; }
+    float worldToGridX(float wx) const { return wx - gridX(); }
+    float worldToGridY(float wy) const { return wy - gridY(); }
     // Draw a sim-space texture (e.g. drones) centered at world point.
     void drawCentered(const gfx::Texture* t, const View& v, float wx, float wy, uint32_t tint = 0xFFFFFFFF) const;
 

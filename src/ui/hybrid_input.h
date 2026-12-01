@@ -61,6 +61,8 @@ public:
         targeting_ = on;
     }
     bool targeting() const { return targeting_; }
+    // Beam direction pick: X confirms anywhere (TargetRoom with a = -1 off the enemy rooms).
+    void setBeamAim(bool on) { beamAim_ = on; }
     // While aiming: L moved the D-pad to own rooms (R moves it back to enemy rooms).
     bool ownFocus() const { return ownFocus_; }
     void setSystemsMode(bool on) {
@@ -90,6 +92,7 @@ private:
     bool rDown_ = false, rWithL_ = false, rOpened_ = false;  // rOpened_: R+Start opened the ship screen
     bool systemsMode_ = false;
     bool targeting_ = false;
+    bool beamAim_ = false;
     bool ownFocus_ = false;
     float speed_ = 2.5f;
     bool triArmed_ = false;  // L+R+Triangle pressed: tap = return to stations, hold = save stations
