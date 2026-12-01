@@ -235,9 +235,11 @@ Your existing `run.sav` / `profile.sav` are moved over automatically on the firs
 
 ## M9 first pass: the Last Stand and the Rebel flagship — copy EBOOT.PBP (PAK unchanged)
 
-- Star map (sectors 1–7): a fainter red band shows where the Rebel fleet will be after your next jump,
-  up to a dashed red line with arrows and "WARNING". Beacons it will take get a red ring. Selecting a
-  nebula beacon moves the line back (the fleet advances less when you jump into a nebula).
+- Star map (sectors 1–7): the Rebel fleet is a red striped area from the left up to a curved white front
+  with a vertical "WARNING!"; overtaken beacons show a red "!" icon. A faint red band up to a red curved
+  line with arrows shows where the fleet will be after your next jump; beacons it will take get a small
+  "!" icon. Selecting a nebula beacon moves the line back (the fleet advances less when you jump into a
+  nebula).
 - To get there fast: Menu ▸ Developer ▸ "Run: skip to the Last Stand (sector 8)". It adds 500 scrap
   (spend it on upgrades first). That run earns no achievements, unlocks or wins; a real win needs a
   normal run.
@@ -419,8 +421,13 @@ The game now boots into a **run** (Kestrel by default) instead of the combat san
 - Ship and hint bar are paused/hidden while a dialog is open.
 
 ### F. Star map + jumping
-- L+R+✕ opens the map: beacons with dotted links, yellow ring = you, cyan ring = selected neighbour,
-  STORE / EXIT / QUEST / DISTRESS labels, purple squares = nebula.
+- L+R+✕ opens the "BEACON MAP" window: galaxy background (one of three per sector), yellow diamonds =
+  beacons, blue diamonds = visited, ship icon = you, cyan dashed ring = selection. Every FTL lane is drawn
+  (faint dots); lanes from your beacon are yellow dashes, the selected one solid. STORE / DISTRESS / QUEST
+  / FED BASE tags are boxes with a pointer, EXIT green, FLAGSHIP red. Nebula beacons sit in pink clouds
+  with a blue circle. Yellow triangle = known hazard (Long-Ranged Scanners), orange SHIP = scanned ship.
+- Bottom row: SECTOR n + sector name, what the selected beacon holds (STORE, NEBULA, ASTEROIDS, SHIP,
+  REBELS ...), fuel. Last Stand: flagship status right of the title tab.
 - D-pad moves the selection only between beacons linked to yours; ✕ jumps (fuel −1), ○ closes.
 - After each jump the red fleet area on the left grows; jumping into a red beacon starts a fight with an elite rebel.
 - At the EXIT beacon: map △ → "CHOOSE SECTOR 2" with two named sectors → ✕ → new map "SECTOR 2: …".

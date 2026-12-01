@@ -14,10 +14,47 @@ namespace {
 uint32_t rgba(int r, int g, int b, int a = 255) {
     return uint32_t(r * a / 255) | (uint32_t(g * a / 255) << 8) | (uint32_t(b * a / 255) << 16) | (uint32_t(a) << 24);
 }
-// Star map area on screen.
-constexpr float kMapX = 34, kMapY = 44, kMapW = 412, kMapH = 178;
+// Star map: the framed view (galaxy background) and, inset, the area the beacons spread over.
+constexpr int kViewX = 6, kViewY = 17, kViewW = 468, kViewH = 218;
+constexpr float kMapX = 28, kMapY = 32, kMapW = 424, kMapH = 188;
 float mx(float x) { return kMapX + x * kMapW; }
 float my(float y) { return kMapY + y * kMapH; }
+
+// Sprite of the sub-rect (u0,v0)-(u1,v1) of t at x,y,w,h (u0 < u1), cut to the star map view (no
+// scissor on the GE path we use, so clipping is done on the quad and its UVs).
+void viewSprite(const gfx::Texture* t, float x, float y, float w, float h, float u0, float v0, float u1, float v1,
+                uint32_t tint, bool linear, bool flipX = false) {
+    if (!t || w <= 0 || h <= 0) return;
+    const float L = float(kViewX), T = float(kViewY), R = float(kViewX + kViewW), B = float(kViewY + kViewH);
+    if (x >= R || y >= B || x + w <= L || y + h <= T) return;
+    const float du = (u1 - u0) / w, dv = (v1 - v0) / h;
+    // Mirrored: the screen's left edge shows the texture's right side, so a cut on one screen side
+    // trims the opposite end of the U range.
+    const float cutL = x < L ? L - x : 0, cutR = x + w > R ? x + w - R : 0;
+    if (flipX) { u1 -= cutL * du; u0 += cutR * du; }
+    else { u0 += cutL * du; u1 -= cutR * du; }
+    x += cutL;
+    w -= cutL + cutR;
+    if (y < T) { v0 += (T - y) * dv; h -= T - y; y = T; }
+    if (y + h > B) { v1 -= (y + h - B) * dv; h = B - y; }
+    plat::Sprite sp{x, y, w, h, u0, v0, u1, v1, tint};
+    sp.flipX = flipX;
+    plat::drawSprites(t->handle, &sp, 1, linear);
+}
+// Filled disc of radius r (rows of rects).
+void mapDisc(gfx::QuadBatch& qb, int cx, int cy, int r, uint32_t c) {
+    for (int dy = -r; dy <= r; ++dy) {
+        int hw = int(sqrtf(float(r * r - dy * dy)) + 0.5f);
+        qb.rect(cx - hw, cy + dy, 2 * hw + 1, 1, c);
+    }
+}
+uint32_t mapHash(uint32_t a) {
+    a ^= a >> 16;
+    a *= 0x7feb352dU;
+    a ^= a >> 15;
+    a *= 0x846ca68bU;
+    return a ^ (a >> 16);
+}
 
 void frame(gfx::QuadBatch& qb, int x, int y, int w, int h, uint32_t fill, uint32_t edge) {
     qb.rect(x, y, w, h, fill);
@@ -669,39 +706,136 @@ void RunUi::draw(const game::Run& run, gfx::QuadBatch& qb, const game::Ship& shi
     }
 }
 
+// Star map ("beacon map"): framed galaxy view with the game's map art from the PAK (background,
+// nebula clouds, beacon / ship / warning icons, fleet stripes), drawn at 480x272. Unlike the
+// original, every FTL lane is shown all the time (faint); the lanes from the current beacon are
+// highlighted. Without the art it falls back to rects.
 void RunUi::drawMap(const game::Run& run, gfx::QuadBatch& qb, const game::Ship& ship) const {
-    qb.rect(0, 0, plat::kScreenW, plat::kScreenH, rgba(4, 8, 20, 240));
-    frame(qb, int(kMapX) - 6, int(kMapY) - 6, int(kMapW) + 12, int(kMapH) + 12, rgba(10, 18, 40, 255), rgba(70, 90, 130));
-    // Rebel fleet: red area from the left edge to the fleet line.
-    float fx = run.fleetX();
-    if (fx > 0) qb.rect(int(kMapX) - 6, int(kMapY) - 6, int(fminf(fx, 1.0f) * kMapW) + 6, int(kMapH) + 12, rgba(200, 30, 30, 90));
-    // Next jump: where the fleet will be (fainter band up to a dashed "WARNING" line). Follows the
-    // selected beacon, since jumping into a nebula slows the fleet.
-    const int to = run.reachable(mapSel_) ? mapSel_ : -1;
-    const float nx = run.fleetNextX(to);
-    int warnX = -1;
-    if (nx > 0 && fx < 1.0f) {
-        const int x0 = fx > 0 ? int(kMapX + fx * kMapW) : int(kMapX) - 6;
-        const int x1 = int(kMapX + fminf(nx, 1.0f) * kMapW);
-        if (x1 > x0) qb.rect(x0, int(kMapY) - 6, x1 - x0, int(kMapH) + 12, rgba(200, 30, 30, 40));
-        if (nx < 1.0f) {
-            warnX = x1;
-            for (int y = int(kMapY) - 6; y < int(kMapY + kMapH) + 6; y += 6)
-                qb.rect(x1, y, 1, 3, rgba(255, 90, 70, 200));
-            for (int y = int(kMapY) + 20; y < int(kMapY + kMapH) - 10; y += 40)  // arrows: the way it moves
-                for (int k = 0; k < 4; ++k) {
-                    qb.rect(x1 - 6 + k, y - 3 + k, 1, 1, rgba(255, 90, 70, 220));
-                    qb.rect(x1 - 6 + k, y + 3 - k, 1, 1, rgba(255, 90, 70, 220));
-                }
-        }
-    }
+    auto tex = [&](const char* n) -> const gfx::Texture* { return tc ? tc->get(n) : nullptr; };
     const auto& bs = run.beacons();
     const game::Beacon& cur = bs[size_t(run.current())];
+    const float vl = float(kViewX), vt = float(kViewY), vr = float(kViewX + kViewW), vb = float(kViewY + kViewH);
+    const uint32_t edge = rgba(226, 240, 228), teal = rgba(91, 141, 148);
+
+    // --- background: one of the three galaxy images (fixed per run and sector), cropped to fill.
+    qb.rect(0, 0, plat::kScreenW, plat::kScreenH, rgba(6, 9, 12));
+    qb.flush();
+    char zn[32];
+    snprintf(zn, sizeof zn, "img/map/zone_%u.png", unsigned(1 + mapHash(uint32_t(run.seed()) + uint32_t(run.sector) * 977u) % 3));
+    if (const gfx::Texture* z = tex(zn)) {
+        const float sw = float(z->w), sh = sw * float(kViewH) / float(kViewW);
+        const float v0 = sh < float(z->h) ? (float(z->h) - sh) / 2 : 0;
+        viewSprite(z, vl, vt, float(kViewW), float(kViewH), 0, v0, sw, v0 + fminf(sh, float(z->h)), 0xFFFFFFFF, true);
+    }
+    qb.rect(kViewX, kViewY, kViewW, kViewH, rgba(0, 0, 0, 60));  // a little darker: icons and text read better
+    qb.flush();
+
+    // --- nebula clouds: a large cloud on every nebula beacon and a small one between linked ones.
+    for (int i = 0; i < int(bs.size()); ++i) {
+        const game::Beacon& b = bs[size_t(i)];
+        if (!b.nebula) continue;
+        const uint32_t h = mapHash(uint32_t(i) * 131u + uint32_t(run.sector));
+        char n[40];
+        snprintf(n, sizeof n, "img/map/nebula_large_%u.png", unsigned(h % 3));
+        const gfx::Texture* t = tex(n);
+        if (t) {
+            const float w = float(t->w) * 0.8f, hh = float(t->h) * 0.8f;
+            viewSprite(t, mx(b.x) - w / 2, my(b.y) - hh / 2, w, hh, 0, 0, float(t->w), float(t->h), rgba(255, 255, 255, 235),
+                       true, (h >> 8) & 1);
+        } else {
+            qb.rect(int(mx(b.x)) - 30, int(my(b.y)) - 28, 60, 56, rgba(200, 110, 170, 110));
+        }
+        for (int l : b.links) {
+            if (l <= i || !bs[size_t(l)].nebula) continue;
+            snprintf(n, sizeof n, "img/map/nebula_%u.png", unsigned(mapHash(uint32_t(i * 37 + l)) % 4));
+            if (const gfx::Texture* s = tex(n)) {
+                const float cx = (mx(b.x) + mx(bs[size_t(l)].x)) / 2, cy = (my(b.y) + my(bs[size_t(l)].y)) / 2;
+                viewSprite(s, cx - float(s->w) / 2, cy - float(s->h) / 2, float(s->w), float(s->h), 0, 0, float(s->w),
+                           float(s->h), rgba(255, 255, 255, 235), true);
+            }
+        }
+    }
+    qb.flush();
+
+    // --- Rebel fleet: striped area from the left up to a curved front (white), and the front after
+    // the next jump (red, with arrows). The front is an arc of a circle of radius 1.45 x the view
+    // height, like the original's art; the next front follows the selected beacon (nebula slows it).
+    const float fx = run.fleetX();
+    const int to = run.reachable(mapSel_) ? mapSel_ : -1;
+    const float nx = run.fleetNextX(to);
+    const float rad = 1.45f * float(kViewH), cyv = vt + float(kViewH) / 2;
+    auto arcX = [&](float apex, float y) {
+        float dy = y - cyv;
+        return apex - rad + sqrtf(rad * rad - dy * dy);
+    };
+    const float apexNow = mx(fx), apexNext = mx(nx);
+    if (arcX(apexNext, vt) > vl || apexNext > vl) {
+        const gfx::Texture* tile = tex("img/map/map_warningcircle_tile.png");
+        static plat::Sprite strips[512];
+        int ns = 0;
+        auto flushStrips = [&]() {
+            if (ns && tile) plat::drawSprites(tile->handle, strips, ns, false);
+            ns = 0;
+        };
+        for (int y = kViewY; y < kViewY + kViewH; y += 2) {
+            const float yc = float(y) + 1.0f;
+            const float a = fminf(arcX(apexNow, yc), vr), a2 = fminf(arcX(apexNext, yc), vr);
+            if (a2 > vl && a2 > a) qb.rect(int(fmaxf(a, vl)), y, int(a2 - fmaxf(a, vl)), 2, rgba(246, 128, 125, 34));
+            if (a <= vl) continue;
+            qb.rect(kViewX, y, int(a) - kViewX, 2, rgba(90, 10, 10, 70));
+            if (!tile) continue;
+            const float tw = float(tile->w), th = float(tile->h);
+            const float v = fmodf(float(y - kViewY), th);
+            for (float x = vl; x < a;) {
+                const float u = fmodf(x - vl, tw);
+                const float w = fminf(tw - u, a - x);
+                if (ns == int(sizeof strips / sizeof strips[0])) flushStrips();
+                strips[ns++] = plat::Sprite{x, float(y), w, 2, u, v, u + w, fminf(v + 2, th), 0xFFFFFFFF};
+                x += w;
+            }
+        }
+        qb.flush();
+        flushStrips();
+        for (int y = kViewY; y < kViewY + kViewH; ++y) {
+            const float a = arcX(apexNow, float(y)), a2 = arcX(apexNext, float(y));
+            if (a2 > vl && a2 < vr && nx > fx) qb.rect(int(a2) - 1, y, 2, 1, rgba(205, 95, 90));
+            if (a > vl && a < vr) qb.rect(int(a) - 1, y, 2, 1, rgba(250, 248, 246));
+        }
+        qb.flush();
+        const gfx::Texture* pt = tex("img/map/map_warningcircle_point.png");
+        if (nx > fx && apexNext > vl + 14) {  // arrows just behind the next front: the way it moves
+            for (float y = vt + 24; y < vb - 12; y += 48) {
+                const float ax = arcX(apexNext, y) - 16;
+                if (ax < vl || ax + 13 > vr) continue;
+                if (pt && pt->h >= 224) viewSprite(pt, ax, y - 4, 13, 9, 73, 214, 86, 223, 0xFFFFFFFF, false);
+                else {
+                    qb.rect(int(ax), int(y) - 1, 8, 3, rgba(240, 140, 135));
+                    for (int k = 0; k < 4; ++k) qb.rect(int(ax) + 8 + k, int(y) - 3 + k, 1, 7 - 2 * k, rgba(240, 140, 135));
+                }
+            }
+            qb.flush();
+        }
+        // "WARNING!" (vertical, from the fleet art) right of the current front.
+        const gfx::Texture* wc = tex("img/map/map_warningcircle.png");
+        const float wx = arcX(apexNow, cyv) + 3;
+        if (apexNow > vl && wx + 7 < vr) {
+            if (wc && wc->h >= 272) viewSprite(wc, wx, cyv - 23, 6, 45, 94, 227, 100, 272, 0xFFFFFFFF, false);
+            else {
+                const char* w = "WARNING";
+                small->draw(fminf(wx, vr - float(small->measure(w)) - 2), vb - 12, w, rgba(255, 110, 90));
+            }
+        }
+    }
+
+    // --- FTL lanes: all of them, faint; the ones from the current beacon brighter, the selected one solid.
     for (int i = 0; i < int(bs.size()); ++i)
         for (int l : bs[size_t(i)].links)
-            if (l > i) line(qb, mx(bs[size_t(i)].x), my(bs[size_t(i)].y), mx(bs[size_t(l)].x), my(bs[size_t(l)].y), rgba(80, 90, 120));
-    for (int l : cur.links)  // reachable routes brighter
-        line(qb, mx(cur.x), my(cur.y), mx(bs[size_t(l)].x), my(bs[size_t(l)].y), rgba(150, 200, 255));
+            if (l > i) line(qb, mx(bs[size_t(i)].x), my(bs[size_t(i)].y), mx(bs[size_t(l)].x), my(bs[size_t(l)].y), rgba(185, 200, 225, 120));
+    for (int l : cur.links) {
+        const float x1 = mx(bs[size_t(l)].x), y1 = my(bs[size_t(l)].y);
+        if (l == mapSel_) thickLine(qb, mx(cur.x), my(cur.y), x1, y1, rgba(255, 235, 120), 2, 0);
+        else thickLine(qb, mx(cur.x), my(cur.y), x1, y1, rgba(235, 225, 150, 210), 1, 3);
+    }
     // Last Stand: the flagship's next jump, solid when it jumps at the end of the next turn.
     const int fs = run.flagship(), fn = run.flagshipNext();
     if (fs >= 0 && fn >= 0 && fn != fs) {
@@ -710,88 +844,160 @@ void RunUi::drawMap(const game::Run& run, gfx::QuadBatch& qb, const game::Ship& 
         else thickLine(qb, x0, y0, x1, y1, rgba(255, 90, 70, 220), 2, 4);
     }
     qb.flush();
-    for (int i = 0; i < int(bs.size()); ++i) {
+
+    // --- beacons
+    const gfx::Texture* dYellow = tex("img/map/map_icon_diamond_yellow.png");
+    const gfx::Texture* dBlue = tex("img/map/map_icon_diamond_blue.png");
+    const gfx::Texture* warnIcon = tex("img/map/map_icon_warning.png");
+    const gfx::Texture* hazIcon = tex("img/map/map_icon_triangle_yellow.png");
+    const gfx::Texture* shipIcon = tex("img/map/map_icon_ship.png");
+    const gfx::Texture* bossIcon = tex("img/map/map_icon_boss.png");
+    const gfx::Texture* target = tex("img/map/map_icon_diamond_circle.png");
+    auto icon = [&](const gfx::Texture* t, float cx, float cy, uint32_t tint = 0xFFFFFFFF) {
+        if (t) viewSprite(t, floorf(cx - float(t->w) / 2), floorf(cy - float(t->h) / 2), float(t->w), float(t->h), 0, 0,
+                          float(t->w), float(t->h), tint, false);
+    };
+    const bool blink = (plat::timeUs() / 400000) % 2 == 0;
+    for (int i = 0; i < int(bs.size()); ++i) {  // under-layer: nebula discs, rings
         const game::Beacon& b = bs[size_t(i)];
-        int x = int(mx(b.x)), y = int(my(b.y));
-        uint32_t c = run.overtaken(i) ? rgba(230, 70, 60) : b.visited ? rgba(120, 125, 140) : rgba(235, 235, 240);
-        if (b.nebula) qb.rect(x - 7, y - 7, 15, 15, rgba(120, 70, 160, 90));
-        if (!run.overtaken(i) && b.x < nx) frame(qb, x - 4, y - 4, 9, 9, 0, rgba(255, 90, 70));  // lost next jump
-        if (b.warn && (plat::timeUs() / 400000) % 2 == 0) frame(qb, x - 4, y - 4, 9, 9, 0, rgba(255, 90, 70));  // flashing
-        if (b.base) frame(qb, x - 7, y - 7, 15, 15, 0, rgba(120, 230, 140));
-        if (i == fs) {  // the flagship: red diamond around the beacon
-            for (int k = 0; k < 9; ++k) {
-                qb.rect(x - 9 + k, y - k, 1, 1, rgba(255, 60, 50));
-                qb.rect(x - 9 + k, y + k, 1, 1, rgba(255, 60, 50));
-                qb.rect(x + 9 - k, y - k, 1, 1, rgba(255, 60, 50));
-                qb.rect(x + 9 - k, y + k, 1, 1, rgba(255, 60, 50));
-            }
+        const int x = int(mx(b.x)), y = int(my(b.y));
+        if (b.nebula && !run.overtaken(i)) {
+            mapDisc(qb, x, y, 6, rgba(110, 120, 230));
+            mapDisc(qb, x, y, 5, rgba(36, 40, 120));
         }
+        if (b.base) frame(qb, x - 7, y - 7, 15, 15, 0, rgba(120, 230, 140));
         bool linked = false;
         for (int l : cur.links) linked |= l == i;
-        if (!linked && run.reachable(i)) frame(qb, x - 4, y - 4, 9, 9, 0, rgba(150, 200, 255));  // FTL_JUMPER
-        qb.rect(x - 3, y - 3, 7, 7, rgba(0, 0, 0));
-        qb.rect(x - 2, y - 2, 5, 5, c);
-        if (i == run.current()) frame(qb, x - 6, y - 6, 13, 13, 0, rgba(255, 210, 60));
-        if (i == mapSel_) frame(qb, x - 5, y - 5, 11, 11, 0, rgba(90, 220, 255));
+        if (!linked && run.reachable(i)) frame(qb, x - 5, y - 5, 11, 11, 0, rgba(150, 200, 255));  // FTL_JUMPER
     }
     qb.flush();
-    // Labels placed so far: the tags under the beacons go first, the scan labels avoid them.
+    for (int i = 0; i < int(bs.size()); ++i) {
+        const game::Beacon& b = bs[size_t(i)];
+        const float x = mx(b.x), y = my(b.y);
+        if (run.overtaken(i) && warnIcon) icon(warnIcon, x, y);
+        else if (run.overtaken(i)) mapDisc(qb, int(x), int(y), 4, rgba(230, 70, 60));
+        else if (b.visited && dBlue) icon(dBlue, x, y);
+        else if (dYellow) icon(dYellow, x, y);
+        else {
+            qb.rect(int(x) - 3, int(y) - 3, 7, 7, rgba(0, 0, 0));
+            qb.rect(int(x) - 2, int(y) - 2, 5, 5, b.visited ? rgba(90, 100, 230) : rgba(250, 220, 90));
+        }
+        // Lost after the next jump / taken at the end of the next turn (Last Stand): warning, faint or flashing.
+        if (!run.overtaken(i) && (b.x < nx || (b.warn && blink)) && warnIcon)
+            icon(warnIcon, x + 6, y - 6, b.warn ? 0xFFFFFFFF : rgba(255, 255, 255, 150));
+        else if (!run.overtaken(i) && (b.x < nx || (b.warn && blink)))
+            frame(qb, int(x) - 4, int(y) - 4, 9, 9, 0, rgba(255, 90, 70));
+        if (*run.scanHazard(i)) {  // known environment hazard (Long-Ranged Scanners / revealed)
+            if (hazIcon) icon(hazIcon, x - 7, y - 9);
+            else qb.rect(int(x) - 10, int(y) - 12, 5, 5, rgba(250, 210, 60));
+        }
+        if (i == fs) {
+            if (bossIcon) icon(bossIcon, x, y);
+            else
+                for (int k = 0; k < 9; ++k) {  // red diamond around the beacon
+                    qb.rect(int(x) - 9 + k, int(y) - k, 1, 1, rgba(255, 60, 50));
+                    qb.rect(int(x) - 9 + k, int(y) + k, 1, 1, rgba(255, 60, 50));
+                    qb.rect(int(x) + 9 - k, int(y) - k, 1, 1, rgba(255, 60, 50));
+                    qb.rect(int(x) + 9 - k, int(y) + k, 1, 1, rgba(255, 60, 50));
+                }
+        }
+        if (i == mapSel_) {
+            if (target) viewSprite(target, floorf(x) - 10, floorf(y) - 10, 21, 21, 0, 0, float(target->w), float(target->h),
+                                   rgba(150, 235, 255), false);
+            else frame(qb, int(x) - 6, int(y) - 6, 13, 13, 0, rgba(90, 220, 255));
+        }
+        if (i == run.current()) {
+            if (shipIcon) icon(shipIcon, x + 8, y + 3);
+            else frame(qb, int(x) - 6, int(y) - 6, 13, 13, 0, rgba(255, 210, 60));
+        }
+    }
+    qb.flush();
+
+    // --- labels: boxed tags with a pointer down to the beacon (EXIT green, flagship red), then the
+    // Long-Ranged Scanner "SHIP" marks avoiding them.
     struct Box {
         float x, y, w, h;
     };
     std::vector<Box> used;
+    for (int i = 0; i < int(bs.size()); ++i) {  // beacons and the ship icon are obstacles too
+        used.push_back(Box{mx(bs[size_t(i)].x) - 4, my(bs[size_t(i)].y) - 4, 9, 9});
+        if (i == run.current()) used.push_back(Box{mx(bs[size_t(i)].x) + 4, my(bs[size_t(i)].y) - 3, 9, 12});
+    }
+    const size_t obstacles = used.size();
+    auto hits = [&](const Box& c, size_t from) {
+        if (c.x < vl + 1 || c.x + c.w > vr - 1 || c.y < vt + 1 || c.y + c.h > vb - 1) return true;
+        for (size_t k = from; k < used.size(); ++k) {
+            const Box& u = used[k];
+            if (c.x < u.x + u.w && u.x < c.x + c.w && c.y < u.y + u.h && u.y < c.y + c.h) return true;
+        }
+        return false;
+    };
     const float lh = float(small->lineHeight());
+    const float bh = 11;
     for (int i = 0; i < int(bs.size()); ++i) {
         const game::Beacon& b = bs[size_t(i)];
-        float x = mx(b.x), y = my(b.y);
         const bool k = run.known(i);  // contents hidden until scouted / revealed
         const char* tag = i == fs ? "FLAGSHIP" : b.base ? "FED BASE" : b.exit ? "EXIT" : b.quest ? "QUEST"
                           : !k ? nullptr : b.store ? "STORE" : b.distress ? "DISTRESS" : nullptr;
-        const uint32_t tc = i == fs ? rgba(255, 90, 70) : b.exit ? rgba(255, 210, 60) : rgba(120, 230, 140);
-        if (tag) {
-            const float tw = float(small->measure(tag));
-            small->draw(x - tw / 2, y + 4, tag, tc);
-            used.push_back(Box{x - tw / 2, y + 4, tw, lh});
-        }
-    }
-    for (int i = 0; i < int(bs.size()); ++i) {
-        const float x = mx(bs[size_t(i)].x), y = my(bs[size_t(i)].y);
-        // Long-Ranged Scanners, above the beacon: ship presence and hazard.
-        const std::string hz = run.scanHazard(i);
-        const char* hazard = hz == "asteroid" ? "ASTEROIDS" : hz == "sun" ? "SUN" : hz == "pulsar" ? "PULSAR"
-                             : hz == "storm" ? "ION STORM" : hz == "PDS" ? "ASB" : "";
-        std::string scan = run.scanShip(i) ? "SHIP" : "";
-        if (*hazard) scan += (scan.empty() ? "" : " ") + std::string(hazard);
-        if (scan.empty()) continue;
-        // Above the beacon; if another label is there: right, left, or below its own tag.
-        const float sw = float(small->measure(scan.c_str()));
-        const Box at[4] = {{x - sw / 2, y - 5 - lh, sw, lh},
-                           {x + 8, y - lh / 2, sw, lh},
-                           {x - 8 - sw, y - lh / 2, sw, lh},
-                           {x - sw / 2, y + 4 + lh, sw, lh}};
+        if (!tag) continue;
+        const float x = floorf(mx(b.x)), y = floorf(my(b.y));
+        const float bw = float(small->measure(tag)) + 6;
+        // Up-right of the beacon, else up-left, down-right, down-left (pointer from the near corner).
+        const Box at[4] = {{x + 5, y - 5 - bh, bw, bh}, {x - 5 - bw, y - 5 - bh, bw, bh},
+                           {x + 5, y + 5, bw, bh}, {x - 5 - bw, y + 5, bw, bh}};
         int pick = 0;
-        for (int c = 0; c < 4; ++c) {
-            bool hit = at[c].x < 0 || at[c].x + sw > float(plat::kScreenW);
-            for (const Box& u : used)  // the ink is a little smaller than the line box
-                hit |= at[c].x < u.x + u.w && u.x < at[c].x + sw && at[c].y + 2 < u.y + u.h && u.y + 2 < at[c].y + lh;
-            if (!hit) {
+        for (int c = 0; c < 4; ++c)
+            if (!hits(at[c], 0)) {
                 pick = c;
                 break;
             }
-        }
-        small->draw(floorf(at[pick].x), floorf(at[pick].y), scan.c_str(), rgba(255, 170, 60));
+        const Box& r = at[pick];
+        const uint32_t ec = i == fs ? rgba(255, 110, 95) : b.exit ? rgba(90, 240, 90) : b.base ? rgba(120, 230, 140)
+                            : b.quest ? rgba(190, 160, 255) : edge;
+        const uint32_t fill = i == fs ? rgba(70, 18, 16, 225) : b.exit ? rgba(14, 60, 18, 225) : rgba(26, 46, 50, 225);
+        frame(qb, int(r.x), int(r.y), int(r.w), int(r.h), fill, ec);
+        // pointer: a short diagonal from the box corner nearest the beacon
+        const int px = pick % 2 == 0 ? int(r.x) : int(r.x + r.w) - 1, py = pick < 2 ? int(r.y + r.h) - 1 : int(r.y);
+        const int sx = pick % 2 == 0 ? -1 : 1, sy = pick < 2 ? 1 : -1;
+        for (int s = 1; s <= 3; ++s) qb.rect(px + sx * s, py + sy * s, 1, 1, ec);
+        used.push_back(r);
+        qb.flush();
+        small->draw(r.x + 3, floorf(small->inkCenterY(tag, r.y + r.h / 2)), tag, ec);
+    }
+    for (int i = 0; i < int(bs.size()); ++i) {
+        if (!run.scanShip(i)) continue;
+        const float x = mx(bs[size_t(i)].x), y = my(bs[size_t(i)].y);
+        const char* s = "SHIP";
+        const float sw = float(small->measure(s));
+        const Box at[4] = {{x - sw / 2, y - 6 - lh, sw, lh}, {x + 8, y - lh / 2, sw, lh}, {x - 8 - sw, y - lh / 2, sw, lh},
+                           {x - sw / 2, y + 5, sw, lh}};
+        int pick = 0;
+        for (int c = 0; c < 4; ++c)
+            if (!hits(Box{at[c].x, at[c].y + 2, at[c].w, at[c].h - 3}, obstacles)) {
+                pick = c;
+                break;
+            }
+        small->draw(floorf(at[pick].x), floorf(at[pick].y), s, rgba(255, 170, 60));
         used.push_back(at[pick]);
     }
-    if (warnX >= 0) {
-        const char* w = "WARNING";
-        const int ww = small->measure(w);
-        const float wx = warnX - ww - 3 >= int(kMapX) - 4 ? float(warnX - ww - 3) : float(warnX + 3);
-        small->draw(wx, kMapY + kMapH - 4, w, rgba(255, 110, 90));
+
+    // --- frame: "BEACON MAP" tab (art from the map overlay) and a light 2 px outline.
+    const gfx::Texture* ov = tex("img/map/map_overlay.png");
+    qb.rect(kViewX - 2, kViewY - 2, kViewW + 4, 2, edge);
+    qb.rect(kViewX - 2, kViewY + kViewH, kViewW + 4, 2, edge);
+    qb.rect(kViewX - 2, kViewY, 2, kViewH, edge);
+    qb.rect(kViewX + kViewW, kViewY, 2, kViewH, edge);
+    qb.flush();
+    if (ov && ov->w >= 136 && ov->h >= 211) {
+        plat::Sprite tab{3, 0, 126, 17, 4, 3, 130, 20, 0xFFFFFFFF};
+        plat::drawSprites(ov->handle, &tab, 1, false);
+    } else {
+        qb.rect(kViewX - 2, 1, 120, 15, edge);
+        for (int k = 0; k < 14; ++k) qb.rect(kViewX + 118 + k - 2, 2 + k, 1, 14 - k, edge);
+        qb.flush();
+        title->draw(10, 2, "BEACON MAP", teal);
     }
-    char hdr[128];
-    snprintf(hdr, sizeof hdr, "SECTOR %d: %s", run.sector, run.sectorTitle().c_str());
-    title->draw(10, 12, hdr, rgba(255, 200, 60));
-    drawResources(run, ship, float(20 + title->measure(hdr)), 8, true);
+    // Last Stand status, right of the tab.
     if (run.finalSector() && run.flagship() >= 0) {
         char st[96];
         if (run.baseTurns() > 0)
@@ -799,8 +1005,68 @@ void RunUi::drawMap(const game::Run& run, gfx::QuadBatch& qb, const game::Ship& 
         else
             snprintf(st, sizeof st, "Flagship stage %d/3 - %s", run.bossPhase(),
                      run.flagshipJumpsNext() ? "jumps after your next move" : "jumps in two moves");
-        small->draw(kMapX - 2, kMapY - 4, st, run.baseTurns() > 0 ? rgba(255, 90, 70) : rgba(255, 150, 130));
+        small->draw(138, 3, st, run.baseTurns() > 0 ? rgba(255, 90, 70) : rgba(255, 150, 130));
     }
+
+    // --- bottom row: SECTOR [n] [name], what the selected beacon holds, fuel.
+    const int by = kViewY + kViewH + 2;  // 237
+    char num[8];
+    snprintf(num, sizeof num, "%d", run.sector);
+    const std::string& name = run.sectorTitle();
+    const int numW = 22, nameW = small->measure(name.c_str()) + 16 > 150 ? small->measure(name.c_str()) + 16 : 150;
+    int x = kViewX - 2;
+    if (ov && ov->w >= 136 && ov->h >= 211) {
+        qb.rect(x, by, 66, 16, edge);
+        qb.flush();
+        plat::Sprite sec{float(x + 1), float(by), 63, 16, 4, 194, 67, 210, 0xFFFFFFFF};
+        plat::drawSprites(ov->handle, &sec, 1, false);
+        x += 66;
+    } else {
+        qb.rect(x, by, 52, 16, edge);
+        qb.flush();
+        body->draw(float(x + 3), float(by + 1), "SECTOR", teal);
+        x += 52;
+    }
+    qb.rect(x, by, numW + nameW + 6, 16, edge);
+    for (int k = 0; k < 16; ++k) qb.rect(x + numW + nameW + 6 + k, by, 1, 16 - k, edge);  // slanted end
+    qb.rect(x + 1, by + 2, numW, 12, teal);
+    qb.rect(x + numW + 4, by + 2, nameW, 12, teal);
+    qb.flush();
+    body->draw(floorf(float(x + 1 + numW / 2) - float(body->measure(num)) / 2), body->inkCenterY(num, float(by + 8)), num,
+               rgba(245, 250, 248));
+    small->draw(floorf(float(x + numW + 4 + nameW / 2) - float(small->measure(name.c_str())) / 2),
+                small->inkCenterY(name.c_str(), float(by + 8)), name.c_str(), rgba(245, 250, 248));
+    const int infoX = x + numW + nameW + 26;
+    // Selected beacon: what is known about it (tags, hazard, ship, nebula, fleet).
+    if (mapSel_ >= 0 && mapSel_ < int(bs.size())) {
+        const game::Beacon& b = bs[size_t(mapSel_)];
+        std::string info;
+        auto add = [&](const char* s) {
+            if (!info.empty()) info += "  ";
+            info += s;
+        };
+        const std::string hz = run.scanHazard(mapSel_);
+        if (mapSel_ == run.current()) add("HERE");
+        if (mapSel_ == fs) add("FLAGSHIP");
+        if (b.base) add("FED BASE");
+        if (b.exit) add("EXIT");
+        if (b.quest) add("QUEST");
+        if (run.known(mapSel_) && b.store) add("STORE");
+        if (run.known(mapSel_) && b.distress) add("DISTRESS");
+        if (b.nebula) add("NEBULA");
+        if (!hz.empty())
+            add(hz == "asteroid" ? "ASTEROIDS" : hz == "sun" ? "SUN" : hz == "pulsar" ? "PULSAR" : hz == "storm" ? "ION STORM"
+                : hz == "PDS" ? "ASB" : hz.c_str());
+        if (run.scanShip(mapSel_)) add("SHIP");
+        if (run.overtaken(mapSel_)) add("REBELS");
+        if (info.empty()) add(b.visited ? "Visited" : "Unexplored");
+        const int maxW = plat::kScreenW - 46 - infoX;
+        while (!info.empty() && small->measure(info.c_str()) > maxW) info.pop_back();
+        small->draw(float(infoX), small->inkCenterY(info.c_str(), float(by + 8)), info.c_str(), rgba(210, 225, 230));
+    }
+    drawResources(run, ship, float(plat::kScreenW - 44), float(by - 1), true);
+
+    // --- hints
     const bool combat = run.phase() == game::Run::Phase::Combat;
     char hint[160];
     const char* alt = !run.canOpenStore() || run.atExit() ? ""
@@ -809,10 +1075,11 @@ void RunUi::drawMap(const game::Run& run, gfx::QuadBatch& qb, const game::Ship& 
              run.atExit() ? "  {TRI} Next sector" : "",
              run.canOpenStore() ? "  {SQ} Store" : run.fuel <= 0 && !combat ? "  {SQ} Distress call"
                                                    : run.canWait() ? "  {SQ} Wait" : "", alt);
-    qb.rect(0, plat::kScreenH - 16, plat::kScreenW, 16, rgba(0, 0, 0, 220));
+    qb.rect(0, plat::kScreenH - 16, plat::kScreenW, 16, rgba(0, 0, 0, 230));
+    if (!run.toast.empty()) qb.rect(kViewX, kViewY + kViewH - 13, small->measure(run.toast.c_str()) + 8, 13, rgba(0, 0, 0, 200));
     qb.flush();
     icons->drawRich(*small, 6, plat::kScreenH - 17, hint, rgba(225, 225, 230));
-    if (!run.toast.empty()) small->draw(10, 232, run.toast.c_str(), rgba(255, 220, 120));
+    if (!run.toast.empty()) small->draw(float(kViewX + 4), float(kViewY + kViewH - 13), run.toast.c_str(), rgba(255, 220, 120));
 }
 
 // Event window like the original's (window_base: light 2 px outline, cut corners, warm grey fill).
