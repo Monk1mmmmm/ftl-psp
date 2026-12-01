@@ -19,45 +19,93 @@ const std::vector<std::string>* typeList(const data::EventDb& ev, int kind) {
     return nullptr;
 }
 
-// Column sizes: 1, 2-3, 2-4 x4, 2-3, 1 (2-3 next to the single nodes keeps every node at <= 3
-// links). UNVERIFIED: observed maps; the original's exact counts are unknown.
+// Layout (docs/mechanics/sector-map.md, UNVERIFIED: read off screenshots of the original):
+// nodes sit on a lattice of half rows, p = -kMaxP..kMaxP (y = 0.5 + p * kHalf); a column's nodes
+// are one row (2 half rows) apart. Between columns a node links one half row up / down when the
+// next column is shifted by half a row (zigzag), else straight across plus, where a node would be
+// left out, one row outward.
+constexpr int kMaxP = 3;
+constexpr float kHalf = SectorTree::kHalfRow;
+
+// Column sizes: 1, 2, then mostly 2 with one or two columns of 3 (rarely one of 4), 1.
 void columnSizes(core::Rng& rng, int* n) {
-    n[0] = 1;
-    n[SectorTree::kCols - 1] = 1;
-    for (int c = 1; c < SectorTree::kCols - 1; ++c) {
-        const bool edge = c == 1 || c == SectorTree::kCols - 2;
-        n[c] = edge ? rng.range(2, 3) : rng.range(2, 4);
-    }
+    for (int c = 0; c < SectorTree::kCols; ++c) n[c] = 2;
+    n[0] = n[SectorTree::kCols - 1] = 1;
+    const int threes = 1 + int(rng.below(2));
+    int cols[5] = {2, 3, 4, 5, 6};
+    for (int k = 4; k > 0; --k) std::swap(cols[k], cols[rng.below(uint32_t(k + 1))]);  // shuffle
+    for (int k = 0; k < threes; ++k) n[cols[k]] = 3;
+    if (rng.below(100) < 15) n[cols[0]] = 4;
 }
 
-// Links between two neighbouring columns (sizes a, b): a monotone walk from (0,0) to (a-1,b-1)
-// that steps down the left column, the right column, or both. Lines never cross, every node gets
-// at least one link each way. Returns false if a node would get more than kMaxLinks.
-bool linkColumns(core::Rng& rng, int a, int b, std::vector<std::pair<int, int>>& out) {
+typedef std::vector<std::pair<int, int>> Links;  // (index in A, index in B)
+
+// Links between columns at lattice positions A and B (ascending). False if a node is left
+// without a link, gets more than 2, or two links cross.
+bool latticeLinks(const std::vector<int>& A, const std::vector<int>& B, Links& out) {
     out.clear();
+    const int na = int(A.size()), nb = int(B.size());
     int outDeg[8] = {}, inDeg[8] = {};
-    int i = 0, j = 0;
-    out.push_back({0, 0});
-    outDeg[0] = inDeg[0] = 1;
-    while (i < a - 1 || j < b - 1) {
-        const bool canI = i < a - 1, canJ = j < b - 1;
-        // Keep the walk near the diagonal (relative positions), with some randomness.
-        const float lag = (float(i) + 0.5f) / float(a) - (float(j) + 0.5f) / float(b);
-        int step;  // 0 = i, 1 = j, 2 = both
-        if (!canI) step = 1;
-        else if (!canJ) step = 0;
-        else {
-            const uint32_t r = rng.below(100);
-            if (lag < -0.12f) step = r < 75 ? 0 : 2;
-            else if (lag > 0.12f) step = r < 75 ? 1 : 2;
-            else step = r < 50 ? 2 : r < 75 ? 0 : 1;
-        }
-        if (step != 1) ++i;
-        if (step != 0) ++j;
+    auto add = [&](int i, int j) {
         out.push_back({i, j});
-        if (++outDeg[i] > SectorTree::kMaxLinks || ++inDeg[j] > SectorTree::kMaxLinks) return false;
+        ++outDeg[i];
+        ++inDeg[j];
+    };
+    for (int i = 0; i < na; ++i)
+        for (int j = 0; j < nb; ++j) {
+            const int d = B[size_t(j)] - A[size_t(i)];
+            if ((d & 1) ? (d == 1 || d == -1) : d == 0) add(i, j);
+        }
+    // Straight columns: the outer nodes left without a link get one a row outward.
+    for (int j = 0; j < nb; ++j) {
+        if (inDeg[j]) continue;
+        int best = -1;
+        for (int i = 0; i < na; ++i)
+            if ((B[size_t(j)] - A[size_t(i)] == 2 || B[size_t(j)] - A[size_t(i)] == -2) && (best < 0 || outDeg[i] < outDeg[best])) best = i;
+        if (best >= 0) add(best, j);
     }
+    for (int i = 0; i < na; ++i) {
+        if (outDeg[i]) continue;
+        int best = -1;
+        for (int j = 0; j < nb; ++j)
+            if ((B[size_t(j)] - A[size_t(i)] == 2 || B[size_t(j)] - A[size_t(i)] == -2) && (best < 0 || inDeg[j] < inDeg[best])) best = j;
+        if (best >= 0) add(i, best);
+    }
+    for (int i = 0; i < na; ++i)
+        if (outDeg[i] < 1 || outDeg[i] > 2) return false;
+    for (int j = 0; j < nb; ++j)
+        if (inDeg[j] < 1 || inDeg[j] > 2) return false;
+    for (const auto& x : out)
+        for (const auto& y : out)
+            if (x.first < y.first && x.second > y.second) return false;  // crossing
     return true;
+}
+
+// Positions for a column of n nodes after `prev`: a random valid placement, preferring a half-row
+// shift (zigzag) and a roughly centred column. Empty if none works.
+std::vector<int> placeColumn(core::Rng& rng, const std::vector<int>& prev, int n) {
+    std::vector<std::vector<int>> cand;
+    std::vector<int> weight;
+    Links tmp;
+    for (int o = -kMaxP; o + 2 * (n - 1) <= kMaxP; ++o) {
+        std::vector<int> pos;
+        for (int k = 0; k < n; ++k) pos.push_back(o + 2 * k);
+        if (!latticeLinks(prev, pos, tmp)) continue;
+        const bool shift = ((pos[0] - prev[0]) & 1) != 0;
+        const int mid2 = 2 * o + 2 * (n - 1);  // twice the column's centre
+        cand.push_back(pos);
+        const int off = mid2 < 0 ? -mid2 : mid2;  // the map stays compact around the middle
+        weight.push_back((shift ? 6 : 1) * (off <= 2 ? 8 : off <= 4 ? 2 : 1));
+    }
+    if (cand.empty()) return std::vector<int>();
+    int total = 0;
+    for (int w : weight) total += w;
+    int r = int(rng.below(uint32_t(total)));
+    for (size_t k = 0; k < cand.size(); ++k) {
+        if (r < weight[k]) return cand[k];
+        r -= weight[k];
+    }
+    return cand.back();
 }
 }  // namespace
 
@@ -76,16 +124,27 @@ void SectorTree::generate(const data::EventDb& ev, uint64_t seed) {
     core::Rng rng(seed, kStream);
     nodes_.clear();
     int size[kCols];
-    columnSizes(rng, size);
+    std::vector<int> pos[kCols];
+    // Sizes and placement; a draw whose columns don't fit the lattice is redrawn.
+    for (int attempt = 0;; ++attempt) {
+        columnSizes(rng, size);
+        pos[0].assign(1, 0);
+        pos[kCols - 1].assign(1, 0);
+        bool ok = true;
+        for (int c = 1; c < kCols - 1 && ok; ++c) {
+            pos[c] = placeColumn(rng, pos[c - 1], size[c]);
+            if (pos[c].empty() && attempt >= 31) pos[c] = placeColumn(rng, pos[c - 1], size[c] = 2);  // last resort
+            ok = !pos[c].empty();
+        }
+        if (ok) break;
+    }
     std::vector<std::string> used;  // unique sectors already on the map
     for (int c = 0; c < kCols; ++c) {
         std::vector<std::string> inCol;
         for (int k = 0; k < size[c]; ++k) {
             SectorNode n;
             n.col = c;
-            // Evenly spaced slots with a little jitter (order kept: links never cross).
-            const float slot = 1.0f / float(size[c]);
-            n.y = (float(k) + 0.5f) * slot + (float(rng.below(41)) / 100.0f - 0.2f) * slot * 0.6f;
+            n.y = 0.5f + float(pos[c][size_t(k)]) * kHalf;
             if (c == 0) {
                 n.name = "CIVILIAN_SECTOR";
                 n.kind = SectorNode::Civilian;
@@ -128,26 +187,22 @@ void SectorTree::generate(const data::EventDb& ev, uint64_t seed) {
             nodes_.push_back(n);
         }
     }
-    // Links, column by column; a walk that breaks the link cap is redrawn (then a plain diagonal).
+    // Links on the lattice; the Last Stand is linked from every node of the column before it.
     int base = 0;
     for (int c = 0; c + 1 < kCols; ++c) {
-        const int a = size[c], b = size[c + 1];
-        std::vector<std::pair<int, int>> links;
-        bool ok = false;
-        for (int t = 0; t < 16 && !ok; ++t) ok = linkColumns(rng, a, b, links);
-        if (!ok) {
-            links.clear();
-            for (int i = 0, j = 0;;) {
-                links.push_back({i, j});
-                if (i == a - 1 && j == b - 1) break;
-                const float lag = (float(i) + 0.5f) / float(a) - (float(j) + 0.5f) / float(b);
-                if (i < a - 1 && (j == b - 1 || lag <= 0)) ++i;
-                else ++j;
-            }
+        const int a = size[c];
+        Links links;
+        if (c + 1 == kCols - 1) {
+            for (int i = 0; i < a; ++i) links.push_back({i, 0});
+        } else {
+            latticeLinks(pos[c], pos[c + 1], links);  // valid: placeColumn checked it
         }
         for (const auto& l : links) nodes_[size_t(base + l.first)].next.push_back(base + a + l.second);
         base += a;
     }
+    for (SectorNode& n : nodes_)  // top to bottom
+        for (size_t i = 1; i < n.next.size(); ++i)
+            for (size_t k = i; k > 0 && n.next[k] < n.next[k - 1]; --k) std::swap(n.next[k], n.next[k - 1]);
     cur_ = 0;
     nodes_[0].visited = true;
 }

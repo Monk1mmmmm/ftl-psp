@@ -1,11 +1,13 @@
 // The run's sector map (docs/mechanics/sector-map.md): a left-to-right tree of 8 columns,
 // generated once per run from the run seed. Column 0 is the starting Civilian sector, columns
-// 1..6 hold 2-4 sectors, column 7 is the Last Stand. Each node links to 1-3 nodes of the next
-// column without crossing lines (a "staircase" between neighbouring columns).
+// 1..6 hold mostly 2 sectors (one or two columns 3, rarely 4), column 7 is the Last Stand.
+// Nodes sit on a half-row lattice; each links to 1-2 nodes of the next column (half a row up /
+// down, or straight across) without crossing lines; the Last Stand is linked from all of column 6.
 #pragma once
 #include <stdint.h>
 
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "core/rng.h"
@@ -28,7 +30,8 @@ struct SectorNode {
 class SectorTree {
 public:
     static constexpr int kCols = 8;
-    static constexpr int kMaxLinks = 3;
+    static constexpr int kMaxLinks = 2;  // per node, except into the Last Stand
+    static constexpr float kHalfRow = 0.125f;  // y of one lattice half row
 
     // Deterministic for (ev, seed). `ev` may lack sector types (fallback STANDARD_SPACE).
     void generate(const data::EventDb& ev, uint64_t seed);
