@@ -129,9 +129,117 @@ void slotsForSide(int side) {
     }
 }
 
+// Pilot room = room 2 (tiles (4,0) (5,0) (4,1) (5,1)), console on slot 3 = tile (5,1) facing right.
+void addPilot(data::ShipBlueprint& bp) {
+    data::ShipSystemDef p;
+    p.id = data::SYS_PILOT;
+    p.room = 2;
+    p.power = 1;
+    p.start = true;
+    p.slot = 3;
+    p.slotDir = 'r';
+    bp.systems.push_back(p);
+}
+
+bool atConsole(const game::Ship& s, int i) {
+    const game::Crew& c = s.crew(i);
+    return c.alive && !c.moving && c.tileX == 5 && c.tileY == 1 && c.manning;
+}
+
+bool atTile(const game::Ship& s, int i, int tx, int ty) {
+    const game::Crew& c = s.crew(i);
+    return c.alive && !c.moving && c.tileX == tx && c.tileY == ty && !c.manning;
+}
+
+void autoManForSide(int side) {
+    const int home = side, other = 1 - side;
+    data::ShipBlueprint bp;
+    data::ShipLayout L;
+    makeShip(bp, L);
+    addPilot(bp);
+
+    {  // idle crew in a non-console slot walk to the free console; a second one stays in its slot;
+       // when the console crew leaves or dies, the other takes over
+        game::Ship s;
+        s.setSide(side);
+        s.init(bp, L);
+        const int a = s.addCrew(member(home), 2);
+        CCHECK(a >= 0 && s.crew(a).tileX == 4 && s.crew(a).tileY == 0);  // row-major: not the console
+        run(s, 3);
+        CCHECK(atConsole(s, a));
+        const int b = s.addCrew(member(home), 2);
+        run(s, 3);
+        CCHECK(atConsole(s, a));
+        CCHECK(atTile(s, b, 4, 0));
+        CCHECK(s.moveCrew(a, 0));  // console crew leaves
+        run(s, 4);
+        CCHECK(atConsole(s, b));
+        CCHECK(s.crew(a).room == 0);
+        CCHECK(s.moveCrew(a, 2));  // comes back: console is taken, gets another slot
+        run(s, 4);
+        CCHECK(atConsole(s, b));
+        CCHECK(s.crew(a).room == 2 && !s.crew(a).manning && !s.crew(a).moving);
+        s.crewMut(b).hp = 0;  // console crew dies
+        run(s, 3);
+        CCHECK(!s.crew(b).alive);
+        CCHECK(atConsole(s, a));
+    }
+    {  // repair first, then man the console
+        game::Ship s;
+        s.setSide(side);
+        s.init(bp, L);
+        const int a = s.addCrew(member(home), 2);
+        s.damageSystemInRoom(2, 1);
+        run(s, 0.5f);
+        CCHECK(s.crew(a).working && s.crew(a).tileX == 4 && s.crew(a).tileY == 0);
+        run(s, 15);
+        CCHECK(s.system(data::SYS_PILOT)->damage == 0);
+        CCHECK(atConsole(s, a));
+    }
+    {  // return to stations onto a non-console tile holds it; a room order lifts the hold
+        game::Ship s;
+        s.setSide(side);
+        s.init(bp, L);
+        const int a = s.addCrew(member(home), 2);
+        run(s, 3);
+        const int b = s.addCrew(member(home), 2);
+        run(s, 1);
+        s.crewMut(b).stationX = 4;  // saved station: where it stands
+        s.crewMut(b).stationY = 0;
+        s.crewMut(a).stationX = 5;
+        s.crewMut(a).stationY = 1;
+        s.returnToStations();
+        CCHECK(s.crew(b).holdTile);
+        CCHECK(s.moveCrew(a, 0));
+        run(s, 4);
+        CCHECK(atTile(s, b, 4, 0));
+        CCHECK(s.moveCrew(b, 2));
+        CCHECK(!s.crew(b).holdTile);
+        run(s, 3);
+        CCHECK(atConsole(s, b));
+    }
+    {  // intruders never man; mind-controlled crew man for their controller
+        game::Ship s;
+        s.setSide(side);
+        s.init(bp, L);
+        const int e = s.addCrew(member(other), 2);
+        run(s, 2);
+        CCHECK(!(s.crew(e).tileX == 5 && s.crew(e).tileY == 1) && !s.crew(e).manning);
+        s.removeCrew(e);
+        game::Crew m = member(home);  // an enemy turned to our side by mind control
+        m.mind = true;
+        m.mindOwner = other;
+        const int mi = s.addCrew(m, 2);
+        run(s, 3);
+        CCHECK(atConsole(s, mi));
+    }
+}
+
 }  // namespace
 
 void testCrewSlots() {
     slotsForSide(0);  // player ship: enemy boarders
     slotsForSide(1);  // enemy ship: player boarders
+    autoManForSide(0);
+    autoManForSide(1);
 }

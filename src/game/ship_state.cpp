@@ -440,6 +440,7 @@ bool Ship::moveCrew(int ci, int roomId) {
     if (!c.alive) return false;
     c.working = false;
     c.workX = c.workY = -1;
+    c.holdTile = false;
     if (!hostile(c)) c.stationRoom = roomId;
     if (c.room == roomId && !c.moving && c.tileX == c.destX && c.tileY == c.destY) return true;
     // Candidate slots: station slot first, then row-major.
@@ -552,6 +553,10 @@ void Ship::returnToStations() {
             int room = roomAt(c.stationX, c.stationY);
             if (room >= 0 && c.room != room) moveCrew(i, room);
         }
+    // Crew headed to their exact saved tile keep it (no auto-manning of a free console there).
+    for (Crew& c : crew_)
+        if (c.alive && !hostile(c) && !c.traits.drone)
+            c.holdTile = c.stationX >= 0 && c.destX == c.stationX && c.destY == c.stationY;
 }
 
 void Ship::saveStations() {
@@ -572,6 +577,26 @@ void Ship::updateManning(Crew& c) {
     if (c.tileX == tx && c.tileY == ty) {
         c.manning = true;
         c.facing = s->stationDir;
+    }
+}
+
+void Ship::autoMan(int ci) {
+    // Idle crew of the ship's current side (mind-controlled crew follow their controller) walk to a free
+    // console of a manned system in their room; one per console (tile reservation by destination).
+    // Observed in the original; trigger details UNVERIFIED (docs/mechanics/crew.md "Auto-manning").
+    Crew& c = crew_[size_t(ci)];
+    if (!c.alive || hostile(c) || c.traits.drone || c.moving || c.working || c.fighting || c.punching ||
+        c.manning || c.stun > 0 || c.holdTile)
+        return;
+    const data::Room* r = layout_.room(c.room);
+    if (!r || roomAt(c.tileX, c.tileY) != c.room) return;
+    for (const SystemState& s : systems_) {
+        if (s.room != c.room || s.stationSlot < 0) continue;
+        const int tx = r->x + s.stationSlot % r->w, ty = r->y + s.stationSlot / r->w;
+        if (c.tileX == tx && c.tileY == ty) return;
+        if (tileReserved(tx, ty, ci, c.owner)) continue;
+        moveCrewToTile(ci, tx, ty);
+        return;
     }
 }
 
@@ -1183,6 +1208,7 @@ void Ship::tickFights(float dt) {
         if (target < 0) continue;
         Crew& t = crew_[size_t(target)];
         c.fighting = true;
+        c.holdTile = false;
         c.fightUid = t.uid;
         c.working = false;
         c.manning = false;
@@ -1576,6 +1602,7 @@ void Ship::tickJobs(float dt) {
                 else updateManning(c);
             } else if (!c.moving && !c.manning) {
                 updateManning(c);  // e.g. after a fight ended
+                autoMan(int(&c - crew_.data()));
             }
             continue;
         }
@@ -1583,6 +1610,7 @@ void Ship::tickJobs(float dt) {
             c.workX = jx;
             c.workY = jy;
             c.working = true;
+            c.holdTile = false;
             if (c.tileX != jx || c.tileY != jy) walkTo(c, jx, jy);
             continue;
         }
