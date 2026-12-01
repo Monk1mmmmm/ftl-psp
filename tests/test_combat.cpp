@@ -252,6 +252,34 @@ void testCombat() {
         CCHECK(f.b.hull() == 20 - 2);  // two rooms x (2-1), shields fixed at first contact
         CCHECK(f.b.system(data::SYS_SHIELDS)->damage == 1);  // beams damage systems, don't pop layers
     }
+    {  // aimed beam: rooms crossed by a segment, and a fired segment hits exactly those rooms
+        static data::WeaponBlueprint beam = weapon(data::WeaponType::Beam, 2, 4);
+        beam.length = 120;
+        Fight f;
+        f.init(0);
+        float x0, y0, x1, y1, cx, cy;
+        CCHECK(f.b.roomCenterPx(0, x0, y0) && f.b.roomCenterPx(1, cx, cy));
+        game::Ship::beamEnd(x0, y0, cx, cy, 120.0f, x1, y1);  // toward room 1, 120 px long
+        CCHECK(fabsf(sqrtf((x1 - x0) * (x1 - x0) + (y1 - y0) * (y1 - y0)) - 120.0f) < 0.01f);
+        int rooms[16];
+        int n = f.b.beamRooms(x0, y0, x1, y1, rooms, 16);
+        CCHECK(n >= 2 && rooms[0] == 0 && rooms[1] == 1);  // in order along the beam
+        for (int i = 0; i < n; ++i)
+            for (int j = i + 1; j < n; ++j) CCHECK(rooms[i] != rooms[j]);
+        CCHECK(f.b.beamRooms(x0, y0, x0, y0, rooms, 16) == 1 && rooms[0] == 0);  // zero length: its room
+        CCHECK(f.b.beamRooms(-500, -500, -400, -500, rooms, 16) == 0);           // off the ship
+        float ex, ey;
+        game::Ship::beamEnd(5, 5, 5, 5, 30.0f, ex, ey);  // coincident: still a beam of full length
+        CCHECK(fabsf(ex - 35.0f) < 0.01f && fabsf(ey - 5.0f) < 0.01f);
+        f.run(3);
+        f.addWeapon(f.a, &beam);
+        f.a.setBeamTarget(0, x0, y0, x1, y1, 0);
+        CCHECK(f.a.weapons()[0].beam.set && f.a.weapons()[0].targetRoom == 0);
+        f.run(7);
+        CCHECK(f.b.hull() == 20 - 2 * n);  // 2 damage per crossed room, nothing else
+        f.a.setWeaponTarget(0, 1);          // a plain room target drops the segment
+        CCHECK(!f.a.weapons()[0].beam.set);
+    }
     {  // flak: several pieces per shot, each blocked separately
         static data::WeaponBlueprint flak = weapon(data::WeaponType::Burst, 1, 4);
         flak.burstProjectiles = 3;

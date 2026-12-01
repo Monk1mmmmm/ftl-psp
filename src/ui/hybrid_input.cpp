@@ -296,7 +296,9 @@ void HybridInput::update(const plat::InputState& in, const TargetSet& targets, C
     // ---- Base layer ----
     if (in.pressed & BTN_START) out.push(Cmd::TogglePause);
     if (in.pressed & BTN_CROSS) {
-        if (!h) out.push(Cmd::Deselect);
+        if (beamAim_ && targeting_ && !ownFocus_ && !(h && h->kind == TargetKind::EnemyRoom))
+            out.push(Cmd::TargetRoom, -1);
+        else if (!h) out.push(Cmd::Deselect);
         else if (h->kind == TargetKind::Crew) out.push(Cmd::SelectCrew, h->id, 2);  // direct index
         else if (h->kind == TargetKind::Room) out.push(Cmd::RoomAction, h->id);  // move selected crew, else select crew in room
         else if (h->kind == TargetKind::Door) out.push(Cmd::ToggleDoor, h->id);

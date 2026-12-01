@@ -160,6 +160,7 @@ void Battle::fireReady(int s) {
         w.early = false;
         w.volleyRoom = w.targetRoom;
         w.volleyRoom2 = w.targetRoom2;
+        w.volleyBeam = w.beam;
         w.volleyOwn = w.targetOwn;
         stats_[s].volley(i);
         // Firing a non-beam weapon while cloaked takes 20 % of the full cloak time off it
@@ -170,6 +171,7 @@ void Battle::fireReady(int s) {
         w.volleyBoost = w.bp->boostDamage * w.boost;
         if (w.bp->boostCount > 0 && w.boost < w.bp->boostCount) ++w.boost;
         if (!ai_[s] && !sh->autofire()) w.targetRoom = w.targetRoom2 = -1;  // manual: one volley per target
+        if (!ai_[s] && !sh->autofire()) w.beam.set = false;
     }
     // Artillery fires by itself when charged, at a room of its own choosing (can't be aimed).
     for (WeaponState& a : sh->artilleryMut()) {
@@ -185,7 +187,8 @@ void Battle::fireReady(int s) {
     }
 }
 
-void Battle::spawnShot(int s, const data::WeaponBlueprint* bp, int room, int room2, int weaponSlot, int droneSlot) {
+void Battle::spawnShot(int s, const data::WeaponBlueprint* bp, int room, int room2, int weaponSlot, int droneSlot,
+                       const BeamLine* line) {
     Ship* target = side(1 - s);
     Projectile p;
     p.bp = bp;
@@ -200,6 +203,14 @@ void Battle::spawnShot(int s, const data::WeaponBlueprint* bp, int room, int roo
     }
     if (bp->kind == data::WeaponType::Beam) {
         p.kind = ProjKind::Beam;
+        if (line && line->set) {  // aimed segment: exactly where the player drew it
+            p.tx = line->x0;
+            p.ty = line->y0;
+            p.bx1 = line->x1;
+            p.by1 = line->y1;
+            proj_.push_back(p);
+            return;
+        }
         float ex, ey;
         if (room2 < 0 || room2 == room || !target->roomCenterPx(room2, ex, ey)) {
             float a = float(rng_.below(628)) / 100.0f;
@@ -305,7 +316,7 @@ void Battle::spawnVolleyShots(int s, float dt) {
             continue;
         }
         const size_t n0 = proj_.size();
-        spawnShot(s, w.bp, w.volleyRoom, w.volleyRoom2, i, -1);
+        spawnShot(s, w.bp, w.volleyRoom, w.volleyRoom2, i, -1, &w.volleyBeam);
         for (size_t k = n0; k < proj_.size(); ++k) proj_[k].boost = w.volleyBoost;
     }
     Ship* sh = side(s);
@@ -961,6 +972,7 @@ void Battle::ai(int s, float dt) {
         if (w.targetRoom < 0 || sysGone) {
             w.targetRoom = pickTarget(s, w.bp);
             w.targetRoom2 = w.bp->kind == data::WeaponType::Beam ? other->randomRoom() : -1;
+            w.beam.set = false;
         }
     }
     // Hacking (wiki "Hacking": the enemy picks a system completely at random for each drone it

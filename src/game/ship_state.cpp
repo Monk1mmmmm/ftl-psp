@@ -278,6 +278,35 @@ bool Ship::roomCenterPx(int roomId, float& gx, float& gy) const {
     return true;
 }
 
+void Ship::beamEnd(float x0, float y0, float tx, float ty, float length, float& x1, float& y1) {
+    float dx = tx - x0, dy = ty - y0;
+    const float len = sqrtf(dx * dx + dy * dy);
+    if (len < 0.001f) {
+        dx = 1;
+        dy = 0;
+    } else {
+        dx /= len;
+        dy /= len;
+    }
+    x1 = x0 + dx * length;
+    y1 = y0 + dy * length;
+}
+
+int Ship::beamRooms(float x0, float y0, float x1, float y1, int* out, int max) const {
+    const float dx = x1 - x0, dy = y1 - y0, len = sqrtf(dx * dx + dy * dy);
+    const int steps = int(len / 2.0f) + 1;
+    int n = 0;
+    for (int k = 0; k <= steps && n < max; ++k) {
+        const float f = float(k) / float(steps);
+        const int room = roomAtPoint(x0 + dx * f, y0 + dy * f);
+        if (room < 0) continue;
+        bool seen = false;
+        for (int i = 0; i < n; ++i) seen |= out[i] == room;
+        if (!seen) out[n++] = room;
+    }
+    return n;
+}
+
 int Ship::doorBetween(int ax, int ay, int bx, int by) const {
     for (int i = 0; i < layout_.doorCount; ++i) {
         const data::Door& d = layout_.doors[i];
@@ -1904,6 +1933,7 @@ void Ship::resetForCombat() {
         w.boost = 0;
         w.chargedLevels = 0;
         w.targetRoom = w.targetRoom2 = -1;
+        w.beam.set = false;
     }
     for (WeaponState& a : artillery_) {
         a.charge = 0;

@@ -193,6 +193,7 @@ struct ShipViewer {
     Aim aim = Aim::None;
     int targeting = -1;  // weapon slot being aimed
     int aimRoom1 = -1;   // beam start room
+    float beamX0 = 0, beamY0 = 0;  // beam start, enemy grid px (exact cursor point)
     game::ShipView enemyView;
     game::Ship enemy;
     data::ShipBlueprint enemyBp;  // generated instance (ShipView keeps a pointer to it)
@@ -1215,6 +1216,10 @@ struct ShipViewer {
                 for (int i = 0; i < sim.crewCount(); ++i) ship.setSelected(i, orderable(i));
                 break;
             case ui::Cmd::Deselect:
+                if (aim == Aim::Beam2) {  // back from the direction pick to the start pick
+                    aim = Aim::Weapon;
+                    break;
+                }
                 ship.clearSelection();
                 targeting = -1;
                 aim = Aim::None;
@@ -1256,14 +1261,23 @@ struct ShipViewer {
                         }
                         if (targeting >= 0 && sim.weapons()[size_t(targeting)].bp->kind == data::WeaponType::Beam) {
                             aimRoom1 = c.a;
+                            if (!cursorOnEnemy(beamX0, beamY0) || enemy.roomAtPoint(beamX0, beamY0) != c.a)
+                                enemy.roomCenterPx(c.a, beamX0, beamY0);  // cursor not exactly in the room: its centre
                             aim = Aim::Beam2;
-                            say("Beam: pick the room to sweep toward");
+                            say("Beam: aim the direction, X to confirm");
                             return;
                         }
                         sim.setWeaponTarget(targeting, c.a);
                         warnAmmo(targeting);
                         break;
-                    case Aim::Beam2: sim.setWeaponTarget(targeting, aimRoom1, c.a); break;
+                    case Aim::Beam2: {
+                        float cx, cy, ex, ey;
+                        cursorOnEnemy(cx, cy);
+                        const data::WeaponBlueprint* bw = sim.weapons()[size_t(targeting)].bp;
+                        game::Ship::beamEnd(beamX0, beamY0, cx, cy, float(bw->length > 0 ? bw->length : 45), ex, ey);
+                        sim.setBeamTarget(targeting, beamX0, beamY0, ex, ey, aimRoom1);
+                        break;
+                    }
                     case Aim::Hack:
                         say(battle.launchHack(0, c.a) ? "Hacking drone launched" : "Can't hack that (needs a system room + drone part)");
                         break;
@@ -1585,6 +1599,7 @@ struct ShipViewer {
         const bool ownAim = aim == Aim::Weapon && targeting >= 0 && targeting < int(sim.weapons().size()) &&
                             sim.weapons()[size_t(targeting)].bp->support();
         input.setTargeting(aim != Aim::None && !ownAim);
+        input.setBeamAim(aim == Aim::Beam2);
         computeView();
         targets.clear();
         if (ok) {
@@ -2157,8 +2172,13 @@ struct ShipViewer {
             return;
         }
         switch (aim) {
-            case Aim::Weapon: snprintf(out, n, "{X} Fire at room  {DPAD} Enemy rooms  {O} Cancel  {R}+same key: power off"); return;
-            case Aim::Beam2: snprintf(out, n, "{X} Beam sweeps toward this room  {DPAD} Enemy rooms  {O} Cancel"); return;
+            case Aim::Weapon:
+                if (targeting >= 0 && sim.weapons()[size_t(targeting)].bp->kind == data::WeaponType::Beam) {
+                    snprintf(out, n, "{X} Set beam start (any point in a room)  {DPAD} Enemy rooms  {O} Cancel");
+                    return;
+                }
+                snprintf(out, n, "{X} Fire at room  {DPAD} Enemy rooms  {O} Cancel  {R}+same key: power off"); return;
+            case Aim::Beam2: snprintf(out, n, "{X} Fire beam along this line  {NUB} Aim direction  {O} Back"); return;
             case Aim::Hack: snprintf(out, n, "{X} Launch hacking drone at system  {O} Cancel"); return;
             case Aim::Teleport: snprintf(out, n, "{X} Teleport crew to room  {O} Cancel"); return;
             case Aim::Mind: snprintf(out, n, "{X} Mind control a crewman in this room (either ship)  {O} Cancel"); return;
@@ -2941,12 +2961,75 @@ struct ShipViewer {
         batch.flush();
     }
 
+    // Cursor (screen) -> enemy ship grid px; false if the cursor is outside the enemy panel.
+    bool cursorOnEnemy(float& gx, float& gy) const {
+        const float cx = input.cursorX(), cy = input.cursorY();
+        gx = enemyView.worldToGridX((cx - eview.ox) / eview.scale);
+        gy = enemyView.worldToGridY((cy - eview.oy) / eview.scale);
+        return kEnemyRc.has(cx, cy);
+    }
+
+    // Outline of enemy room `id` in screen px.
+    void outlineEnemyRoom(int id, uint32_t col, int thick) {
+        const data::Room* r = enemyView.layout().room(id);
+        if (!r) return;
+        const int x0 = int(eview.sx(enemyView.gridToWorldX(float(r->x * data::kTile))) + 0.5f);
+        const int y0 = int(eview.sy(enemyView.gridToWorldY(float(r->y * data::kTile))) + 0.5f);
+        const int x1 = int(eview.sx(enemyView.gridToWorldX(float((r->x + r->w) * data::kTile))) + 0.5f);
+        const int y1 = int(eview.sy(enemyView.gridToWorldY(float((r->y + r->h) * data::kTile))) + 0.5f);
+        batch.rect(x0, y0, x1 - x0, thick, col);
+        batch.rect(x0, y1 - thick, x1 - x0, thick, col);
+        batch.rect(x0, y0, thick, y1 - y0, col);
+        batch.rect(x1 - thick, y0, thick, y1 - y0, col);
+    }
+
+    // A beam segment (enemy grid px) over the enemy ship: rooms it crosses outlined, line, start dot.
+    // strong = the preview while aiming; else the faint plan kept while the weapon charges.
+    void drawBeamPlan(float x0, float y0, float x1, float y1, bool strong) {
+        int rooms[16];
+        const int n = enemy.beamRooms(x0, y0, x1, y1, rooms, 16);
+        const uint32_t col = strong ? rgba(255, 225, 40) : rgba(255, 225, 40, 110);
+        for (int i = 0; i < n; ++i) outlineEnemyRoom(rooms[i], col, strong ? 2 : 1);
+        const float sx = eview.sx(enemyView.gridToWorldX(x0)), sy = eview.sy(enemyView.gridToWorldY(y0));
+        float ex = eview.sx(enemyView.gridToWorldX(x1)), ey = eview.sy(enemyView.gridToWorldY(y1));
+        float dx = ex - sx, dy = ey - sy;
+        const float len = sqrtf(dx * dx + dy * dy);
+        if (len > 0.5f) {  // keep the line inside the enemy panel
+            const float L = fminf(len, kEnemyRc.exitDist(sx, sy, dx / len, dy / len));
+            ex = sx + dx / len * L;
+            ey = sy + dy / len * L;
+        } else {
+            ex = sx;
+            ey = sy;
+        }
+        drawLine(sx, sy, ex, ey, col, strong ? 2 : 1);
+        batch.rect(int(sx) - 2, int(sy) - 2, 5, 5, strong ? rgba(255, 245, 160) : rgba(255, 225, 40, 150));
+        batch.flush();
+    }
+
+    void drawBeamAim() {
+        if (!enemyOk) return;
+        if (aim == Aim::Beam2 && targeting >= 0 && targeting < int(sim.weapons().size())) {
+            float cx, cy, ex, ey;
+            cursorOnEnemy(cx, cy);
+            const data::WeaponBlueprint* bw = sim.weapons()[size_t(targeting)].bp;
+            game::Ship::beamEnd(beamX0, beamY0, cx, cy, float(bw->length > 0 ? bw->length : 45), ex, ey);
+            drawBeamPlan(beamX0, beamY0, ex, ey, true);
+        }
+        for (int i = 0; i < int(sim.weapons().size()); ++i) {  // ordered beams stay planned while charging
+            const game::WeaponState& w = sim.weapons()[size_t(i)];
+            if (w.beam.set && w.targetRoom >= 0 && w.powered && !(aim == Aim::Beam2 && targeting == i))
+                drawBeamPlan(w.beam.x0, w.beam.y0, w.beam.x1, w.beam.y1, false);
+        }
+    }
+
     // Marks each weapon's target room on the enemy ship (numbered by slot).
     void drawTargetMarkers() {
         if (!enemyOk) return;
         const auto& ws = sim.weapons();
         for (int i = 0; i < int(ws.size()); ++i) {
             float wx, wy;
+            if (ws[size_t(i)].beam.set) continue;  // beams: drawBeamAim shows the planned segment
             const bool own = ws[size_t(i)].targetOwn;  // heal / repair bomb on our ship
             if (ws[size_t(i)].targetRoom < 0) continue;
             if (own ? !ship.roomCenter(ws[size_t(i)].targetRoom, wx, wy)
@@ -3205,6 +3288,7 @@ struct ShipViewer {
         if (ok) {
             ship.draw(view, batch, sim);
             drawTargetMarkers();
+            drawBeamAim();
             if (battle.active()) {
                 drawSpaceDrones();
                 drawProjectiles();

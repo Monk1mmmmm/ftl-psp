@@ -155,7 +155,8 @@ private:
     void pushEvent(Event::Kind k, int side, int room, float gx, float gy, const data::WeaponBlueprint* bp);
     void fireReady(int side);
     void spawnVolleyShots(int side, float dt);
-    void spawnShot(int side, const data::WeaponBlueprint* bp, int room, int room2, int weaponSlot, int droneSlot);
+    void spawnShot(int side, const data::WeaponBlueprint* bp, int room, int room2, int weaponSlot, int droneSlot,
+                   const BeamLine* line = nullptr);
     void resolve(Projectile& p);
     void setApproach(Projectile& p);         // entry direction + shield crossing (no rng_ use)
     bool shieldStops(const Projectile& p) const;

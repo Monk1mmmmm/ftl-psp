@@ -129,8 +129,16 @@ struct RoomState {
     float lockdown = 0;  // s left sealed by crystal (lockdown bomb / Crystal power)
 };
 
+// A beam aimed along an exact segment on the target ship (target grid px). set = false: the beam
+// uses targetRoom / targetRoom2 (AI, tests).
+struct BeamLine {
+    bool set = false;
+    float x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+};
+
 struct WeaponState {
     const data::WeaponBlueprint* bp = nullptr;
+    BeamLine beam, volleyBeam;  // beams: aimed segment (targetRoom = room of its start)
     bool powered = false;
     float charge = 0;       // seconds charged toward cooldown()
     int targetRoom = -1;    // room id on the opposing ship
@@ -205,11 +213,21 @@ public:
             w.targetRoom = roomId;
             w.targetRoom2 = room2;
             w.targetOwn = own;
+            w.beam.set = false;
             // Charge weapons fire the stored volleys if aimed while partly charged, else wait for
             // a full charge (UNVERIFIED, docs/mechanics/combat.md).
             w.early = roomId >= 0 && w.bp && w.bp->chargeLevels > 1 && w.chargedLevels > 0;
         }
     }
+    // Beam weapon: sweep the segment (x0,y0)-(x1,y1) in enemy grid px. The start must be inside a room.
+    void setBeamTarget(int i, float x0, float y0, float x1, float y1, int startRoom) {
+        setWeaponTarget(i, startRoom);
+        if (i >= 0 && i < int(weapons_.size())) weapons_[i].beam = BeamLine{true, x0, y0, x1, y1};
+    }
+    // End point of a beam of `length` px from (x0,y0) toward (tx,ty) (direction kept if the two coincide).
+    static void beamEnd(float x0, float y0, float tx, float ty, float length, float& x1, float& y1);
+    // Room ids the segment crosses, in order along it (at most `max`); returns the count.
+    int beamRooms(float x0, float y0, float x1, float y1, int* out, int max) const;
     void setAutofire(bool on) { autofire_ = on; }
     bool autofire() const { return autofire_; }
     std::vector<WeaponState>& weaponsMut() { return weapons_; }
