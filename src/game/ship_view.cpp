@@ -396,19 +396,19 @@ void ShipView::drawTex(const gfx::Texture* t, const View& v, float wx, float wy,
 
 // Hull: the converter stores it at ~0.375 (or 0.75 when zoomed, drawn 2x). Draw it 1:1 on whole pixels
 // with nearest filtering when the view scale matches, instead of a fractional bilinear stretch (blur).
-void ShipView::drawHull(const View& v, float wx, float wy) const {
+void ShipView::drawHull(const View& v, float wx, float wy, uint32_t tint) const {
     const gfx::Texture* t = hull_;
     if (!t) return;
     const float want = t->origW * v.scale, have = float(t->w);
     const float px = floorf(v.sx(wx) + 0.5f), py = floorf(v.sy(wy) + 0.5f);
     if (fabsf(want - have) <= 1.0f) {
-        plat::Sprite s{px, py, float(t->w), float(t->h), 0, 0, float(t->w), float(t->h), 0xFFFFFFFF};
+        plat::Sprite s{px, py, float(t->w), float(t->h), 0, 0, float(t->w), float(t->h), tint};
         plat::drawSprites(t->handle, &s, 1, false);
     } else if (fabsf(want - 2.0f * have) <= 2.0f) {
-        plat::Sprite s{px, py, 2.0f * t->w, 2.0f * t->h, 0, 0, float(t->w), float(t->h), 0xFFFFFFFF};
+        plat::Sprite s{px, py, 2.0f * t->w, 2.0f * t->h, 0, 0, float(t->w), float(t->h), tint};
         plat::drawSprites(t->handle, &s, 1, true);
     } else {
-        drawTex(t, v, wx, wy);
+        drawTex(t, v, wx, wy, tint);
     }
 }
 
@@ -707,6 +707,10 @@ void ShipView::draw(const View& v, gfx::QuadBatch& qb, const Ship& ship) const {
                        float(shields_->h), tint};
         plat::drawSprites(shields_->handle, &s, 1, true);
     }
+    // Cloaked: a translucent blue veil in the hull's shape over the whole ship, so it reads as
+    // "phased out" (the original fades the ship; our look is an approximation). This is also the
+    // cue for "the other side's weapons are paused" (wiki "Cloaking").
+    if (ship.cloaked() && !ship.destroyed()) drawHull(v, gx + layout_.imgX, gy + layout_.imgY, rgba(90, 150, 230, 120));
 }
 
 }  // namespace game

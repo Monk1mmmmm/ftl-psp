@@ -543,6 +543,7 @@ struct ShipViewer {
     // Beacon hazard without a fight (wiki "Environmental Hazards"): it lasts while you stay at the
     // beacon, enemy or not, so it carries on after the fight and at beacons without a ship. Stops on the jump.
     int hazardJump = -1;
+    bool enemyWasCloaked = false;  // edge for the "weapons paused" toast
     void syncHazard() {
         const std::string& env = runMode ? run.environment() : std::string();
         const bool want = runMode && !enemyOk && !battle.active() && !run.fighting() && !env.empty() && env != "nebula" &&
@@ -1634,6 +1635,11 @@ struct ShipViewer {
             if (godMode) sim.repairHull(100);
             game::Battle::Result before = battle.result();
             if (enemyOk) battle.tick(1.0f / 60.0f);
+            {  // The enemy cloaks (at once at the fight start, wiki "Cloaking"): say why our weapons stop.
+                const bool cl = enemyOk && enemy.cloaked() && battle.active();
+                if (cl && !enemyWasCloaked) say("Enemy cloaked: your weapons pause charging", 3.0f);
+                enemyWasCloaked = cl;
+            }
             syncHazard();
             battle.tickHazard(1.0f / 60.0f);
             metaTick(1.0f / 60.0f);  // reads this frame's battle events
@@ -2943,9 +2949,11 @@ struct ShipViewer {
                 for (int b = 0; b < wsi.bp->chargeLevels; ++b)
                     batch.rect(x + w - 6 - b * 5, y0 + h - 9, 4, 3, b < wsi.chargedLevels ? rgba(90, 230, 90) : rgba(60, 60, 66));
             const bool dry = noAmmo(i);  // out of missiles: red, never "ready" green
+            // Paused by the enemy's cloak (wiki "Cloaking"): cloak blue instead of charging yellow.
+            const bool paused = enemyOk && sim.chargePaused();
             uint32_t barCol = !wsi.powered ? rgba(70, 70, 75) : dry ? rgba(240, 60, 50)
-                              : wsi.charged() ? rgba(90, 230, 90) : rgba(240, 200, 60);
-            batch.rect(x + 2, y0 + h - 5, w - 4, 3, rgba(0, 0, 0, 200));
+                              : wsi.charged() ? rgba(90, 230, 90) : paused ? rgba(120, 180, 255) : rgba(240, 200, 60);
+            batch.rect(x + 2, y0 + h - 5, w - 4, 3, paused && wsi.powered ? rgba(40, 70, 120, 230) : rgba(0, 0, 0, 200));
             batch.rect(x + 2, y0 + h - 5, int((w - 4) * f), 3, barCol);
             for (int p = 0; p < wsi.bp->power; ++p)
                 batch.rect(x + w - 6 - p * 5, y0 + 3, 4, 4, wsi.powered ? rgba(110, 230, 90) : rgba(60, 60, 66));

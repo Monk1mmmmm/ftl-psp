@@ -127,6 +127,33 @@ void testCombat() {
         f.run(5);  // weapon charges, AI cloaks before the volley lands
         CCHECK(f.b.cloaked());
     }
+    {  // fight start: powered weapons start empty and charge from the first tick; an enemy cloak
+       // (used at once at the fight start, wiki "Cloaking") is the only thing that holds them
+        static data::WeaponBlueprint laser = weapon(data::WeaponType::Laser, 1, 10);
+        for (int cloak = 0; cloak < 2; ++cloak) {
+            Fight f;
+            f.cloakB = cloak != 0;
+            f.init(0);
+            f.addWeapon(f.a, &laser);
+            f.run(3);  // charged before the fight (e.g. at the previous beacon)
+            CCHECK(f.a.weapons()[0].charge > 2.5f);
+            f.a.resetForCombat();  // no carry-over: the Pre-Igniter is what keeps weapons charged
+            f.b.resetForCombat();
+            f.battle.start(&f.a, &f.b, 7);
+            f.battle.setAi(0, false);
+            f.battle.setAi(1, true);
+            CCHECK(f.a.weapons()[0].powered && f.a.weapons()[0].charge == 0);
+            f.run(2.0f / 60);  // the AI cloaks in the first Battle::tick, the pause applies from the next
+            CCHECK(f.a.chargePaused() == (cloak != 0));
+            f.run(1);
+            const float c1 = f.a.weapons()[0].charge;
+            if (!cloak) CCHECK(c1 > 0.9f && c1 < 1.25f);  // charging from t=0 (manned bonus at most)
+            else CCHECK(c1 < 0.05f && f.b.cloaked());   // level-1 cloak: 5 s
+            f.run(5);
+            CCHECK(!f.b.cloaked() && !f.a.chargePaused());
+            if (cloak) CCHECK(f.a.weapons()[0].charge > 0.5f);  // resumes once the cloak ends
+        }
+    }
     {  // shields absorb a laser and recharge; missiles bypass shields
         static data::WeaponBlueprint laser = weapon(data::WeaponType::Laser, 1, 4);
         static data::WeaponBlueprint missile = weapon(data::WeaponType::Missile, 2, 6);

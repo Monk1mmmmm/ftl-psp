@@ -110,7 +110,7 @@ private:
 
     float gridX() const { return float(layout_.xOffset * data::kTile); }
     float gridY() const { return float(layout_.yOffset * data::kTile); }
-    void drawHull(const View& v, float wx, float wy) const;
+    void drawHull(const View& v, float wx, float wy, uint32_t tint = 0xFFFFFFFF) const;
     void drawTex(const gfx::Texture* t, const View& v, float wx, float wy, uint32_t tint = 0xFFFFFFFF) const;
 
     const data::ShipBlueprint* bp_ = nullptr;
