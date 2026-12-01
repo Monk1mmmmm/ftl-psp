@@ -358,6 +358,7 @@ public:
     int side() const { return side_; }
     // Set by the battle each tick: opponent is cloaked -> our weapons don't charge.
     void setChargePaused(bool p) { chargePaused_ = p; }
+    bool chargePaused() const { return chargePaused_; }  // the other side is cloaked (Battle::tick)
     bool automated() const { return automated_; }  // crewless AI ship: pilot/stations count as manned
     void setAutomated(bool on) { automated_ = on; }
     // Flagship: losing all crew doesn't end the fight; the ship turns automated (Battle).

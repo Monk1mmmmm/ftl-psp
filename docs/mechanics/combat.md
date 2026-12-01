@@ -142,6 +142,24 @@ crew `amount` + up to sector/2 extra (≤ `max`). Real FTL scaling also depends 
   beat (a charged, aimed weapon fires in the same tick, so the old beat check usually missed it).
 - Per fight the enemy randomly either fires freely while cloaked or holds fire (wiki); fixed for the fight.
 - Firing while cloaked shortens it (existing rule).
+- So against a cloak-equipped enemy the player's powered weapons sit at 0 for the first 5/10/15 s
+  (cloak level 1/2/3) of the fight. That is the original rule ("Weapons and artillery systems stop
+  charging and cannot target a cloaked ship"), not a bug; a PSP player read it as "weapons don't start
+  loading for a few seconds" because nothing showed the cloak. Cues (our look, the original fades the
+  ship): a cloaked ship gets a translucent blue veil in its hull's shape (`ShipView::draw`), the
+  player's weapon bars turn cloak blue while paused, and a toast "Enemy cloaked: your weapons pause
+  charging" shows when the enemy cloaks. Test: `tests/test_combat.cpp` "fight start".
+
+### Weapon charge at fight start
+
+- `Ship::resetForCombat` zeroes every weapon's charge; powered weapons then charge from the first tick
+  of the fight (no warm-up, no dependence on a target). The sim is paused while the event dialog is
+  open, so nothing charges before the fight starts. Weapons do not keep their charge across the jump:
+  the Weapon Pre-Igniter ("Weapons are made immediately available after an FTL jump", wiki
+  "Augmentations") would be pointless otherwise. Whether the original zeroes at the jump or at the
+  fight start makes no difference in practice (UNVERIFIED).
+- The enemy-cloak pause is applied one tick late (Battle::tick sets it before the AI cloaks): one
+  1/60 s tick of charge, negligible.
 - A Hacking system needs a drone part: generated ships with hacking get >= 2, bosses (not generated) get 2
   at battle start (UNVERIFIED count). Battle start logs `enemy specials (id:power/level)`.
 
