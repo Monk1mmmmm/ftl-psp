@@ -762,4 +762,12 @@ void testRunFixes() {
     run3.openSectorSelect();
     run3.pickSector(0);
     FCHECK(run3.sector == 2 && quests(run3) == 1);
+    // The carried quest sits on a free beacon ahead of the ship: not overtaken, visited, exit,
+    // store, nebula or the start (FTL wiki "Beacons"; docs/mechanics/events.md).
+    for (int i = 0; i < int(run3.beacons().size()); ++i) {
+        const game::Beacon& b = run3.beacons()[size_t(i)];
+        if (!b.quest) continue;
+        FCHECK(!run3.overtaken(i) && !b.visited && !b.exit && !b.store && !b.nebula && i != run3.current());
+        FCHECK(b.x > run3.beacons()[size_t(run3.current())].x);
+    }
 }

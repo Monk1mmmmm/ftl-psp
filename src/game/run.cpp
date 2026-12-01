@@ -533,9 +533,15 @@ void Run::genSector(const std::string& name) {
 
 int Run::questBeacon() {
     std::vector<int> free;
+    // FTL wiki "Beacons": the quest overwrites an ordinary beacon ahead (right) of the ship, never a
+    // store / exit / quest, never in a nebula area. Never one the Rebels hold or have overtaken
+    // (fleet arc or captured), nor a visited / Federation base beacon (UNVERIFIED, see events.md).
+    const float minX = cur_ >= 0 ? beacons_[size_t(cur_)].x : -1.0f;
     for (int i = 0; i < int(beacons_.size()); ++i) {
         const Beacon& b = beacons_[size_t(i)];
-        if (!b.visited && !b.exit && !b.store && !b.quest && !b.base) free.push_back(i);
+        if (i == cur_ || b.visited || b.exit || b.store || b.quest || b.base || b.nebula) continue;
+        if (overtaken(i) || b.x <= minX) continue;
+        free.push_back(i);
     }
     return free.empty() ? -1 : free[rng_.below(uint32_t(free.size()))];
 }
