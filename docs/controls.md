@@ -39,8 +39,9 @@ back to the enemy rooms. Heal / repair bombs always stay on your own ship.
 |---|---|
 | R + ✕ ○ □ △ | Weapon 1–4: unpowered → power + aim; aiming → power off; powered → aim. ✕ on an enemy room sets the target. Beams: ✕ start room, then ✕ the room to sweep toward. No enemy ship: powered ↔ unpowered (a toast says which). No missiles: "NO MISSILES" warning, weapon slot name and bar red |
 | R + ↑ → ↓ | Drone 1–3 power on/off (first deploy costs a drone part) |
-Holding R shows a drone panel above the weapon slots (key, short name, power pips; red "NO DRONES" when out of drone parts). Nothing drone-related is drawn otherwise.
 | R + ← | Autofire toggle (off: a target is used for one volley) |
+
+Holding R shows a drone panel above the weapon slots (key, short name, power pips; red "NO DRONES" when out of drone parts). Nothing drone-related is drawn otherwise.
 | R + Start | Ship screen: upgrades, equipment, cargo, crew (in a run, on the map or in a fight; the game is paused) |
 
 ## L + R held — ship actions
