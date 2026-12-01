@@ -15,6 +15,22 @@ Implementation: `src/game/ship_state.cpp`.
   sensors / doors; no crew skills.
 - Initial crew placement: pilot, engines, weapons, shields stations, then one per other room. Placeholder.
 
+## Auto-manning
+
+`Ship::autoMan` (called from `Ship::tickJobs` for idle crew), `Crew::holdTile`.
+
+| Rule | Value / behaviour | Source |
+|---|---|---|
+| Who | own-side crew (mind-controlled crew count for their controller), not drones, standing idle: not walking, working (fire / breach / repair), fighting, punching, stunned or already manning | observed in the original (user report); exact trigger UNVERIFIED |
+| What | walks to the free console tile of a manned system in its room (pilot, engines, weapons, shields, sensors, doors; slot and direction from the layout data) | observed |
+| One per console | the console tile is reserved by the first crewman heading there (same per-side reservation as other slots) | |
+| Take over | when the console crewman leaves (any order) or dies, the next idle crewman in the room walks over | observed |
+| Priorities | hazards / repairs in the room come first; manning follows when the job is done | our order, UNVERIFIED |
+| Intruders | never man consoles | observed |
+| Return to stations | crew sent to their saved tile keep it even if the console is free (`holdTile`), until their next order, job or fight | our choice so saved stations stay as saved; UNVERIFIED |
+
+Both ships use the same code. Tests: `tests/test_crew.cpp` (`autoManForSide`).
+
 ## Room slots and melee
 
 `Ship::tileReserved` (per side), `Ship::tickFights`, `Ship::crewDrawX`; render in `ShipView::draw`.

@@ -55,6 +55,9 @@ struct Crew {
     bool fighting = false; // melee with a hostile in the same room (plays <race>_shoot_<dir>)
     int fightUid = 0;      // uid of the crewman being fought (render: crewLaser bolt), 0 none
     bool punching = false; // breaking a door / sabotaging a system (plays <race>_punch_up/down)
+    // Sent to its saved station by "return to stations": stays on that tile even if the room's console
+    // is free (no auto-manning) until it gets another order, a job or a fight.
+    bool holdTile = false;
     int workX = -1, workY = -1;  // tile of the current job
     float x = 0, y = 0;  // grid px, tile center when standing
     int room = -1;
@@ -413,6 +416,7 @@ private:
     bool tileReserved(int tx, int ty, int exceptCrew, int owner) const;  // owner's slots only
     int doorBetween(int ax, int ay, int bx, int by) const;  // door index or -1
     void updateManning(Crew& c);
+    void autoMan(int ci);  // idle own crew walk to their room's free console (docs/mechanics/crew.md)
     void tickOxygen(float dt);
     void tickFire(float dt);
     void tickCrewHazards(float dt);
