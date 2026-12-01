@@ -2548,24 +2548,31 @@ struct ShipViewer {
     void drawDroneBar() {
         const auto& ds = sim.drones();
         if (ds.empty() || !small || !icons) return;
+        if (!(in.held & plat::BTN_R)) return;  // drone panel only while R is held
         static const char* kKeys[3] = {"{UP}", "{RIGHT}", "{DOWN}"};
-        int y = 100;  // below the activated systems / clone queue lines
+        // Same slot style as the weapon bar, one row above it.
+        const int x0 = 268, y0 = 176, w = 51, h = 32;
+        const bool noParts = sim.droneParts() <= 0;
         for (int i = 0; i < int(ds.size()) && i < 3; ++i) {
             const game::DroneState& d = ds[size_t(i)];
-            batch.rect(4, y, 92, 12, rgba(15, 20, 28, 200));
+            const int x = x0 + i * (w + 1);
+            const bool dry = noParts && !d.deployed && !d.powered;  // cannot be launched
+            batch.rect(x, y0, w, h, rgba(15, 20, 28, 220));
+            batch.rect(x, y0, w, 1, rgba(90, 100, 120));
             for (int p = 0; p < d.bp->power; ++p)
-                batch.rect(90 - p * 5, y + 4, 4, 4, d.powered ? rgba(110, 230, 90) : rgba(60, 60, 66));
+                batch.rect(x + w - 6 - p * 5, y0 + 3, 4, 4, d.powered ? rgba(110, 230, 90) : rgba(60, 60, 66));
+            batch.rect(x + 2, y0 + h - 5, w - 4, 3, !d.powered ? rgba(70, 70, 75) : rgba(90, 230, 90));
             batch.flush();
             const char* nm = !d.bp->shortId.empty() ? text.get(d.bp->shortId.c_str()) : d.bp->shortText.c_str();
-            char label[64];
-            if (in.held & plat::BTN_R)  // key hints only while R is held
-                snprintf(label, sizeof label, "{R}%s %s", kKeys[i], uiShort(nm, *small, 56).c_str());
-            else
-                snprintf(label, sizeof label, "%s", uiShort(nm, *small, 70).c_str());
-            icons->drawRich(*small, 6, float(y - 3), label,
-                            d.powered ? rgba(235, 235, 235) : d.deployed ? rgba(170, 200, 170) : rgba(130, 130, 140));
-            y += 13;
+            char label[48];
+            snprintf(label, sizeof label, "{R}%s", kKeys[i]);
+            icons->drawRich(*small, float(x + 2), float(y0 - 2), label, rgba(200, 200, 210));
+            const std::string nb = uiShort(nm, *small, kWeaponNameW);
+            small->draw(float(x + 2), float(y0 + 10), nb.c_str(),
+                        dry ? rgba(255, 90, 70) : d.powered ? rgba(235, 235, 235) : d.deployed ? rgba(170, 200, 170) : rgba(130, 130, 140));
         }
+        if (noParts) small->draw(float(x0 + 2), float(y0 - 11), "NO DRONES", rgba(255, 90, 70));
+        batch.flush();
     }
 
     void drawResultAndToast() {
