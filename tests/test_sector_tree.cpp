@@ -66,14 +66,40 @@ void checkTree(const data::EventDb& db, const game::SectorTree& t, uint64_t seed
     for (int c = 0; c < SectorTree::kCols; ++c) t.column(c, col[c]);
     ok &= col[0].size() == 1 && ns[size_t(col[0][0])].name == "CIVILIAN_SECTOR";
     ok &= col[7].size() == 1 && ns[size_t(col[7][0])].name == "FINAL" && ns[size_t(col[7][0])].kind == game::SectorNode::Final;
-    for (int c = 1; c < 7; ++c) ok &= col[c].size() >= 2 && col[c].size() <= 4;
+    // Column sizes: column 2 has 2; then mostly 2, one or two columns of 3 (at most one of 4).
+    ok &= col[1].size() == 2;
+    int big = 0, fours = 0;
+    for (int c = 1; c < 7; ++c) {
+        ok &= col[c].size() >= 2 && col[c].size() <= 4;
+        big += col[c].size() >= 3;
+        fours += col[c].size() == 4;
+    }
+    ok &= big >= 1 && big <= 2 && fours <= 1;
+    // Lattice: y on half rows within +-3, a row (2 half rows) between nodes of a column.
+    auto lat = [&](int i) {
+        const float p = (ns[size_t(i)].y - 0.5f) / SectorTree::kHalfRow;
+        return int(p + (p < 0 ? -0.5f : 0.5f));
+    };
+    for (int i = 0; i < int(ns.size()); ++i) {
+        const float p = (ns[size_t(i)].y - 0.5f) / SectorTree::kHalfRow;
+        ok &= p > float(lat(i)) - 0.01f && p < float(lat(i)) + 0.01f && lat(i) >= -3 && lat(i) <= 3;
+    }
+    ok &= lat(col[0][0]) == 0 && lat(col[7][0]) == 0;
+    for (int c = 1; c < 7; ++c)
+        for (size_t k = 1; k < col[c].size(); ++k) ok &= lat(col[c][k]) - lat(col[c][k - 1]) == 2;
     std::vector<int> inDeg(ns.size(), 0);
     std::vector<std::string> uniques;
     for (int i = 0; i < int(ns.size()); ++i) {
         const game::SectorNode& n = ns[size_t(i)];
         if (n.col < 7) ok &= !n.next.empty() && int(n.next.size()) <= SectorTree::kMaxLinks;
         else ok &= n.next.empty();
-        for (int l : n.next) ++inDeg[size_t(l)];
+        for (int l : n.next) {
+            ++inDeg[size_t(l)];
+            const int d = lat(l) - lat(i);
+            // Half a row up / down when the next column is shifted, else straight or one row.
+            if (n.col < 6) ok &= (d & 1) ? (d == 1 || d == -1) : (d == 0 || d == 2 || d == -2);
+        }
+        if (n.col == 6) ok &= n.next.size() == 1 && n.next[0] == col[7][0];
         const data::SectorDesc* d = db.sector(n.name.c_str());
         ok &= d != nullptr && d->minSector <= n.col;
         if (d && d->unique) {
@@ -82,7 +108,9 @@ void checkTree(const data::EventDb& db, const game::SectorTree& t, uint64_t seed
         }
         if (n.col > 0 && n.col < 7) ok &= n.kind == SectorTree::kindOf(db, n.name);
     }
-    for (int i = 1; i < int(ns.size()); ++i) ok &= inDeg[size_t(i)] >= 1 && inDeg[size_t(i)] <= SectorTree::kMaxLinks;
+    for (int i = 1; i < int(ns.size()); ++i)
+        ok &= inDeg[size_t(i)] >= 1 && (ns[size_t(i)].col == 7 || inDeg[size_t(i)] <= SectorTree::kMaxLinks);
+    ok &= inDeg[size_t(col[7][0])] == int(col[6].size());  // the Last Stand from all of column 7
     // Every node reachable from the start; y increasing down a column; no crossing links.
     std::vector<char> seen(ns.size(), 0);
     std::vector<int> q{0};
@@ -102,7 +130,15 @@ void checkTree(const data::EventDb& db, const game::SectorTree& t, uint64_t seed
                 for (int la : ns[size_t(a)].next)
                     for (int lb : ns[size_t(b)].next)
                         if (a < b) ok &= la <= lb;  // a above b: a's targets not below b's
-    if (!ok) fprintf(stderr, "sector tree seed %llu failed\n", (unsigned long long)seed);
+    if (!ok) {
+        fprintf(stderr, "sector tree seed %llu failed:", (unsigned long long)seed);
+        for (int i = 0; i < int(ns.size()); ++i) {
+            fprintf(stderr, " [c%d p%d ->", ns[size_t(i)].col, lat(i));
+            for (int l : ns[size_t(i)].next) fprintf(stderr, " %d", l);
+            fprintf(stderr, "]");
+        }
+        fprintf(stderr, "\n");
+    }
     TCHECK(ok);
 }
 
@@ -161,17 +197,26 @@ void testSectorTree() {
     static data::EventDb db;
     loadXml(db, kTreeXml);
     {  // structure over many seeds, type shares near the wiki's 48/32/20
-        int kinds[3] = {}, total = 0;
+        int kinds[3] = {}, total = 0, shifted = 0, steps = 0;
         for (uint64_t seed = 1; seed <= 400; ++seed) {
             game::SectorTree t;
             t.generate(db, seed);
             checkTree(db, t, seed);
+            for (const game::SectorNode& n : t.nodes())  // zigzag (half-row) vs straight links
+                if (n.col < 6)
+                    for (int l : n.next) {
+                        const float f = (t.nodes()[size_t(l)].y - n.y) / game::SectorTree::kHalfRow;
+                        const int d = int(f + (f < 0 ? -0.5f : 0.5f));  // half rows
+                        shifted += (d & 1) != 0;
+                        ++steps;
+                    }
             for (const game::SectorNode& n : t.nodes())
                 if (n.col > 0 && n.col < 7) {
                     ++kinds[n.kind < 3 ? n.kind : 1];
                     ++total;
                 }
         }
+        TCHECK(shifted * 100 > steps * 60);  // mostly the zigzag
         // Unique sectors and minSector push some draws to other types: loose bounds.
         TCHECK(kinds[0] * 100 > total * 35 && kinds[0] * 100 < total * 60);
         TCHECK(kinds[1] * 100 > total * 22 && kinds[1] * 100 < total * 45);

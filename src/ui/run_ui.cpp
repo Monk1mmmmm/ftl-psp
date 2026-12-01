@@ -1086,9 +1086,9 @@ void disc(gfx::QuadBatch& qb, int cx, int cy, int r, uint32_t c) {
 }
 uint32_t kindColor(int kind, bool dim) {
     // Civilian green, Hostile red, Nebula purple (the sector map legend); the Last Stand red.
-    static const int kRgb[4][3] = {{70, 200, 80}, {220, 60, 50}, {150, 85, 210}, {230, 50, 40}};
+    static const int kRgb[4][3] = {{140, 210, 50}, {230, 55, 50}, {130, 65, 225}, {230, 55, 50}};
     const int* c = kRgb[kind >= 0 && kind <= 3 ? kind : 1];
-    return dim ? rgba(c[0] * 3 / 5, c[1] * 3 / 5, c[2] * 3 / 5) : rgba(c[0], c[1], c[2]);
+    return dim ? rgba(c[0] * 3 / 10, c[1] * 3 / 10, c[2] * 3 / 10) : rgba(c[0], c[1], c[2]);
 }
 // Sector map area (inside the window).
 constexpr int kSmX = 6, kSmY = 4, kSmW = 468, kSmH = 246;
@@ -1113,38 +1113,38 @@ void RunUi::drawSectorMap(const game::Run& run, gfx::QuadBatch& qb, bool choosin
     // Choices: the next column's nodes linked from here (sector select), or that would be.
     std::vector<int> choice = choosing ? run.nextNodes()
                                        : tree.reachable(run.sector < game::SectorTree::kCols ? run.sector : game::SectorTree::kCols - 1);
-    auto isChoice = [&](int n) {
-        for (int c : choice) if (c == n) return true;
-        return false;
-    };
     const int cur = tree.current();
-    // Column numbers.
-    for (int c = 0; c < game::SectorTree::kCols; ++c) {
-        char b[4];
-        snprintf(b, sizeof b, "%d", c + 1);
-        small->draw(floorf(smx(c) - float(small->measure(b)) / 2), 26, b,
-                    c == run.sector - 1 ? rgba(255, 210, 60) : rgba(120, 120, 130));
+    // Lit: the path flown, here and everything still reachable from here; the rest is dimmed.
+    std::vector<char> lit(ns.size(), 0);
+    for (int i = 0; i < int(ns.size()); ++i) lit[size_t(i)] = ns[size_t(i)].visited;
+    if (cur >= 0) {
+        std::vector<int> q{cur};
+        for (size_t k = 0; k < q.size(); ++k)
+            for (int l : ns[size_t(q[k])].next)
+                if (!lit[size_t(l)]) {
+                    lit[size_t(l)] = 1;
+                    q.push_back(l);
+                }
     }
-    // Links: dotted grey; the path flown solid white; from here to the choices yellow.
+    auto ahead = [&](int i) { return cur >= 0 && ns[size_t(i)].col >= ns[size_t(cur)].col && lit[size_t(i)]; };
+    // Links: solid; the path flown yellow, the way ahead white, the rest dim.
     for (int i = 0; i < int(ns.size()); ++i)
         for (int l : ns[size_t(i)].next) {
             const float x0 = smx(ns[size_t(i)].col), y0 = smy(ns[size_t(i)].y);
             const float x1 = smx(ns[size_t(l)].col), y1 = smy(ns[size_t(l)].y);
-            if (ns[size_t(i)].visited && ns[size_t(l)].visited) thickLine(qb, x0, y0, x1, y1, rgba(225, 225, 230), 1, 0);
-            else if (i == cur && isChoice(l)) thickLine(qb, x0, y0, x1, y1, rgba(255, 210, 60), 1, 0);
-            else line(qb, x0, y0, x1, y1, rgba(120, 120, 135));
+            uint32_t c = rgba(75, 70, 72);
+            if (ns[size_t(i)].visited && ns[size_t(l)].visited) c = rgba(235, 215, 60);
+            else if (ahead(i) && ahead(l) && (i == cur || !ns[size_t(i)].visited)) c = rgba(225, 222, 222);
+            thickLine(qb, x0, y0, x1, y1, c, 1, 0);
         }
     qb.flush();
-    // Nodes.
+    // Nodes: type colour with a light rim; dimmed when out of reach.
     for (int i = 0; i < int(ns.size()); ++i) {
         const game::SectorNode& n = ns[size_t(i)];
         const int x = int(smx(n.col)), y = int(smy(n.y));
-        const bool fin = n.kind == game::SectorNode::Final;
-        const int r = fin ? 7 : 5;
-        disc(qb, x, y, r + 1, rgba(0, 0, 0));
-        if (fin) disc(qb, x, y, r, rgba(235, 235, 235));
-        disc(qb, x, y, fin ? r - 1 : r, kindColor(n.kind, n.visited && i != cur));
-        if (n.visited && i != cur) disc(qb, x, y, 1, rgba(20, 20, 20));  // been there
+        const bool on = lit[size_t(i)] != 0;
+        disc(qb, x, y, 5, on ? rgba(230, 228, 228) : rgba(80, 76, 78));
+        disc(qb, x, y, 4, kindColor(n.kind, !on));
     }
     qb.flush();
     // Reachable next nodes: yellow bracket corners (the selected one green).
@@ -1183,17 +1183,6 @@ void RunUi::drawSectorMap(const game::Run& run, gfx::QuadBatch& qb, bool choosin
     for (int i = 0; i < int(ns.size()); ++i)
         nodeBoxes.push_back(R{smx(ns[size_t(i)].col) - 7, smy(ns[size_t(i)].y) - 7, 15, 15});
     if (cur >= 0) nodeBoxes.push_back(R{smx(ns[size_t(cur)].col) - 30, smy(ns[size_t(cur)].y) - 8, 20, 16});
-    // The Last Stand's name under its node.
-    for (int i = 0; i < int(ns.size()); ++i)
-        if (ns[size_t(i)].kind == game::SectorNode::Final && !isChoice(i)) {
-            const std::string l = run.nodeLabel(i);
-            const float x = smx(ns[size_t(i)].col), y = smy(ns[size_t(i)].y);
-            const float lw = float(small->measure(l.c_str()));
-            float lx = x - lw / 2;
-            if (lx + lw > float(kSmX + kSmW - 6)) lx = float(kSmX + kSmW - 6) - lw;
-            small->draw(floorf(lx), y + 10, l.c_str(), rgba(235, 150, 140));
-            placed.push_back(R{lx, y + 10, lw, float(small->lineHeight())});
-        }
     // Label boxes "1. <name>": compact, directly above (upper choices) or below (lower ones) the
     // node; the middle of three takes the freer side. Horizontally centred on the node, or
     // starting / ending at it; clamped to the panel. Least overlap with nodes and labels wins.
