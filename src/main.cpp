@@ -2738,7 +2738,8 @@ struct ShipViewer {
     }
 
     void drawProjectiles() {
-        for (const game::Projectile& p : battle.projectiles()) {
+        for (int pass = 0; pass < 2; ++pass)
+        for (const game::Projectile& p : pass ? battle.fakeShots() : battle.projectiles()) {
             const bool fromPlayer = p.fromSide == 0;
             game::ShipView& shooter = fromPlayer ? ship : enemyView;
             game::ShipView& target = fromPlayer ? enemyView : ship;
@@ -2844,7 +2845,7 @@ struct ShipViewer {
             }
             const data::Anim* a = nullptr;
             int cols = 1, rows = 1;
-            const gfx::Texture* t = p.bp->image.empty() ? nullptr : animTex(p.bp->image.c_str(), a, cols, rows);
+            const gfx::Texture* t = (p.fake ? p.bp->fakeImage : p.bp->image).empty() ? nullptr : animTex((p.fake ? p.bp->fakeImage : p.bp->image).c_str(), a, cols, rows);
             if (!t) {
                 batch.rect(int(x) - 2, int(y) - 1, 5, 3, rgba(255, 120, 60));
                 batch.flush();
