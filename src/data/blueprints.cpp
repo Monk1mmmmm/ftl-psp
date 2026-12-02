@@ -60,6 +60,11 @@ void Blueprints::parseShip(const core::XmlNode* n) {
         b.nameText = str(c->text);
     }
     if (const core::XmlNode* c = n->first("desc")) b.descId = str(c->attr("id"));
+    if (const core::XmlNode* c = n->first("cloakImage")) {
+        b.cloakImage = str(c->text);
+        const size_t a = b.cloakImage.find_first_not_of(" \t\r\n"), e = b.cloakImage.find_last_not_of(" \t\r\n");
+        b.cloakImage = a == std::string::npos ? std::string() : b.cloakImage.substr(a, e - a + 1);
+    }
     if (const core::XmlNode* sl = n->first("systemList")) {
         for (const core::XmlNode* s = sl->first(); s; s = s->next) {
             SystemId id = systemFromName(s->name);

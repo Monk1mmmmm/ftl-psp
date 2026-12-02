@@ -105,7 +105,7 @@ private:
         data::WeaponAnim anim;
         data::Mount mount;
     };
-    void drawWeapons(const View& v) const;
+    void drawWeapons(const View& v, uint32_t tint = 0xFFFFFFFF) const;
     void drawTileAnims(const View& v, const Ship& ship) const;
 
     float gridX() const { return float(layout_.xOffset * data::kTile); }
@@ -119,6 +119,8 @@ private:
     const gfx::Texture* floor_ = nullptr;
     const gfx::Texture* doorSheet_ = nullptr;
     const gfx::Texture* shields_ = nullptr;
+    const gfx::Texture* cloak_ = nullptr;  // img/ship/<cloakImage|img>_cloak.png
+    float cloakT_ = 0.0f;                  // cloak fade 0 (visible) .. 1 (fully cloaked)
     std::vector<WeaponGfx> weapons_;
     std::vector<float> doorT_;     // per door, 0 closed .. 1 open (animated toward ship state)
     float shieldAlpha_ = 0.0f;
@@ -142,6 +144,7 @@ private:
 
 public:
     float destroyedTime() const { return destroyedT_; }
+    float cloakFade() const { return cloakT_; }
     // Sensor vision (main.cpp computes the rule): one flag per layout room index; empty = all visible.
     void setHiddenRooms(const std::vector<char>& h) { hidden_ = h; }
     void setLifeforms(bool on) { lifeforms_ = on; }

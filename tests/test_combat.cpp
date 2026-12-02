@@ -394,6 +394,26 @@ void testCombat() {
         f.run(3);
         CCHECK(f.b.evasion() == 0);
     }
+    {  // a ship with powered engines and a manned pilot dodges about its evasion % of shots
+        static data::WeaponBlueprint laser = weapon(data::WeaponType::Laser, 0, 1);  // 0 dmg: evasion stays put
+        Fight f;
+        f.init(0, 2, 77);
+        f.run(0.1f);
+        CCHECK(f.b.system(data::SYS_PILOT)->manned && f.b.system(data::SYS_ENGINES)->manned);
+        CCHECK(f.b.evasion() == 20);
+        for (int i = 0; i < 4; ++i) {
+            f.addWeapon(f.a, &laser);
+            f.a.setWeaponTarget(i, 4);
+        }
+        f.a.setAutofire(true);
+        f.run(90);  // short: the test ship has no oxygen system
+        const game::Battle::SideStats& st = f.battle.stats(1);
+        CCHECK(st.evadeRolls >= 300);
+        const float rate = st.evadeRolls ? float(st.evaded) / float(st.evadeRolls) : 0.0f;
+        CCHECK(rate > 0.14f && rate < 0.26f);  // 20 % +- ~3 sigma
+        CCHECK(f.b.evasion() == 20);
+        CCHECK(f.battle.stats(0).evadeRolls == 0);  // nothing shot at A
+    }
     {  // defense drone shoots down a missile
         static data::WeaponBlueprint missile = weapon(data::WeaponType::Missile, 3, 4);
         static data::DroneBlueprint def;

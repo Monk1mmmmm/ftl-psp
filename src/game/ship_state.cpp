@@ -1083,7 +1083,8 @@ int Ship::takeHit(int roomId, const data::WeaponBlueprint& w, int damageOverride
     }
     int hullDmg = dmg;
     if (w.hullBust && !systemInRoom(roomId)) hullDmg *= 2;
-    if (hullDmg > 0 && augRoll("ROCK_ARMOR", 0.15f)) hullDmg = 0;  // systems still take the hit
+    lastHitResisted_ = hullDmg > 0 && augRoll("ROCK_ARMOR", 0.15f);
+    if (lastHitResisted_) hullDmg = 0;  // systems still take the hit
     hull_ -= hullDmg;
     if (hull_ < 0) hull_ = 0;
     int sysDmg = dmg + w.sysDamage;

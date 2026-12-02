@@ -145,10 +145,45 @@ crew `amount` + up to sector/2 extra (≤ `max`). Real FTL scaling also depends 
 - So against a cloak-equipped enemy the player's powered weapons sit at 0 for the first 5/10/15 s
   (cloak level 1/2/3) of the fight. That is the original rule ("Weapons and artillery systems stop
   charging and cannot target a cloaked ship"), not a bug; a PSP player read it as "weapons don't start
-  loading for a few seconds" because nothing showed the cloak. Cues (our look, the original fades the
-  ship): a cloaked ship gets a translucent blue veil in its hull's shape (`ShipView::draw`), the
-  player's weapon bars turn cloak blue while paused, and a toast "Enemy cloaked: your weapons pause
-  charging" shows when the enemy cloaks. Test: `tests/test_combat.cpp` "fight start".
+  loading for a few seconds" because nothing showed the cloak. Cue: the cloak art (see "Cloak visuals").
+  The earlier placeholder cues (blue weapon bars while paused, a "Enemy cloaked" toast) were removed:
+  the game data has no such text (only the tooltip `tooltip_cloaking_enemy`) and a reference screenshot
+  of the original with a cloaked enemy shows ordinary weapon bars. Test: `tests/test_combat.cpp` "fight start".
+
+### Cloak visuals (reference screenshots of the original; timings UNVERIFIED)
+
+- Art: `img/ship/<cloakImage>_cloak.png` (blueprint `<cloakImage>`, else the hull `img` name; all ships,
+  enemies included, have one in `img/ship/`), placed at hull image origin + layout `<offsets><cloak x y>`.
+  Packed by the converter at 0.375 like other world art (T8, 15-40 KB each).
+- Player cloaked: the hull fades out completely, the outline art (grey/white lines, faint teal fill) is
+  drawn tinted cyan; rooms, crew and the shield bubble stay visible.
+- Enemy cloaked: the hull stays ~55 % visible under the untinted outline art; the interior is not drawn
+  at all unless our crew is aboard (wiki "Cloaking": no view of a cloaked ship's interior; sensors
+  don't help) - then those rooms show as usual.
+- Fade in / out over 0.5 s (UNVERIFIED). Weapon art fades with the hull.
+
+### Floating text (img/numbers)
+
+- MISS (`text_miss.png`): every `Battle::Event::Miss` - a dodge (evasion roll) or a flak shard landing
+  outside every room - at the aim point over the target ship, both ships. The missed shot flies on.
+  UNVERIFIED for stray flak (the wiki says fake flak pieces can also show MISS; we don't simulate that).
+- Hull damage: the hull damage of each hit (`Event::amount`, after Hull Laser doubling) as
+  `Text_<d>_L.png` digits at the impact point, both ships; nothing for 0-hull-damage hits (ion, bombs).
+  Colour: the art as stored (white, black outline), no tint (UNVERIFIED). `Text_plus` / `Text_minus`
+  unused (no known use).
+- RESIST (`text_resist.png`): a hit whose hull damage Rock Plating (`ROCK_ARMOR`, 15 %) negated.
+- Motion: rises ~14 px (screen, unzoomed) over 1.2 s, full opacity for the first half, then fades
+  (UNVERIFIED). Drawn at the converted 0.5 size (x2 when zoomed).
+
+### Evasion check (sector-1 scouts)
+
+- Measured (sandbox autoplay, 24 seeds each, `FTLPSP_SEED` now also varies the sandbox fight seed):
+  FED_SCOUT shows 15 % (engines 1 = 5 + manned pilot 5 + manned engines 5), dodged 20/166 = 12 %;
+  MANTIS_SCOUT 15 %, 21/167 = 12.6 %; ROCK_SCOUT 20 %, 28/216 = 13 %; REBEL_FAT 25 %, 50/213 = 23.5 %
+  (lower than shown because hits on pilot / engines lower evasion mid-fight). The roll uses the target's
+  evasion; beams, bombs and Crystal Vengeance shards never roll. Autoplay logs `dodged N/M` per ship.
+  Earlier "they never dodge" reports: misses had no visual cue (sound only); now MISS text shows.
+- Test: `tests/test_combat.cpp` "dodges about its evasion" (20 % ship, 384 shots, 19.8 % dodged).
 
 ### Weapon charge at fight start
 
