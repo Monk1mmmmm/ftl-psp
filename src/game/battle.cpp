@@ -412,7 +412,12 @@ void Battle::resolve(Projectile& p) {
         pushEvent(Event::Miss, ts, -1, p.tx, p.ty, p.bp);
         return;
     }
-    const bool dodged = !bomb && !p.sure && !p.superPassed && int(rng_.below(100)) < target->evasion();
+    const bool rolls = !bomb && !p.sure && !p.superPassed;
+    const bool dodged = rolls && int(rng_.below(100)) < target->evasion();
+    if (rolls) {
+        ++stats_[ts].evadeRolls;
+        if (dodged) ++stats_[ts].evaded;
+    }
     if (!bomb && !p.superPassed) {  // achievements: failed evasions in a row with max engines
         const SystemState* eng = target->system(data::SYS_ENGINES);
         const bool maxed = eng && eng->power >= target->systemMax(data::SYS_ENGINES);
@@ -456,7 +461,9 @@ void Battle::resolve(Projectile& p) {
     }
     p.hit = true;
     const bool wasIntact = !target->destroyed();
-    if (target->takeHit(p.targetRoom, w, -1, p.boost) > 0) crystalVengeance(ts);
+    const int hullDmg = target->takeHit(p.targetRoom, w, -1, p.boost);
+    const bool resisted = target->lastHitResisted();
+    if (hullDmg > 0) crystalVengeance(ts);
     if (wasIntact && target->destroyed() && w.name == "CRYSTAL_SHARD_AUG") stats_[p.fromSide].shardKill = true;
     if (w.lockdown) {
         target->lockRoom(p.targetRoom, kLockdownTime);
@@ -467,10 +474,11 @@ void Battle::resolve(Projectile& p) {
         }
         if (n > stats_[p.fromSide].lockTrapped) stats_[p.fromSide].lockTrapped = n;
     }
-    pushEvent(Event::HullHit, ts, p.targetRoom, p.tx, p.ty, &w);
+    pushEvent(Event::HullHit, ts, p.targetRoom, p.tx, p.ty, &w, hullDmg, resisted);
 }
 
-void Battle::pushEvent(Event::Kind k, int side, int room, float gx, float gy, const data::WeaponBlueprint* bp) {
+void Battle::pushEvent(Event::Kind k, int side, int room, float gx, float gy, const data::WeaponBlueprint* bp, int amount,
+                       bool resist) {
     Event e;
     e.kind = k;
     e.side = side;
@@ -478,6 +486,8 @@ void Battle::pushEvent(Event::Kind k, int side, int room, float gx, float gy, co
     e.gx = gx;
     e.gy = gy;
     e.bp = bp;
+    e.amount = amount;
+    e.resist = resist;
     if (events_.size() < 64) events_.push_back(e);
 }
 
@@ -545,7 +555,9 @@ void Battle::tickBeam(Projectile& p, float dt) {
             return n;
         };
         const int before = bio ? living() : 0;
-        if (target->takeHit(room, w, eff > 0 ? eff : 0, 0, false) > 0) crystalVengeance(1 - p.fromSide);
+        const int hullDmg = target->takeHit(room, w, eff > 0 ? eff : 0, 0, false);
+        const bool resisted = target->lastHitResisted();
+        if (hullDmg > 0) crystalVengeance(1 - p.fromSide);
         p.roomsBurn |= uint64_t(1) << idx;
         if (w.fireChance > 0) {  // first tile of this room
             p.lastFireTile = target->tileKeyAt(x, y);
@@ -556,7 +568,7 @@ void Battle::tickBeam(Projectile& p, float dt) {
             SideStats& st = stats_[p.fromSide];
             if (p.bioKills > st.bioBeamKills) st.bioBeamKills = p.bioKills;
         }
-        pushEvent(Event::HullHit, 1 - p.fromSide, room, x, y, &w);
+        pushEvent(Event::HullHit, 1 - p.fromSide, room, x, y, &w, hullDmg, resisted);
     }
 }
 
@@ -1548,9 +1560,9 @@ void Battle::tick(float dt) {
         Ship* sh = side(b.side);
         float gx = 0, gy = 0;
         if (sh->roomCenterPx(b.room, gx, gy)) {
-            sh->takeHit(b.room, *b.bp);
+            const int hullDmg = sh->takeHit(b.room, *b.bp);
             if (b.bp->lockdown) sh->lockRoom(b.room, kLockdownTime);  // BOMB_LOCK: "Can target your own ship"
-            pushEvent(Event::HullHit, b.side, b.room, gx, gy, b.bp);
+            pushEvent(Event::HullHit, b.side, b.room, gx, gy, b.bp, hullDmg, sh->lastHitResisted());
         }
         ownBombs_.erase(ownBombs_.begin() + long(i));
     }

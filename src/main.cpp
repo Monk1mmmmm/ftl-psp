@@ -543,7 +543,6 @@ struct ShipViewer {
     // Beacon hazard without a fight (wiki "Environmental Hazards"): it lasts while you stay at the
     // beacon, enemy or not, so it carries on after the fight and at beacons without a ship. Stops on the jump.
     int hazardJump = -1;
-    bool enemyWasCloaked = false;  // edge for the "weapons paused" toast
     void syncHazard() {
         const std::string& env = runMode ? run.environment() : std::string();
         const bool want = runMode && !enemyOk && !battle.active() && !run.fighting() && !env.empty() && env != "nebula" &&
@@ -568,6 +567,7 @@ struct ShipViewer {
         sim.resetForCombat();
         lastCrewCount = -1;
         fx.clear();
+        floats.clear();
         wasDestroyed[1] = false;
         if (enemyOk) {
             run.applyEnemyStatus(enemy);
@@ -871,7 +871,8 @@ struct ShipViewer {
             ship.setHiddenRooms(visTmp);
         }
         if (!enemyOk) return;
-        if (lvl >= 2) enemyView.setHiddenRooms(kAll);
+        // Cloaked enemy: no view of its interior except rooms our crew are in (wiki "Cloaking").
+        if (lvl >= 2 && !enemy.cloaked()) enemyView.setHiddenRooms(kAll);
         else {
             hiddenRooms(enemy, visTmp);
             enemyView.setHiddenRooms(visTmp);
@@ -941,6 +942,25 @@ struct ShipViewer {
         bool flash = false;  // shield hit ripple
     };
     std::vector<Fx> fx;
+    // Floating combat text over the target ship (img/numbers): MISS on a dodge / stray shot, the
+    // hull damage of a hit (Text_N_L digits), RESIST when Rock Plating negates it.
+    struct FloatText {
+        int side = 0, amount = 0;
+        float gx = 0, gy = 0, t = 0;
+        enum Kind { Miss, Resist, Damage } kind = Miss;
+    };
+    std::vector<FloatText> floats;
+    static constexpr float kFloatLife = 1.2f;  // s (UNVERIFIED, docs/mechanics/combat.md "Floating text")
+    void spawnFloat(int side, float gx, float gy, FloatText::Kind k, int amount = 0) {
+        if (floats.size() >= 24) return;
+        FloatText f;
+        f.side = side;
+        f.gx = gx;
+        f.gy = gy;
+        f.kind = k;
+        f.amount = amount;
+        floats.push_back(f);
+    }
     bool wasDestroyed[2] = {false, false};
     uint32_t fxRng = 12345;
     int fxRand(int n) {
@@ -980,6 +1000,9 @@ struct ShipViewer {
         using E = game::Battle::Event;
         for (const E& e : battle.events()) {
             if (e.kind == E::HullHit) spawnFx(e.side, e.gx, e.gy, explosionFor(e.bp, fxRand(3)));
+            if (e.kind == E::Miss) spawnFloat(e.side, e.gx, e.gy, FloatText::Miss);
+            else if (e.kind == E::HullHit && e.resist) spawnFloat(e.side, e.gx, e.gy, FloatText::Resist);
+            else if (e.kind == E::HullHit && e.amount > 0) spawnFloat(e.side, e.gx, e.gy, FloatText::Damage, e.amount);
             else if (e.kind == E::ShieldHit) spawnFx(e.side, e.gx, e.gy, nullptr);
             // Sounds: weapon launch at the shooter, hits / misses at the target (player left, enemy right).
             if (!audio || !e.bp) continue;
@@ -1010,6 +1033,12 @@ struct ShipViewer {
     }
 
     void tickFx(float dt) {
+        size_t n = 0;
+        for (size_t i = 0; i < floats.size(); ++i) {
+            floats[i].t += dt;
+            if (floats[i].t < kFloatLife) floats[n++] = floats[i];
+        }
+        floats.resize(n);
         size_t k = 0;
         for (size_t i = 0; i < fx.size(); ++i) {
             Fx& f = fx[i];
@@ -1018,6 +1047,41 @@ struct ShipViewer {
             if (f.t < dur) fx[k++] = f;
         }
         fx.resize(k);
+    }
+
+    // Floating text: rises from the impact point and fades out over its life (motion UNVERIFIED).
+    // Art is converted at 0.5 (UI dir): drawn at stored size, x2 in the zoomed view.
+    void drawFloats() {
+        for (const FloatText& f : floats) {
+            if (f.side == 1 && !enemyOk) continue;
+            game::ShipView& sv = f.side == 0 ? ship : enemyView;
+            const game::View& v = f.side == 0 ? view : eview;
+            const float k = v.scale >= 0.7f ? 2.0f : 1.0f;
+            const float life = f.t / kFloatLife;
+            const float x = v.sx(sv.gridToWorldX(f.gx)), y = v.sy(sv.gridToWorldY(f.gy)) - 14.0f * k * life - 4.0f * k;
+            const int a = life < 0.5f ? 255 : int(255.0f * (1.0f - life) * 2.0f);
+            if (a <= 0) continue;
+            const uint32_t tint = uint32_t(a) * 0x01010101u;
+            auto put = [&](const char* path, float cx) {
+                const gfx::Texture* t = cache.get(path);
+                if (!t) return;
+                const float w = float(t->w) * k, h = float(t->h) * k;
+                plat::Sprite sp{floorf(cx - w / 2 + 0.5f), floorf(y - h / 2 + 0.5f), w, h, 0, 0, float(t->w), float(t->h), tint};
+                plat::drawSprites(t->handle, &sp, 1, false);
+            };
+            if (f.kind == FloatText::Miss) put("img/numbers/text_miss.png", x);
+            else if (f.kind == FloatText::Resist) put("img/numbers/text_resist.png", x);
+            else {
+                char d[8];
+                const int nd = snprintf(d, sizeof d, "%d", f.amount > 99 ? 99 : f.amount);
+                const float step = 8.0f * k;  // glyphs are ~16 px wide in a 64 px cell (original size)
+                for (int i = 0; i < nd; ++i) {
+                    char path[40];
+                    snprintf(path, sizeof path, "img/numbers/Text_%c_L.png", d[i]);
+                    put(path, x + (float(i) - float(nd - 1) * 0.5f) * step);
+                }
+            }
+        }
     }
 
     void drawFx() {
@@ -1116,7 +1180,8 @@ struct ShipViewer {
                 q += size_t(snprintf(cr + q, sizeof cr - q, " r%d/s%d%s%s%s%.0f", c.room, c.stationRoom, c.moving ? "m" : "",
                                      c.working ? "w" : "", c.fighting ? "f" : "", c.hp));
             }
-            plat::log("      sys%s | crew%s", sy, cr);
+            const game::Battle::SideStats& bs = battle.stats(s);
+            plat::log("      sys%s | crew%s | dodged %d/%d", sy, cr, bs.evaded, bs.evadeRolls);
         }
     }
 
@@ -1581,7 +1646,8 @@ struct ShipViewer {
             targeting = -1;
             aim = Aim::None;
             if (ok && enemyOk) {
-                battle.start(&sim, &enemy, 1234 + uint64_t(enemyCur), &bps);
+                const char* seedEnv = getenv("FTLPSP_SEED");  // test runs: vary the sandbox fight too
+                battle.start(&sim, &enemy, 1234 + uint64_t(enemyCur) + (seedEnv ? uint64_t(atoll(seedEnv)) * 7919 : 0), &bps);
                 battle.setDifficulty(sandboxDifficulty());
                 battle.setAi(0, autoplay);
                 battle.setPowerSurge(game::Battle::surgeForShip(enemyBp.name));
@@ -1643,11 +1709,6 @@ struct ShipViewer {
             }
             game::Battle::Result before = battle.result();
             if (enemyOk) battle.tick(1.0f / 60.0f);
-            {  // The enemy cloaks (at once at the fight start, wiki "Cloaking"): say why our weapons stop.
-                const bool cl = enemyOk && enemy.cloaked() && battle.active();
-                if (cl && !enemyWasCloaked) say("Enemy cloaked: your weapons pause charging", 3.0f);
-                enemyWasCloaked = cl;
-            }
             syncHazard();
             battle.tickHazard(1.0f / 60.0f);
             metaTick(1.0f / 60.0f);  // reads this frame's battle events
@@ -2957,11 +3018,9 @@ struct ShipViewer {
                 for (int b = 0; b < wsi.bp->chargeLevels; ++b)
                     batch.rect(x + w - 6 - b * 5, y0 + h - 9, 4, 3, b < wsi.chargedLevels ? rgba(90, 230, 90) : rgba(60, 60, 66));
             const bool dry = noAmmo(i);  // out of missiles: red, never "ready" green
-            // Paused by the enemy's cloak (wiki "Cloaking"): cloak blue instead of charging yellow.
-            const bool paused = enemyOk && sim.chargePaused();
             uint32_t barCol = !wsi.powered ? rgba(70, 70, 75) : dry ? rgba(240, 60, 50)
-                              : wsi.charged() ? rgba(90, 230, 90) : paused ? rgba(120, 180, 255) : rgba(240, 200, 60);
-            batch.rect(x + 2, y0 + h - 5, w - 4, 3, paused && wsi.powered ? rgba(40, 70, 120, 230) : rgba(0, 0, 0, 200));
+                              : wsi.charged() ? rgba(90, 230, 90) : rgba(240, 200, 60);
+            batch.rect(x + 2, y0 + h - 5, w - 4, 3, rgba(0, 0, 0, 200));
             batch.rect(x + 2, y0 + h - 5, int((w - 4) * f), 3, barCol);
             for (int p = 0; p < wsi.bp->power; ++p)
                 batch.rect(x + w - 6 - p * 5, y0 + 3, 4, 4, wsi.powered ? rgba(110, 230, 90) : rgba(60, 60, 66));
@@ -3326,6 +3385,7 @@ struct ShipViewer {
                 drawProjectiles();
             }
             drawFx();
+            drawFloats();
             drawStatusHud();
             if (enemyOk) {
                 if (!enemy.destroyed()) {

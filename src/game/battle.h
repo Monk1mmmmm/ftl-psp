@@ -132,6 +132,7 @@ public:
         int weaponShots = 0, missileShots = 0, artilleryShots = 0, teleports = 0;
         // Shots in a row this side failed to evade with max-level, fully powered engines.
         int hitStreak = 0, maxHitStreak = 0;
+        int evadeRolls = 0, evaded = 0;  // shots at this side that rolled evasion / were dodged
         int bioBeamKills = 0;  // most enemy crew killed by one Anti-Bio beam shot of this side
         int crystalShards = 0; // Crystal Vengeance shards fired
         bool shardKill = false;   // a Vengeance shard destroyed the other ship
@@ -153,11 +154,14 @@ public:
         int room;
         float gx = 0, gy = 0;  // impact point in the target ship's grid px
         const data::WeaponBlueprint* bp = nullptr;
+        int amount = 0;       // HullHit: hull damage dealt (floating number)
+        bool resist = false;  // HullHit: hull damage negated (floating RESIST)
     };
     std::vector<Event>& events() { return events_; }
 
 private:
-    void pushEvent(Event::Kind k, int side, int room, float gx, float gy, const data::WeaponBlueprint* bp);
+    void pushEvent(Event::Kind k, int side, int room, float gx, float gy, const data::WeaponBlueprint* bp, int amount = 0,
+                   bool resist = false);
     void fireReady(int side);
     void spawnVolleyShots(int side, float dt);
     void spawnShot(int side, const data::WeaponBlueprint* bp, int room, int room2, int weaponSlot, int droneSlot,

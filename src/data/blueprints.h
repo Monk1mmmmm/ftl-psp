@@ -97,6 +97,7 @@ struct DroneBlueprint {
 
 struct ShipBlueprint {
     std::string name, layout, img;
+    std::string cloakImage;  // <cloakImage> override: img/ship/<cloakImage>_cloak.png (default: img)
     std::string classId, nameId, descId;  // text ids (AE files use <name id=.../>)
     std::string classText, nameText;      // literal text if given inline
     std::vector<ShipSystemDef> systems;

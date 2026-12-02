@@ -54,6 +54,10 @@ bool ShipView::load(const core::Pak& pak, const data::AnimDb& anims, const data:
     destroyedT_ = 0;
     smoke_ = tc.get("img/effects/fire_smoke.png");
     doorSheet_ = tc.get("img/effects/door_sheet.png");
+    // Cloak art: <cloakImage> override or the hull image name (all in img/ship/, enemies too).
+    snprintf(path, sizeof path, "img/ship/%s_cloak.png", (bp.cloakImage.empty() ? bp.img : bp.cloakImage).c_str());
+    cloak_ = tc.get(path);
+    cloakT_ = 0;
     snprintf(path, sizeof path, "img/ship/%s_shields1.png", bp.img.c_str());
     shields_ = tc.get(path);
     if (!shields_ && bp.name.compare(0, 12, "PLAYER_SHIP_") != 0) shields_ = tc.get("img/ship/enemy_shields.png");
@@ -267,6 +271,9 @@ void ShipView::drawGibs(const View& v) const {
 void ShipView::tick(float dt, const Ship& ship) {
     animClock_ += dt;
     destroyedT_ = ship.destroyed() ? destroyedT_ + dt : 0.0f;
+    // Cloak fades in / out over kCloakFade s (UNVERIFIED timing, docs/mechanics/combat.md).
+    const float kCloakFade = 0.5f;
+    cloakT_ = fminf(1.0f, fmaxf(0.0f, cloakT_ + (ship.cloaked() && !ship.destroyed() ? dt : -dt) / kCloakFade));
     for (size_t i = 0; i < doorT_.size(); ++i) {
         float d = (ship.doorOpen(int(i)) ? 1.0f : -1.0f) * dt * 4.0f;  // ~0.25 s (UNVERIFIED)
         doorT_[i] = fminf(1.0f, fmaxf(0.0f, doorT_[i] + d));
@@ -409,7 +416,7 @@ void ShipView::drawHull(const View& v, float wx, float wy, uint32_t tint) const 
     }
 }
 
-void ShipView::drawWeapons(const View& v) const {
+void ShipView::drawWeapons(const View& v, uint32_t tint) const {
     // Weapon art is vertical (barrel up). rotate=true turns it 90 deg clockwise (barrel right);
     // mirror flips it across the barrel axis. mountPoint (art px) is placed on the mount (hull px).
     // UNVERIFIED: anchor/mirror conventions, see docs/mechanics/ship-rendering.md.
@@ -422,7 +429,7 @@ void ShipView::drawWeapons(const View& v) const {
         float mx = float(w.anim.mountX), my = float(w.anim.mountY);
         if (w.mount.mirror) mx = artW - mx;
         float sw = artW * px, sh = artH * py;  // unrotated screen size
-        plat::Sprite s{0, 0, sw, sh, col * fu, row * fv, (col + 1) * fu, (row + 1) * fv, 0xFFFFFFFF};
+        plat::Sprite s{0, 0, sw, sh, col * fu, row * fv, (col + 1) * fu, (row + 1) * fv, tint};
         s.flipX = w.mount.mirror;
         float ax = mx * px, ay = my * py;  // anchor inside unrotated sprite
         if (w.mount.rotate) {
@@ -463,10 +470,27 @@ void ShipView::draw(const View& v, gfx::QuadBatch& qb, const Ship& ship) const {
             }
         qb.flush();
     }
-    drawHull(v, gx + layout_.imgX, gy + layout_.imgY);
+    // Cloak (reference screenshots of the original, docs/mechanics/combat.md "Cloak visuals"): the
+    // hull fades out and the ship's <img>_cloak.png outline art fades in over it. Player: hull gone,
+    // outline cyan, rooms stay. Enemy: hull stays half visible, outline white, interior hidden
+    // (no vision while cloaked unless our crew is aboard; main.cpp updateVision).
+    const bool own = ship.side() == 0;
+    const float ck = cloak_ ? cloakT_ : 0.0f;
+    const int hullA = int(255.0f * (1.0f - ck * (own ? 1.0f : 0.45f)));
+    const uint32_t hullTint = uint32_t(hullA) * 0x01010101u;
+    drawHull(v, gx + layout_.imgX, gy + layout_.imgY, hullTint);
     // Deployed (powered) state, drawn over the hull. Unpowered weapons retract along `slide`
     // under the hull (UNVERIFIED distance) - handled when power exists.
-    drawWeapons(v);
+    drawWeapons(v, hullTint);
+    if (ck > 0.0f) {
+        const int a = int(255.0f * ck);
+        drawTex(cloak_, v, gx + layout_.imgX + layout_.cloakX, gy + layout_.imgY + layout_.cloakY,
+                own ? rgba(130, 235, 255, a) : uint32_t(a) * 0x01010101u);
+        // Enemy without any vision: nothing of the interior shows (whole silhouette is the cloak art).
+        bool anySeen = hidden_.empty();
+        for (size_t i = 0; i < hidden_.size() && !anySeen; ++i) anySeen = hidden_[i] == 0;
+        if (!own && !anySeen) return;
+    }
     drawTex(floor_, v, gx + layout_.imgX + layout_.floorX, gy + layout_.imgY + layout_.floorY);
 
     // Room floors + tile grid.
@@ -704,10 +728,6 @@ void ShipView::draw(const View& v, gfx::QuadBatch& qb, const Ship& ship) const {
                        float(shields_->h), tint};
         plat::drawSprites(shields_->handle, &s, 1, true);
     }
-    // Cloaked: a translucent blue veil in the hull's shape over the whole ship, so it reads as
-    // "phased out" (the original fades the ship; our look is an approximation). This is also the
-    // cue for "the other side's weapons are paused" (wiki "Cloaking").
-    if (ship.cloaked() && !ship.destroyed()) drawHull(v, gx + layout_.imgX, gy + layout_.imgY, rgba(90, 150, 230, 120));
 }
 
 }  // namespace game
