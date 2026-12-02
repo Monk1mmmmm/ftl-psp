@@ -26,17 +26,20 @@ constexpr float kO2BreachDrain = 6.0f;     // %/s per breached tile
 // Open door to space empties the room instantly (wiki "Oxygen": "an airlock instantly drains the O2 in the room it is
 // opened in, and quickly drains the O2 from the connected rooms with opened doors").
 constexpr float kO2DoorFlow = 2.5f;        // UNVERIFIED: fraction of difference equalized per second through open doors
-constexpr float kO2FireUse = 1.5f;         // %/s per burning tile
+constexpr float kO2FireUse = 0.96f;        // %/s per burning tile (wiki "Fires")
 constexpr float kO2LaniusDrain = 1.0f;     // %/s per lanius in room
 constexpr float kSuffocateBelow = 5.0f;    // % O2
 constexpr float kSuffocateDps = 6.4f;      // crew hp/s
-constexpr float kFireDps = 5.0f;           // crew hp/s while standing in fire
-constexpr float kFireNeedsO2 = 10.0f;      // fire dies below this O2 %
-constexpr float kFireGrow = 8.0f;          // fire strength/s while it has oxygen
-constexpr float kFireStarve = 25.0f;       // strength/s lost without oxygen
-constexpr float kFireSpreadChance = 0.10f; // per burning tile per second to each neighbour
+// Fire: wiki "Fires" (ftl.fandom.com, web.archive.org copy) and the community fire notes it links
+// (xftl doc/fires). Details and confidence: docs/mechanics/fire.md.
+constexpr float kFireDps = 2.128f;         // crew hp/s per burning tile in the crew's room
+constexpr float kFireNeedsO2 = 10.0f;      // below this O2 % a fire starts to starve
+constexpr float kFireStarveRate = 0.48f;   // starvation timer drain/s = (5 - adjacent fires) x this
+constexpr float kFireSpreadOpen = 1.6f;    // spread counter drain/s per adjacent fire: same room / open / hacked door
+constexpr float kFireSpreadDoor = 32.0f / 35.0f;  // closed level-1 door (or no / disabled door system)
+constexpr float kFireSpreadBlast = 0.16f;  // closed door of level 2+
 constexpr float kFireSysDamage = 0.08f;    // system bars/s per burning tile in the room
-constexpr float kFightRate = 30.0f;        // fire strength/s removed per crew
+constexpr float kFireFight = 8.0f;         // fire hp/s x repairMul x fireMul (human 9.6/s)
 constexpr float kBreachRepair = 20.0f;     // breach points/s per crew
 constexpr float kSysRepair = 0.18f;        // bars/s per crew (one bar ~5.5 s)
 constexpr float kMedbayHealPerBar = 6.4f;  // hp/s, a level-1 medbay (nano medbay base)
@@ -108,8 +111,8 @@ RaceTraits raceTraits(const std::string& r) {
     RaceTraits t;
     if (r == "engi") { t.repairMul = 2.0f; t.fightMul = 0.5f; }
     else if (r == "mantis") { t.repairMul = 0.5f; t.moveMul = 1.2f; t.fightMul = 1.5f; }
-    else if (r == "rock") { t.maxHp = 150; t.fireImmune = true; t.moveMul = 0.5f; }
-    else if (r == "crystal") { t.maxHp = 125; t.moveMul = 0.8f; t.suffocateMul = 0.5f; }  // wiki "Crystal"
+    else if (r == "rock") { t.maxHp = 150; t.fireImmune = true; t.moveMul = 0.5f; t.fireMul = 2.0f; }
+    else if (r == "crystal") { t.maxHp = 125; t.moveMul = 0.8f; t.suffocateMul = 0.5f; t.fireMul = 1.0f; }  // wiki "Crystal"
     else if (r == "energy") { t.maxHp = 70; t.powers = true; }  // zoltan
     else if (r == "slug") { t.maxHp = 100; }
     else if (r == "anaerobic") { t.needsO2 = false; t.drainsO2 = true; }  // lanius
@@ -181,7 +184,6 @@ bool Ship::init(const data::ShipBlueprint& bp, const data::ShipLayout& layout, c
     }
     tiles_.assign(grid_.size(), TileState{});
     rooms_.assign(size_t(layout_.roomCount), RoomState{});
-    fireSpreadAcc_ = 0;
 
     for (const data::ShipSystemDef& d : bp.systems) {
         if (!d.start) continue;
@@ -1076,7 +1078,7 @@ void Ship::stunRoom(int roomId, float seconds) {
         }
 }
 
-int Ship::takeHit(int roomId, const data::WeaponBlueprint& w, int damageOverride, int boost) {
+int Ship::takeHit(int roomId, const data::WeaponBlueprint& w, int damageOverride, int boost, bool rollFire) {
     int dmg = damageOverride >= 0 ? damageOverride : w.damage;
     int ion = w.ion;
     if (boost > 0) {
@@ -1097,7 +1099,11 @@ int Ship::takeHit(int roomId, const data::WeaponBlueprint& w, int damageOverride
     ionize(roomId, ion);
     if (w.stun > 0) stunRoom(roomId, w.stun);
     else if (w.stunChance > 0 && rng_.below(10) < uint32_t(w.stunChance)) stunRoom(roomId, kDefaultStun);
-    if (w.fireChance > 0 && rng_.below(10) < uint32_t(w.fireChance)) startFire(roomId);
+    if (rollFire && w.fireChance > 0 && rng_.below(10) < uint32_t(w.fireChance)) {
+        startFire(roomId);
+        // wiki "Fires": the Fire Bomb (100 %) starts 1-2 fires in its room. Applied to any sure-fire bomb.
+        if (w.kind == data::WeaponType::Bomb && w.fireChance >= 10 && rng_.below(2)) startFire(roomId, true);
+    }
     if (w.breachChance > 0 && rng_.below(10) < uint32_t(w.breachChance)) breachRoom(roomId);
     return hullDmg;
 }
@@ -1319,17 +1325,24 @@ void Ship::tickInternalDrones(float dt) {
                 }
                 break;
             case data::DroneType::Repair: {
-                // Fix the first damaged system (or breach) found; works like one engi.
+                // Puts out fires first (wiki "Fires": repair drones head to rooms on fire), then
+                // fixes the first damaged system found; works like one engi.
                 if (d.room >= 0) {
                     const SystemState* s = systemInRoom(d.room);
-                    if (!s || s->damage <= 0) d.room = -1;
+                    if (roomFires(d.room) <= 0 && (!s || s->damage <= 0)) d.room = -1;
                 }
                 if (d.room < 0) {
+                    for (int i = 0; i < layout_.roomCount && d.room < 0; ++i)
+                        if (roomFires(layout_.rooms[i].id) > 0) d.room = layout_.rooms[i].id;
                     for (const SystemState& s : systems_)
-                        if (s.damage > 0) { d.room = s.room; break; }
+                        if (d.room < 0 && s.damage > 0) { d.room = s.room; break; }
                     d.travel = 0;  // new target: walk there
                 }
                 if (d.room < 0 || !droneArrive(d, dt)) break;
+                if (roomFires(d.room) > 0) {  // engi: repair x2, fire x1.2
+                    fightFire(d.room, kFireFight * 2.0f * 1.2f * dt);
+                    break;
+                }
                 for (SystemState& s : systems_)
                     if (s.room == d.room && s.damage > 0) {
                         s.repairProgress += kSysRepair * 2.0f * dt;
@@ -1425,12 +1438,97 @@ int Ship::livingCrew() const {
     return n;
 }
 
-void Ship::startFire(int roomId) {
+void Ship::startFire(int roomId, bool unburnt) {
     const data::Room* r = layout_.room(roomId);
     if (!r) return;
-    int slot = int(rng_.below(uint32_t(r->w * r->h)));
+    const int n = r->w * r->h;
+    if (n <= 0) return;
+    int slot = int(rng_.below(uint32_t(n)));
+    if (unburnt) {  // the slot-th unburnt tile, wrapping; nothing if the room is all ablaze
+        int free = n - roomFires(roomId);
+        if (free <= 0) return;
+        slot %= free;
+        for (int i = 0; i < n; ++i) {
+            const TileState* t = tileMut(r->x + i % r->w, r->y + i / r->w);
+            if (t && t->fire <= 0 && slot-- == 0) {
+                slot = i;
+                break;
+            }
+        }
+    }
+    // One fire per tile; a new fire has full health (wiki "Fires"). Hitting a burning tile adds nothing.
     if (TileState* t = tileMut(r->x + slot % r->w, r->y + slot / r->w))
-        if (t->fire <= 0 && roomOxygen(roomId) >= kFireNeedsO2) t->fire = 30;  // no air, no fire (UNVERIFIED start rule)
+        if (t->fire <= 0 && roomOxygen(roomId) >= kFireNeedsO2) {  // no air, no fire (UNVERIFIED start rule)
+            t->fire = 100;
+            t->fireStarve = t->fireSpread = 0;
+        }
+}
+
+int Ship::tileKeyAt(float gx, float gy) const {
+    int tx = int(floorf(gx / T)), ty = int(floorf(gy / T));
+    if (roomAt(tx, ty) < 0) return -1;
+    return (ty - gy0_) * gw_ + (tx - gx0_);
+}
+
+void Ship::igniteAt(float gx, float gy) {
+    const int tx = int(floorf(gx / T)), ty = int(floorf(gy / T)), room = roomAt(tx, ty);
+    TileState* t = tileMut(tx, ty);
+    if (t && room >= 0 && t->fire <= 0 && roomOxygen(room) >= kFireNeedsO2) {  // as startFire
+        t->fire = 100;
+        t->fireStarve = t->fireSpread = 0;
+    }
+}
+
+int Ship::roomFires(int roomId) const {
+    const data::Room* r = layout_.room(roomId);
+    if (!r) return 0;
+    int n = 0;
+    for (int y = r->y; y < r->y + r->h; ++y)
+        for (int x = r->x; x < r->x + r->w; ++x) {
+            const TileState* t = tile(x, y);
+            n += t && t->fire > 0;
+        }
+    return n;
+}
+
+int Ship::adjacentFires(int tx, int ty, float* spreadRate) const {
+    static const int kN[4][2] = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+    const int room = roomAt(tx, ty);
+    int n = 0;
+    float rate = 0;
+    for (const auto& d : kN) {
+        int nx = tx + d[0], ny = ty + d[1];
+        int nr = roomAt(nx, ny);
+        if (nr < 0) continue;
+        const TileState* t = tile(nx, ny);
+        if (!t || t->fire <= 0) continue;
+        float r = kFireSpreadOpen;
+        if (nr != room) {  // other room: only through a door (any kind); walls block
+            int di = doorBetween(tx, ty, nx, ny);
+            if (di < 0) continue;
+            const DoorState& ds = doors_[size_t(di)];
+            const SystemState* ds2 = system(data::SYS_DOORS);
+            if (!ds.open() && !ds.locked && !(ds2 && ds2->hacked > 0))
+                r = doorLevel() >= 2 ? kFireSpreadBlast : kFireSpreadDoor;
+        }
+        ++n;
+        rate += r;
+    }
+    if (spreadRate) *spreadRate = rate;
+    return n;
+}
+
+void Ship::fightFire(int roomId, float rate) {
+    // All fighters in a room work the same fire (wiki "Fires"): the weakest, first in scan order.
+    const data::Room* r = layout_.room(roomId);
+    if (!r) return;
+    TileState* best = nullptr;
+    for (int y = r->y; y < r->y + r->h; ++y)
+        for (int x = r->x; x < r->x + r->w; ++x) {
+            TileState* t = tileMut(x, y);
+            if (t && t->fire > 0 && (!best || t->fire < best->fire)) best = t;
+        }
+    if (best && (best->fire -= rate) <= 0) best->fire = best->fireStarve = 0;
 }
 
 void Ship::breachRoom(int roomId) {
@@ -1496,19 +1594,29 @@ void Ship::tickOxygen(float dt) {
 }
 
 void Ship::tickFire(float dt) {
-    // Growth / starvation and system damage.
+    // Per burning tile: system damage, O2 starvation. Per unburnt tile next to fire: spread.
+    // Fires never grow or heal; only crew / drones / Fire Suppression lower their health.
     for (int i = 0; i < layout_.roomCount; ++i) {
         const data::Room& r = layout_.rooms[i];
-        float o2 = rooms_[size_t(i)].oxygen;
+        const float o2 = rooms_[size_t(i)].oxygen;
         int burning = 0;
         for (int y = r.y; y < r.y + r.h; ++y)
             for (int x = r.x; x < r.x + r.w; ++x) {
                 TileState* t = tileMut(x, y);
                 if (t->fire <= 0) continue;
-                t->fire += (o2 >= kFireNeedsO2 ? kFireGrow : -kFireStarve) * dt;
-                t->fire = fminf(100.0f, t->fire);
-                if (t->fire <= 0) t->fire = 0;
-                else ++burning;
+                // Starvation: the first time a fire meets < 10 % O2 a 5-14 s timer starts. It runs
+                // down at (5 - adjacent fires) x 0.48 per second, whatever the O2 does afterwards; once
+                // run out the fire goes out as soon as its room is below 10 %.
+                if (t->fireStarve == 0 && o2 < kFireNeedsO2) t->fireStarve = 5.0f + float(rng_.below(10));
+                if (t->fireStarve > 0) {
+                    t->fireStarve -= float(5 - adjacentFires(x, y, nullptr)) * kFireStarveRate * dt;
+                    if (t->fireStarve <= 0) t->fireStarve = -1;
+                }
+                if (t->fireStarve < 0 && o2 < kFireNeedsO2) {
+                    t->fire = t->fireStarve = 0;
+                    continue;
+                }
+                ++burning;
             }
         if (burning)
             for (SystemState& s : systems_)
@@ -1517,34 +1625,35 @@ void Ship::tickFire(float dt) {
                     while (s.damageAcc >= 1.0f && s.damage < s.capacity) {
                         s.damageAcc -= 1.0f;
                         damageSystemInRoom(r.id, 1);
+                        // wiki "Fires": burning a system down completely also costs 1 hull.
+                        if (s.damage >= s.capacity && hull_ > 0) --hull_;
                     }
                 }
     }
-    // Spread, evaluated once per second for determinism and cheapness.
-    fireSpreadAcc_ += dt;
-    if (fireSpreadAcc_ < 1.0f) return;
-    fireSpreadAcc_ -= 1.0f;
-    int ignite[64], ni = 0;
+    // Spread: a tile next to fire gets a counter of 10-49; each adjacent fire drains it per second
+    // by the door between them (1.6 same room / open / hacked, 32/35 closed level 0-1, 0.16 level
+    // 2+). At 0 the tile ignites; with no fire next to it the counter clears. UNVERIFIED: no spread
+    // into a room below 10 % O2 (same rule as startFire).
     for (int ty = gy0_; ty < gy0_ + gh_; ++ty)
         for (int tx = gx0_; tx < gx0_ + gw_; ++tx) {
-            const TileState* t = tileMut(tx, ty);
-            if (!t || t->fire <= 0) continue;
-            static const int kN[4][2] = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
-            for (const auto& n : kN) {
-                int nx = tx + n[0], ny = ty + n[1];
-                int nr = roomAt(nx, ny);
-                if (nr < 0) continue;
-                if (nr != roomAt(tx, ty)) {  // other room: only through an open door
-                    int d = doorBetween(tx, ty, nx, ny);
-                    if (d < 0 || !doors_[size_t(d)].open()) continue;
-                }
-                if (roomOxygen(nr) < kFireNeedsO2) continue;
-                if (rng_.below(1000) < uint32_t(kFireSpreadChance * 1000) && ni < 64)
-                    ignite[ni++] = (ny - gy0_) * gw_ + (nx - gx0_);
+            const int room = roomAt(tx, ty);
+            if (room < 0) continue;
+            TileState* t = tileMut(tx, ty);
+            if (t->fire > 0) continue;
+            float rate = 0;
+            if (adjacentFires(tx, ty, &rate) == 0 || roomOxygen(room) < kFireNeedsO2) {
+                t->fireSpread = 0;
+                continue;
             }
+            if (t->fireSpread <= 0) t->fireSpread = 10.0f + float(rng_.below(40));
+            t->fireSpread -= rate * dt;
+            if (t->fireSpread <= 0) t->fireSpread = -1;  // ignites below, after the scan
         }
-    for (int k = 0; k < ni; ++k)
-        if (tiles_[size_t(ignite[k])].fire <= 0) tiles_[size_t(ignite[k])].fire = 20;
+    for (TileState& t : tiles_)
+        if (t.fireSpread < 0) {
+            t.fire = 100;
+            t.fireSpread = t.fireStarve = 0;
+        }
 }
 
 bool Ship::walkTo(Crew& c, int tx, int ty) {
@@ -1580,7 +1689,8 @@ void Ship::tickJobs(float dt) {
                 const TileState* t = tileMut(x, y);
                 int k = t->fire > 0 ? 1 : t->breach > 0 ? 2 : 0;
                 if (!k || (kind && k > kind)) continue;
-                float d = fabsf(float(x - c.tileX)) + fabsf(float(y - c.tileY));
+                // Fire: everyone takes the weakest fire (same pick as fightFire). Breach: nearest.
+                float d = k == 1 ? t->fire : fabsf(float(x - c.tileX)) + fabsf(float(y - c.tileY));
                 if (!kind || k < kind || d < best) {
                     kind = k;
                     best = d;
@@ -1623,7 +1733,10 @@ void Ship::tickJobs(float dt) {
         if (c.moving) continue;
         c.manning = false;
         TileState* t = tileMut(jx, jy);
-        if (kind == 1) t->fire = fmaxf(0.0f, t->fire - kFightRate * c.traits.fireMul * dt);
+        if (kind == 1) {  // wiki "Fires": 8 x repair x fire multiplier per second; a fire has 100 health
+            t->fire -= kFireFight * c.traits.repairMul * c.traits.fireMul * dt;
+            if (t->fire <= 0) t->fire = t->fireStarve = 0;
+        }
         else if (kind == 2) t->breach = fmaxf(0.0f, t->breach - kBreachRepair * c.traits.repairMul * dt);
         else if (sys) {
             sys->repairProgress += kSysRepair * c.traits.repairMul * dt;
@@ -1640,21 +1753,25 @@ void Ship::tickCrewHazards(float dt) {
     const float o2Masks = 1.0f - augValue("O2_MASKS", 0.5f);       // half damage from low oxygen
     const float nano = augValue("NANO_MEDBAY", 0.25f);             // heal outside the medbay
     // Slug Repair Gel / Fire Suppression: breaches / fires fix themselves (wiki "Augmentations":
-    // gel = 75 % of a crewman (1 - value), suppression = a Crystal crewman (83 %) per burning tile).
+    // gel = 75 % of a crewman (1 - value); suppression = a Crystal crewman per burning tile, wiki
+    // "Fires": 8 x repair 1 x fire 1.0 = 8 fire health/s).
     const float gel = hasAugment("SLUG_GEL") ? 1.0f - augValue("SLUG_GEL", 0.25f) : 0.0f;
-    const float ext = hasAugment("FIRE_EXTINGUISHERS") ? 0.83f : 0.0f;
+    const float ext = hasAugment("FIRE_EXTINGUISHERS") ? kFireFight * 1.0f : 0.0f;
     if (gel > 0 || ext > 0)
         for (TileState& t : tiles_) {
             if (gel > 0 && t.breach > 0) t.breach = fmaxf(0.0f, t.breach - kBreachRepair * gel * dt);
-            if (ext > 0 && t.fire > 0) t.fire = fmaxf(0.0f, t.fire - kFightRate * ext * dt);
+            if (ext > 0 && t.fire > 0 && (t.fire -= ext * dt) <= 0) t.fire = t.fireStarve = 0;
         }
     for (Crew& c : crew_) {
         if (!c.alive) continue;
         float o2 = roomOxygen(c.room);
         if (c.traits.needsO2 && o2 < kSuffocateBelow)
             c.hp -= kSuffocateDps * c.traits.suffocateMul * (hostile(c) ? 1.0f : o2Masks) * dt;
-        const TileState* t = tileMut(c.tileX, c.tileY);
-        if (t && t->fire > 0 && !c.traits.fireImmune) c.hp -= kFireDps * dt;
+        // wiki "Fires": 2.128 hp/s for each fire in the room, wherever in the room (rock / drones immune).
+        if (!c.traits.fireImmune) {
+            const int fires = roomFires(c.room);
+            if (fires > 0) c.hp -= kFireDps * float(fires) * dt;
+        }
         if (med && med->power > 0 && c.room == med->room && !c.traits.drone) {
             // wiki "Medbay": 6.4 / 9.6 / 19.2 hp/s by power; hacked: 13 hp/s damage
             static const float kMedRate[4] = {0, 6.4f, 9.6f, 19.2f};
@@ -2030,7 +2147,7 @@ void Ship::saveState(core::SaveWriter& w) const {
     for (int y = 0; y < gh_; ++y)
         for (int x = 0; x < gw_; ++x) {
             const TileState& t = tiles_[size_t(y * gw_ + x)];
-            if (t.fire > 0 || t.breach > 0) w.key("tile").i(x + gx0_).i(y + gy0_).f(t.fire).f(t.breach);
+            if (t.fire > 0 || t.breach > 0) w.key("tile").i(x + gx0_).i(y + gy0_).f(t.fire).f(t.breach).f(t.fireStarve);
         }
     for (size_t i = 0; i < rooms_.size(); ++i)
         if (rooms_[i].oxygen < 100) w.key("o2").i(layout_.rooms[i].id).f(rooms_[i].oxygen);
@@ -2158,6 +2275,7 @@ bool Ship::loadState(core::SaveReader& r, const data::Blueprints& bps) {
             if (TileState* t = tileMut(int(r.i(0)), int(r.i(1)))) {
                 t->fire = r.f(2);
                 t->breach = r.f(3);
+                t->fireStarve = r.f(4);  // older saves: 0 = timer not started
             }
         } else if (r.is("o2")) {
             int ri = roomIndex(int(r.i(0)));

@@ -46,7 +46,7 @@ stack. **All UNVERIFIED** except where the wiki is cited.
 | `O2_MASKS` | own crew take (1 − 0.5 [0.5]) × suffocation damage |
 | `NANO_MEDBAY` | own crew (not drones) outside a powered medbay heal at the level-1 medbay rate × 0.25 [0.25] = 1.6 hp/s (wiki "Augmentations", "Medbay") |
 | `SLUG_GEL` | every breach repairs itself at 1 − 0.25 [0.25] = 75 % of one crewman's rate (wiki "Augmentations"; reading the XML value as the slowdown is our inference) |
-| `FIRE_EXTINGUISHERS` | every burning tile is fought at a Crystal crewman's rate, 83 % (wiki "Augmentations", "Crystal"; no value read) |
+| `FIRE_EXTINGUISHERS` | every burning tile is fought at a Crystal crewman's rate, 8 fire health/s (wiki "Augmentations", "Fires"; no value read; docs/mechanics/fire.md) |
 | `CREW_STIMS` | own crew move speed ×(1 + 0.25 [0.25]) |
 | `EXPLOSIVE_REPLICATOR` | 0.5 [0.5] chance a missile weapon's shot costs no missile; still needs the missiles in stock |
 | `DEFENSE_SCRAMBLER` | the other side's defense drones (anti-drone too) do nothing (no value) |

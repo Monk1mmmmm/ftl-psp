@@ -215,12 +215,9 @@ void ShipView::drawTileAnims(const View& v, const Ship& ship) const {
                     u0 = (a->x + bf) * fu;
                     u1 = u0 + fu;
                 }
-                uint32_t tint = 0xFFFFFFFF;
-                if (fx.fire) {  // weak fires fade
-                    int al = 120 + int(ts->fire * 1.35f);
-                    if (al > 255) al = 255;
-                    tint = uint32_t(al) * 0x01010101u;
-                }
+                // Fire: full strength while its health lasts, gone the moment it is out (observed in the
+                // original: no fade while crew fight it; docs/mechanics/fire.md).
+                const uint32_t tint = 0xFFFFFFFF;
                 sp[n++] = plat::Sprite{floorf(cx - w / 2 + 0.5f), floorf(cy - h / 2 + 0.5f), w, h, u0, row * fv,
                                        u1, (row + 1) * fv, tint};
             }

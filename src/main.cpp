@@ -1633,6 +1633,14 @@ struct ShipViewer {
             }
             static const bool godMode = getenv("FTLPSP_GODMODE") != nullptr;  // tests / screenshots only
             if (godMode) sim.repairHull(100);
+            static bool fireHookDone = false;  // FTLPSP_FIRE=room[:count]: tests / screenshots only
+            if (!fireHookDone) {
+                fireHookDone = true;
+                if (const char* e = getenv("FTLPSP_FIRE")) {
+                    const char* c = strchr(e, ':');
+                    for (int k = 0, n = c ? atoi(c + 1) : 1; k < n; ++k) sim.startFire(atoi(e));
+                }
+            }
             game::Battle::Result before = battle.result();
             if (enemyOk) battle.tick(1.0f / 60.0f);
             {  // The enemy cloaks (at once at the fight start, wiki "Cloaking"): say why our weapons stop.

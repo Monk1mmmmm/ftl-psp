@@ -40,6 +40,8 @@ struct Projectile {
     float bx1 = 0, by1 = 0;
     float sweep = 0;
     uint64_t roomsHit = 0;  // bit per room index already damaged
+    uint64_t roomsBurn = 0;  // beam: rooms actually hit (fire rolls per tile there)
+    int lastFireTile = -1;   // beam: last tile rolled for fire
     bool blocked = false;
     bool superHit = false;     // beams: this swipe has already damaged a super shield
     bool superPassed = false;  // resisted ion shot that goes through the super shield (a game bug)

@@ -29,7 +29,7 @@ enum class Facing : uint8_t { Down, Up, Left, Right };
 struct RaceTraits {
     float maxHp = 100;
     float repairMul = 1;   // repair / breach-fixing speed
-    float fireMul = 1;     // fire fighting speed
+    float fireMul = 1.2f;  // fire fighting multiplier on top of repairMul (wiki "Fires": rock 2.0, crystal 1.0)
     float moveMul = 1;
     float fightMul = 1;    // melee damage
     float suffocateMul = 1;  // crystal: reduced suffocation damage
@@ -123,8 +123,10 @@ struct DoorState {
 };
 
 struct TileState {
-    float fire = 0;    // fire strength 0..100 (0 = none)
-    float breach = 0;  // breach integrity left to repair 0..100 (0 = none)
+    float fire = 0;        // fire health 0..100 (0 = none); only fire fighting lowers it, never regrows
+    float breach = 0;      // breach integrity left to repair 0..100 (0 = none)
+    float fireStarve = 0;  // burning tile: O2-starvation timer (0 not started, <0 run out; docs/mechanics/fire.md)
+    float fireSpread = 0;  // unburnt tile next to fire: spread counter (0 none)
 };
 
 struct RoomState {
@@ -292,7 +294,9 @@ public:
     // Applies a projectile hit to a room (hull, system, crew, ion, stun, fire/breach rolls).
     // hullDamage: false for beams after the first point of a room etc. Returns hull damage done.
     // boost: chain damage weapons, added to ion (ion weapons) or damage.
-    int takeHit(int roomId, const data::WeaponBlueprint& w, int damageOverride = -1, int boost = 0);
+    // rollFire: false for beams, which roll fireChance per tile instead (igniteAt).
+    int takeHit(int roomId, const data::WeaponBlueprint& w, int damageOverride = -1, int boost = 0,
+                bool rollFire = true);
     void damageCrewInRoom(int roomId, float hp, bool hostileOnly = false);
     void ionize(int roomId, int bars);
     void stunRoom(int roomId, float seconds);
@@ -301,7 +305,11 @@ public:
     core::Rng& rng() { return rng_; }
 
     // Hazards (combat / events / dev menu).
-    void startFire(int roomId);    // ignites a random tile of the room
+    void startFire(int roomId, bool unburnt = false);  // ignites a random (unburnt) tile of the room
+    // Tile under grid point (gx, gy) as a key (-1 outside rooms) / ignite it. Beams: fire per tile.
+    int tileKeyAt(float gx, float gy) const;
+    void igniteAt(float gx, float gy);
+    int roomFires(int roomId) const;  // burning tiles in the room
     void breachRoom(int roomId);   // breaches a random tile of the room
     void damageSystemInRoom(int roomId, int bars = 1);  // negative = repair
 
@@ -454,7 +462,8 @@ private:
     core::Rng rng_{0x5eed};
     core::Rng nameRng_{0x6e616d65};  // crew names only (keeps the sim RNG sequence unchanged)
     void nameCrew(Crew& c);
-    float fireSpreadAcc_ = 0;
+    int adjacentFires(int tx, int ty, float* spreadRate) const;  // fire neighbours (no walls between)
+    void fightFire(int roomId, float rate);  // lowers the room's weakest fire (all fighters share one)
     std::vector<WeaponState> weapons_;
     std::vector<WeaponState> artillery_;
     std::vector<DroneState> drones_;

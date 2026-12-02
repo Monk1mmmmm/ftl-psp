@@ -133,8 +133,8 @@ system (checked over blueprints/autoBlueprints/dlcBlueprints[Overwrite]). Lanius
 Implemented (`Ship::resetOxygen`, `tickOxygen`, `startFire`):
 - No oxygen system: every room is 0 % from the start and stays 0 % (no leak/refill/door flow). Boarders suffocate
   at the normal rate; Lanius and drones are unaffected (needsO2 = false).
-- Rooms below 10 % O2 do not ignite (fire starts would die within ~1 s anyway). UNVERIFIED: the original may
-  let a fire flash and die; only the "dies out" part is from the wiki.
+- Rooms below 10 % O2 do not ignite (a fire there would starve out within 2–6 s, docs/mechanics/fire.md).
+  UNVERIFIED: the original may let a fire start and starve; only the "dies out" part is from the wiki.
 - Rendering uses the normal low-O2 tint, so every room shows the full red tint. UNVERIFIED: whether the original
   draws airless auto-ship rooms with the red hazard hatch rather than a flat tint.
 - Installing an oxygen system later (event) refills from 0 as usual. Previously these ships started at 100 % and

@@ -497,7 +497,18 @@ void Battle::tickBeam(Projectile& p, float dt) {
         int idx = -1;
         for (int i = 0; i < target->layout().roomCount; ++i)
             if (target->layout().rooms[i].id == room) idx = i;
-        if (idx < 0 || idx >= 64 || (p.roomsHit >> idx) & 1u) continue;
+        if (idx < 0 || idx >= 64) continue;
+        if ((p.roomsHit >> idx) & 1u) {
+            // wiki "Fires": beams roll fireChance per tile they sweep (Fire Beam 80 % per tile).
+            if (((p.roomsBurn >> idx) & 1u) && w.fireChance > 0) {
+                int tk = target->tileKeyAt(x, y);
+                if (tk >= 0 && tk != p.lastFireTile) {
+                    p.lastFireTile = tk;
+                    if (target->rng().below(10) < uint32_t(w.fireChance)) target->igniteAt(x, y);
+                }
+            }
+            continue;
+        }
         p.roomsHit |= uint64_t(1) << idx;
         // Zoltan shield: takes the swipe's damage once. If that breaks it, this room is spared and
         // the rest of the swipe goes on against the regular shields / hull.
@@ -534,7 +545,12 @@ void Battle::tickBeam(Projectile& p, float dt) {
             return n;
         };
         const int before = bio ? living() : 0;
-        if (target->takeHit(room, w, eff > 0 ? eff : 0) > 0) crystalVengeance(1 - p.fromSide);
+        if (target->takeHit(room, w, eff > 0 ? eff : 0, 0, false) > 0) crystalVengeance(1 - p.fromSide);
+        p.roomsBurn |= uint64_t(1) << idx;
+        if (w.fireChance > 0) {  // first tile of this room
+            p.lastFireTile = target->tileKeyAt(x, y);
+            if (p.lastFireTile >= 0 && target->rng().below(10) < uint32_t(w.fireChance)) target->igniteAt(x, y);
+        }
         if (bio) {
             p.bioKills += before - living();
             SideStats& st = stats_[p.fromSide];
