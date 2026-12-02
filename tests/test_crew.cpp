@@ -235,9 +235,50 @@ void autoManForSide(int side) {
     }
 }
 
+// Ships without an oxygen system (AUTO_*): airless from the start, boarders suffocate, no fires.
+// Rules: docs/mechanics/crew.md "Oxygen without an oxygen system".
+void airlessShip() {
+    data::ShipBlueprint bp;
+    data::ShipLayout L;
+    makeShip(bp, L);
+    {
+        game::Ship s;
+        s.setSide(1);
+        s.init(bp, L);
+        for (int r = 0; r < 3; ++r) CCHECK(s.roomOxygen(r) == 0.0f);
+        s.startFire(0);
+        run(s, 1);
+        bool anyFire = false;
+        for (int y = 0; y < 2; ++y)
+            for (int x = 0; x < 2; ++x) anyFire |= s.tile(x, y)->fire > 0;
+        CCHECK(!anyFire);
+        game::Crew c = member(0);
+        c.hp = c.traits.maxHp = 100;
+        int i = s.addCrew(c, 2);
+        run(s, 5);
+        CCHECK(s.crew(i).hp < 100 - 5 * 6.0f);  // suffocating ~6.4 hp/s
+        for (int r = 0; r < 3; ++r) CCHECK(s.roomOxygen(r) == 0.0f);
+        s.resetForCombat();
+        CCHECK(s.roomOxygen(1) == 0.0f);
+    }
+    {  // with an oxygen system the same ship starts full
+        data::ShipSystemDef o;
+        o.id = data::SYS_OXYGEN;
+        o.room = 1;
+        o.power = 1;
+        o.start = true;
+        bp.systems.push_back(o);
+        game::Ship s;
+        s.setSide(1);
+        s.init(bp, L);
+        CCHECK(s.roomOxygen(0) == 100.0f && s.roomOxygen(2) == 100.0f);
+    }
+}
+
 }  // namespace
 
 void testCrewSlots() {
+    airlessShip();
     slotsForSide(0);  // player ship: enemy boarders
     slotsForSide(1);  // enemy ship: player boarders
     autoManForSide(0);

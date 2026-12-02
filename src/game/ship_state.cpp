@@ -219,6 +219,8 @@ bool Ship::init(const data::ShipBlueprint& bp, const data::ShipLayout& layout, c
         free -= p;
     }
 
+    resetOxygen();
+
     // Crew: stations first (pilot, engines, weapons, shields), then other rooms. Placeholder.
     static const data::SystemId kOrder[] = {data::SYS_PILOT, data::SYS_ENGINES, data::SYS_WEAPONS, data::SYS_SHIELDS};
     size_t next = 0;
@@ -1428,7 +1430,7 @@ void Ship::startFire(int roomId) {
     if (!r) return;
     int slot = int(rng_.below(uint32_t(r->w * r->h)));
     if (TileState* t = tileMut(r->x + slot % r->w, r->y + slot / r->w))
-        if (t->fire <= 0) t->fire = 30;
+        if (t->fire <= 0 && roomOxygen(roomId) >= kFireNeedsO2) t->fire = 30;  // no air, no fire (UNVERIFIED start rule)
 }
 
 void Ship::breachRoom(int roomId) {
@@ -1450,6 +1452,10 @@ void Ship::damageSystemInRoom(int roomId, int bars) {
 
 void Ship::tickOxygen(float dt) {
     const SystemState* o2 = system(data::SYS_OXYGEN);
+    if (!o2) {  // no oxygen system (auto-ships, Lanius ships): airless, always 0 %
+        for (RoomState& r : rooms_) r.oxygen = 0.0f;
+        return;
+    }
     float refill = o2 && o2->power > 0 ? kO2RefillPerBar * float(o2->power) : -kO2Leak;
     if (o2 && o2->hacked > 0) refill = -kO2Leak * 3.0f;
     for (int i = 0; i < layout_.roomCount; ++i) {
@@ -1949,7 +1955,12 @@ void Ship::repairAll() {
         s.hacked = 0;
     }
     for (TileState& t : tiles_) t = TileState{};
-    for (RoomState& r : rooms_) r.oxygen = 100;
+    resetOxygen();
+}
+
+void Ship::resetOxygen() {
+    const float v = system(data::SYS_OXYGEN) ? 100.0f : 0.0f;
+    for (RoomState& r : rooms_) r.oxygen = v;
 }
 
 void Ship::resetForCombat() {
@@ -2037,7 +2048,7 @@ bool Ship::loadState(core::SaveReader& r, const data::Blueprints& bps) {
     cloneT_ = cloneLoss_ = 0;
     augments_.clear();
     for (TileState& t : tiles_) t = TileState{};
-    for (RoomState& rs : rooms_) rs.oxygen = 100;
+    resetOxygen();
     struct Pw { bool powered, deployed; };
     std::vector<Pw> wpw, dpw;
     std::vector<int> sysSeen;

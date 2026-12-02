@@ -77,6 +77,12 @@ void makeShip(data::ShipBlueprint& bp, data::ShipLayout& L) {
     sh.power = 2;
     sh.start = true;
     bp.systems.push_back(sh);
+    data::ShipSystemDef ox;  // ships without an oxygen system are airless
+    ox.id = data::SYS_OXYGEN;
+    ox.room = 1;
+    ox.power = 1;
+    ox.start = true;
+    bp.systems.push_back(ox);
     bp.crewClasses = {"human"};
     bp.crewCount = 1;
 }

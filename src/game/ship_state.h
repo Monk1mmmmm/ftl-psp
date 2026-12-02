@@ -419,6 +419,7 @@ private:
     void updateManning(Crew& c);
     void autoMan(int ci);  // idle own crew walk to their room's free console (docs/mechanics/crew.md)
     void tickOxygen(float dt);
+    void resetOxygen();  // 100 % with an oxygen system, 0 % without
     void tickFire(float dt);
     void tickCrewHazards(float dt);
     void tickJobs(float dt);

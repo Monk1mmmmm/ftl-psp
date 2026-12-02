@@ -46,6 +46,7 @@ void makeShip(data::ShipBlueprint& bp, data::ShipLayout& L, int shieldPower, int
     add(data::SYS_PILOT, 2, 1);
     add(data::SYS_ENGINES, 3, enginePower > 0 ? enginePower : 1);
     add(data::SYS_DRONES, 4, 4);
+    add(data::SYS_OXYGEN, 2, 1);  // ships without one are airless
     bp.crewClasses = {"human", "human", "human"};
     bp.crewCount = 3;
 }

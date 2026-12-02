@@ -121,3 +121,21 @@ Crystal crew take 0.5× suffocation damage (FTL wiki "Crystal", ftl.fandom.com (
 | All crew dead | still game over, whatever is queued |
 
 - No skill loss (no skills modelled). The queue is saved (docs/formats/save.md). HUD: "Cloning n" with a progress bar.
+
+## Oxygen without an oxygen system
+
+Sources: ftl.fandom.com "Boarding" (via web.archive.org): "Boarding Auto-ships requires suitable crew and/or
+systems: these ships lack oxygen. Using Lanius is safe, while sending other races can pose a risk to them."
+"Oxygen": suffocation at <=5 % O2, 6.4 HP/s; fires die below 10 % O2; pink/red tint = low O2, red lines = <=5 %.
+Data: `AUTO_BASIC`, `AUTO_ASSAULT` (+ `_DLC`) in autoBlueprints.xml are the only ship blueprints without an `<oxygen>`
+system (checked over blueprints/autoBlueprints/dlcBlueprints[Overwrite]). Lanius ships do have one.
+
+Implemented (`Ship::resetOxygen`, `tickOxygen`, `startFire`):
+- No oxygen system: every room is 0 % from the start and stays 0 % (no leak/refill/door flow). Boarders suffocate
+  at the normal rate; Lanius and drones are unaffected (needsO2 = false).
+- Rooms below 10 % O2 do not ignite (fire starts would die within ~1 s anyway). UNVERIFIED: the original may
+  let a fire flash and die; only the "dies out" part is from the wiki.
+- Rendering uses the normal low-O2 tint, so every room shows the full red tint. UNVERIFIED: whether the original
+  draws airless auto-ship rooms with the red hazard hatch rather than a flat tint.
+- Installing an oxygen system later (event) refills from 0 as usual. Previously these ships started at 100 % and
+  leaked 0.4 %/s, so boarders had ~4 minutes of air.
