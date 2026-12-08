@@ -39,6 +39,9 @@ public:
     // One random name of a list (weapon launch / hit sounds).
     void playOne(const std::vector<std::string>& names, float pan = 0);
     void preload(const std::string& name);  // decode now (e.g. weapon sounds at fight start)
+    // Looping sound (sounds.xml loop="true": fire, repair, extinguish, air leak ...): call every frame
+    // with whether it should sound; it starts on the first `true` (once decoded) and stops on `false`.
+    void sustain(const std::string& name, bool on, float pan = 0);
 
     // Music track from sounds.xml <music> by name ("civilian"); "" stops. Same track = no-op.
     void playTrack(const std::string& track);
@@ -70,7 +73,8 @@ private:
         double at;
     };
     void request(const std::string& file);
-    void start(const Pcm* p, float volume, float pan);
+    void start(const Pcm* p, float volume, float pan, bool loop = false);
+    std::map<std::string, bool> loops_;  // sustain(): name -> currently looping
     void evict();
     void closeStream(Stream* s);  // hand a music stream back to the loader to free
     std::vector<Stream*> zombies_;  // close requests that didn't fit the queue yet

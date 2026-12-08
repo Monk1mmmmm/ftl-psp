@@ -21,7 +21,7 @@ Sources: weapon/drone/ship XML (stats), public FTL wiki / modding docs (rules), 
 | Shields: a projectile hitting ≥1 layer pops exactly one layer and does nothing else (regardless of damage) | wiki |
 | Shield piercing (`pierces()`): only bombs always bypass. Every other shot, missiles included, passes only when `sp` ≥ shield layers (all real missile blueprints: sp 5; Crystal shards: sp 1 = one layer only) | XML + wiki |
 | Ion: each `ion` point locks one bar of the hit system for 5 s (timer refreshes on each hit). Ion hitting shields pops a layer **and** ionizes the shield system | wiki, timing UNVERIFIED |
-| System power bars (HUD): ionized, event-limited (`limit`) and (while hacked) powered bars are cyan with the original crossed-out bar art (`img/systemUI/manning_bar_ion.png`); Zoltan bars yellow | user-reported original look |
+| System power bars (HUD): ionized and event-limited (`limit`) bars are cyan with the original crossed-out bar art (`img/systemUI/manning_bar_ion.png`); Zoltan bars yellow; powered bars of a hacked system (pulse active) purple, see docs/mechanics/hacking.md | user-reported original look; hacked colour UNVERIFIED |
 | Beams (Zoltan shield: see Defenses): never miss (60 % blocked while target cloaked, UNVERIFIED); `sp` cancels layers: layers = max(0, layers at first contact − `sp`); damage per room = `damage − layers`; each room hit once; don't pop layers; zero-damage beams (fire/bio) blocked by any remaining layer. Federation artillery: sp 5 | wiki + XML |
 | Beam geometry: starts at the aimed point (exact cursor position inside a room; AI: room center), sweeps `length` original px toward the aimed direction over 1 s; the aim UI previews the same segment and the rooms it crosses (`Ship::beamRooms`) | UNVERIFIED (observed original UI) |
 | Flak (`BURST`): each real `<projectile>` (fake="false") picks its own point uniformly over the disc of `radius` px (ship grid px, = tile 35 px) around the aimed room's centre; it hits the room containing that point (neighbour or target), or misses automatically if the point is in no room (no evasion roll, no shield hit); each shard rolls evasion/shields separately and flies to its own point (outside-room shards fly past). Aiming UI: red circle of `radius` around the target room. Radii: Adv. Flak 40, Flak I 42, Flak II 55, Flak Artillery 35, Swarm (MISSILE_CHARGEGUN) 31 (only BURST blueprints in the data carry `<radius>`). Check: wiki lists 89.59 % in-room for Adv. Flak on a 2x2 room; area-uniform sampling gives 89.6 % (radius-uniform would give 94.5 %). Sources: ftl.fandom.com "Flak (Weapons)" ("Understanding flak accuracy"), vigaroe.com/Analyses/FTL/Flak, subsetgames forum weapons spreadsheet. Fake pieces (`<projectile fake="true">`, 3/3/6/7 per volley): drawn with the real ones (`Battle::fakeShots`, own list, own counter-hash RNG), same radius disc, stop at an up shield bubble, fly on when outside rooms; purely cosmetic, never roll evasion, hit, damage or make sounds/text. UNVERIFIED deviation: the wiki says fake flak can be evaded (extra MISS notices) and distracts / collides with defense drones; deliberately not simulated. UNVERIFIED: Flak Artillery reportedly picks a random room per shard first (Reddit observation), not implemented. |
@@ -69,9 +69,10 @@ shots of a volley can come from other directions.
 ## Drones
 
 Deploying costs one drone part; a deployed drone survives depower/repower until destroyed or until a jump.
-A jump loses every deployed drone (`Ship::onJump`; the Drone Recovery Arm refunds their parts). Drones left
-powered relaunch at the next fight (`Battle::start`) for a part each, or switch off if there is none
-(boarding drones don't auto-relaunch there). UNVERIFIED.
+A jump retracts every deployed drone and switches all drones off (`Ship::onJump`; the Drone Recovery Arm
+refunds the parts of deployed ones). Nothing relaunches by itself and no part is spent on a jump: the
+player powers a drone on again (1 part) when wanted. (Requested behaviour; the previous rule was an
+automatic relaunch at the next fight for a part each.) UNVERIFIED against the original.
 Drone power comes from the drones system like weapons.
 `BOSS_DEFENSE_2` (no `<target>`, `<level>2</level>`) is parsed as a Defense Mk II that also shoots lasers
 (`parseDrone`, UNVERIFIED).
@@ -82,7 +83,7 @@ exclusion is UNVERIFIED).
 | Type | Behaviour (UNVERIFIED rates) |
 |---|---|
 | COMBAT | orbits enemy, fires its `weaponBlueprint` every `30 / speed` s (speed 15 → 2 s) at AI-picked rooms |
-| DEFENSE | shoots one incoming projectile per `cooldown`: target MISSILES = missiles, `drone_targetable` weapons, hacking & boarding drones; LASERS also lasers/flak (50 % hit); DRONES (anti-drone) destroys enemy Combat, Defense and Shield drones, one per shot |
+| DEFENSE | shoots one incoming projectile per `cooldown`: target MISSILES = missiles, `drone_targetable` weapons, hacking & boarding drones; LASERS also lasers/flak (50 % hit); DRONES (anti-drone) destroys enemy Combat, Defense and Shield drones, one per shot. A shot is engaged once it is 0.75·`shieldF` into its approach leg (on screen, short of the shield bubble), not at the off-screen start of the leg; the kill shows an explosion where the shot was (UNVERIFIED timing). One kill per cooldown per drone: with shots flying ~1.1 s, a Mk II (0.88 s) can take 2 of a 3-shot burst, never all 3 |
 | SHIP_REPAIR | +1 hull per 3 s, 5 hull then used up |
 | REPAIR (internal) | walks to a damaged system's room, then repairs it at 2× crew rate |
 | BATTLE (internal, anti-personnel) | walks to a room with intruders, then 9 hp/s to them |
@@ -100,6 +101,9 @@ chosen system room (defense drones can shoot it, Zoltan shield bounces it). Puls
 is charged (20 s, wiki "Hacking", ftl.fandom.com (web.archive.org copy)) the attached system is hacked for 4 / 7 / 10 s by hacking level.
 Effects while hacked: shields drain 1 layer per 2 s (wiki "Hacking") and don't recharge; engines/pilot → 0 evasion; weapons lose
 charge; oxygen drains; medbay hurts (13 hp/s, wiki "Medbay"); drones idle; cloak/teleporter/hacking can't activate (cloak ends).
+Fight over (a ship destroyed, a crew dead, jump away / `Battle::stop`): both ships' hacking drones are
+gone at once, hack pulses end, the hacked room and hacked doors unlock (`Battle::clearHacks` →
+`Ship::clearHacks`). UNVERIFIED (observed expectation: the hacker's destruction ends its hack).
 
 ## Boarding (teleporter)
 

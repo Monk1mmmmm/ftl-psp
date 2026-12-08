@@ -435,6 +435,116 @@ void testCombat() {
         f.run(6);
         CCHECK(f.b.hull() == 20);
     }
+    {  // 3-shot burst laser volley vs 1 shield layer + a defense drone: every shot has exactly one
+       // outcome event (ShieldHit / HullHit / Miss / ShotDown). Mk I never touches lasers; one Mk II
+       // (cooldown 0.88 s > the 0.5 s a volley spans) shoots down at most one shot of it.
+        static data::WeaponBlueprint burst = weapon(data::WeaponType::Laser, 1, 12);
+        burst.shots = 3;
+        static data::DroneBlueprint def1, def2;
+        def1.name = "DEFENSE_1";
+        def1.kind = data::DroneType::Defense;
+        def1.target = "MISSILES";
+        def1.power = 2;
+        def1.cooldown = 1.0f;
+        def2 = def1;
+        def2.name = "DEFENSE_2";
+        def2.target = "LASERS";
+        def2.cooldown = 0.88f;
+        struct Count {
+            int fired = 0, shield = 0, hull = 0, miss = 0, down = 0;
+            float downX = 0, downY = 0, aimX = 0, aimY = 0;
+            float downT[4] = {0, 0, 0, 0};  // sim time of each ShotDown
+        };
+        auto volley = [&](const data::DroneBlueprint* d, int drones, int engines, uint64_t seed, Count& c, int& hullLeft) {
+            Fight f;
+            f.ellW = 160, f.ellH = 60;  // shots meet the bubble on the way in
+            f.init(2, engines, seed);   // 1 shield layer
+            for (int i = 0; i < drones; ++i) {
+                game::DroneState ds;
+                ds.bp = d;
+                f.b.dronesMut().push_back(ds);
+                CCHECK(f.b.setDronePowered(i, true));
+            }
+            f.addWeapon(f.a, &burst);
+            f.a.setWeaponTarget(0, 1);
+            f.run(3);
+            CCHECK(f.b.shieldLayers() == 1);
+            f.b.roomCenterPx(1, c.aimX, c.aimY);
+            f.battle.events().clear();
+            for (int t = 0; t < 13 * 60; ++t) {  // charges at 12 s; the volley lands well before the next one
+                f.run(1.0f / 60);
+                for (const game::Battle::Event& e : f.battle.events()) {
+                    if (e.kind == game::Battle::Event::Fired && e.side == 0) ++c.fired;
+                    if (e.side != 1) continue;
+                    if (e.kind == game::Battle::Event::ShieldHit) ++c.shield;
+                    if (e.kind == game::Battle::Event::HullHit) ++c.hull;
+                    if (e.kind == game::Battle::Event::Miss) ++c.miss;
+                    if (e.kind == game::Battle::Event::ShotDown) {
+                        if (c.down < 4) c.downT[c.down] = float(t) / 60;
+                        ++c.down;
+                        c.downX = e.gx;
+                        c.downY = e.gy;
+                    }
+                }
+                f.battle.events().clear();
+            }
+            CCHECK(f.battle.projectiles().empty());  // nothing left in flight or vanished unresolved
+            hullLeft = f.b.hull();
+        };
+        {  // (a) Mk I, no evasion: 1 shield pop + 2 hull hits, nothing shot down
+            Count c;
+            int hull = 0;
+            volley(&def1, 1, 0, 3, c, hull);
+            CCHECK(c.fired == 3);
+            CCHECK(c.shield == 1 && c.hull == 2 && c.miss == 0 && c.down == 0);
+            CCHECK(hull == 18);
+        }
+        {  // (a') Mk I with evasion: misses show up as Miss events, still one outcome per shot
+            int misses = 0;
+            for (uint64_t seed = 1; seed <= 20; ++seed) {
+                Count c;
+                int hull = 0;
+                volley(&def1, 1, 3, seed, c, hull);
+                CCHECK(c.fired == 3 && c.down == 0);
+                CCHECK(c.shield + c.hull + c.miss == 3);
+                CCHECK(c.shield <= 1);
+                CCHECK(hull == 20 - c.hull);
+                misses += c.miss;
+            }
+            CCHECK(misses > 0);
+        }
+        {  // (b) Mk II, no evasion: one kill per cooldown at most (shots fly ~1.1 s, the volley spans
+           // 0.5 s: two of three is possible, all three never), the rest accounted for
+            int downs = 0;
+            for (uint64_t seed = 1; seed <= 20; ++seed) {
+                Count c;
+                int hull = 0;
+                volley(&def2, 1, 0, seed, c, hull);
+                CCHECK(c.fired == 3);
+                CCHECK(c.down <= 2);
+                if (c.down == 2) CCHECK(c.downT[1] - c.downT[0] > 0.87f);
+                CCHECK(c.shield + c.hull + c.down == 3 && c.miss == 0);
+                CCHECK(c.shield == (c.down == 3 ? 0 : 1));
+                CCHECK(hull == 20 - c.hull);
+                if (c.down) {  // destroyed on the way in, short of the aim point (visible near the ship)
+                    const float dx = c.downX - c.aimX, dy = c.downY - c.aimY;
+                    CCHECK(dx * dx + dy * dy > 1.0f);
+                }
+                downs += c.down;
+            }
+            CCHECK(downs > 0 && downs < 30);  // 50 % per attempt
+        }
+        {  // (b') two Mk IIs: each still one kill per cooldown
+            for (uint64_t seed = 1; seed <= 10; ++seed) {
+                Count c;
+                int hull = 0;
+                volley(&def2, 2, 0, seed, c, hull);
+                CCHECK(c.fired == 3);
+                CCHECK(c.shield + c.hull + c.down == 3 && c.miss == 0);
+                CCHECK(hull == 20 - c.hull);
+            }
+        }
+    }
     {  // Crystal shards: MISSILES type with sp 1 pierce one layer only, not two
         static data::WeaponBlueprint shard = weapon(data::WeaponType::Missile, 2, 4);
         shard.sp = 1;
@@ -776,6 +886,83 @@ void testCombat() {
         // crystal: half suffocation damage
         CCHECK(game::raceTraits("crystal").suffocateMul == 0.5f);
     }
+    {  // enemy hacking drone on a room with a Zoltan (user report): the Zoltan bar survives the hack and
+       // is there after it; the fight ending (hacker destroyed) clears hacks, room lock and door lock
+        auto hackedZoltan = [](Fight& f, int& zi) {
+            f.init(0);
+            data::ShipSystemDef hk, dd;
+            hk.id = data::SYS_HACKING;
+            hk.room = 2;
+            CCHECK(f.b.installSystem(hk, 1) && f.b.powerUp(data::SYS_HACKING));
+            dd.id = data::SYS_DOORS;
+            dd.room = 3;  // with the engines: one pulse hacks both
+            CCHECK(f.a.installSystem(dd, 1));
+            zi = f.a.addCrewMember("energy");
+            CCHECK(zi >= 0 && f.a.moveCrew(zi, 3));
+            f.run(25);  // Zoltan in the engines room, the enemy's hacking charged
+            CCHECK(f.a.system(data::SYS_ENGINES)->zoltan == 1 && f.a.system(data::SYS_ENGINES)->power == 1);
+            CCHECK(f.battle.launchHack(1, 3));
+            f.run(4);
+            CCHECK(f.battle.hackAttached(1) && f.a.roomLocked(3) && f.a.system(data::SYS_ENGINES)->hackAttached);
+            CCHECK(f.battle.hackPulse(1));
+            f.run(0.5f);
+            CCHECK(f.a.system(data::SYS_ENGINES)->hacked > 0 && f.a.system(data::SYS_DOORS)->hacked > 0);
+            CCHECK(!f.a.toggleDoor(0));  // hacked door system
+        };
+        {  // (a) the hack ends (pulse over, the hacker's hacking system destroyed): Zoltan bar still there
+            Fight f;
+            int zi = -1;
+            hackedZoltan(f, zi);
+            f.a.moveCrew(zi, 0);  // ordered out: waits at the locked doors, still in the room
+            f.run(1);
+            CCHECK(f.a.crew(zi).room == 3 && f.a.system(data::SYS_ENGINES)->zoltan == 1);
+            f.a.moveCrew(zi, 3);  // stays after all
+            f.run(6);             // level-1 pulse (4 s) over
+            f.b.systemMut(data::SYS_HACKING)->damage = 1;
+            f.run(0.5f);
+            const game::SystemState* e = f.a.system(data::SYS_ENGINES);
+            CCHECK(!f.battle.hackAttached(1) && !f.a.roomLocked(3) && e->hacked <= 0 && !e->hackAttached);
+            CCHECK(e->zoltan == 1 && e->power == 1);
+        }
+        {  // (b) the hacker is destroyed mid-pulse: everything is released at once
+            Fight f;
+            int zi = -1;
+            hackedZoltan(f, zi);
+            CCHECK(f.a.moveCrew(zi, 0));  // ordered out of the locked room: waits at the wall
+            f.run(1);
+            CCHECK(f.a.crew(zi).room == 3 && f.a.crew(zi).moving);
+            f.b.damageHull(100);
+            f.run(1.0f / 60);
+            CCHECK(f.battle.result() == game::Battle::Result::EnemyDestroyed);
+            const game::SystemState* e = f.a.system(data::SYS_ENGINES);
+            const game::SystemState* d = f.a.system(data::SYS_DOORS);
+            CCHECK(!f.battle.hackAttached(1) && !f.a.roomLocked(3));
+            CCHECK(e->hacked <= 0 && !e->hackAttached && d->hacked <= 0 && !d->hackAttached);
+            CCHECK(e->zoltan == 1 && e->power == 1);
+            CCHECK(f.a.toggleDoor(0));  // door system usable again
+            f.a.toggleDoor(0);
+            f.run(8);  // the ships tick on after the fight (battle idle)
+            CCHECK(f.a.crew(zi).room == 0 && !f.a.crew(zi).moving);  // the room let it out
+            CCHECK(f.a.system(data::SYS_ENGINES)->zoltan == 0 && f.a.system(data::SYS_SHIELDS)->zoltan == 1);
+        }
+        {  // the reverse: the player's drone on the enemy is gone when the enemy loses its crew/hull
+            Fight f;
+            f.init(0);
+            data::ShipSystemDef hk;
+            hk.id = data::SYS_HACKING;
+            hk.room = 2;
+            CCHECK(f.a.installSystem(hk, 1) && f.a.powerUp(data::SYS_HACKING));
+            f.run(25);
+            CCHECK(f.battle.launchHack(0, 3));
+            f.run(4);
+            CCHECK(f.battle.hackPulse(0));
+            f.run(0.5f);
+            CCHECK(f.b.roomLocked(3) && f.b.system(data::SYS_ENGINES)->hacked > 0);
+            f.b.damageHull(100);
+            f.run(1.0f / 60);
+            CCHECK(!f.battle.hackAttached(0) && !f.b.roomLocked(3) && f.b.system(data::SYS_ENGINES)->hacked <= 0);
+        }
+    }
     {  // Crystal lockdown power: seals the own room for 12 s, 50 s recharge, recharged by a jump
         Fight f;
         f.init(0);
@@ -831,7 +1018,8 @@ void testCombat() {
         const int used = m0 - m.a.missiles();
         int shots = m.battle.stats(0).missileShots;
         CCHECK(shots > 20 && used > shots / 4 && used < shots * 3 / 4);
-        // drones: a jump takes deployed drones; the next fight relaunches powered ones for a part
+        // drones: a jump retracts and switches off deployed drones; nothing relaunches (or spends a part)
+        // until the player powers one on again
         static data::DroneBlueprint def;
         def.name = "D";
         def.kind = data::DroneType::Defense;
@@ -843,9 +1031,10 @@ void testCombat() {
         CCHECK(d.a.setDronePowered(0, true));
         const int p0 = d.a.droneParts();
         d.a.onJump();
-        CCHECK(!d.a.drones()[0].deployed && d.a.drones()[0].powered && d.a.droneParts() == p0);
+        CCHECK(!d.a.drones()[0].deployed && !d.a.drones()[0].powered && d.a.droneParts() == p0);
         d.battle.start(&d.a, &d.b, 3);
-        CCHECK(d.a.drones()[0].deployed && d.a.droneParts() == p0 - 1);
+        CCHECK(!d.a.drones()[0].deployed && d.a.droneParts() == p0);  // not auto-spent
+        CCHECK(d.a.setDronePowered(0, true) && d.a.drones()[0].deployed && d.a.droneParts() == p0 - 1);
         d.a.augments().push_back("DRONE_RECOVERY");
         d.a.onJump();
         CCHECK(d.a.droneParts() == p0);

@@ -16,6 +16,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <algorithm>
 #include <string>
 
 #include "core/owner.h"
@@ -193,6 +194,10 @@ struct ShipViewer {
     enum class Aim : uint8_t { None, Weapon, Beam2, Hack, Teleport, Mind };
     Aim aim = Aim::None;
     int targeting = -1;  // weapon slot being aimed
+    int lastWeaponSlot = -1;     // double click on a weapon key powers it off
+    uint64_t lastWeaponUs = 0;
+    bool dblClickHinted = false;
+    float ftlWarnT = 0;  // seconds left of the "WARNING! NO PILOT" text by the FTL button
     int aimRoom1 = -1;   // beam start room
     float beamX0 = 0, beamY0 = 0;  // beam start, enemy grid px (exact cursor point)
     game::ShipView enemyView;
@@ -530,6 +535,17 @@ struct ShipViewer {
         aim = Aim::None;
         targeting = -1;
     }
+    // A weapon being aimed at the enemy (not a heal / repair / lockdown bomb, which aims at our own rooms).
+    bool aimingEnemyWeapon() const {
+        if ((aim != Aim::Weapon && aim != Aim::Beam2) || targeting < 0 || targeting >= int(sim.weapons().size()))
+            return false;
+        const data::WeaponBlueprint* w = sim.weapons()[size_t(targeting)].bp;
+        return !w->support() && !w->lockdown;
+    }
+    // Moving on to crew / systems drops the selected weapon.
+    void dropWeaponAim() {
+        if (aimingEnemyWeapon()) cancelAim();
+    }
     // Weapon slot that can't fire for lack of missiles.
     bool noAmmo(int slot) const {
         if (slot < 0 || slot >= int(sim.weapons().size())) return false;
@@ -744,6 +760,7 @@ struct ShipViewer {
     game::View view;
     gfx::Font* font = nullptr;       // UI (12 bold)
     gfx::Font* small = nullptr;      // hints (8)
+    gfx::Font* outlined = nullptr;   // HL2: the original's outlined status words (FTL "CHARGING")
     gfx::ButtonIcons* icons = nullptr;
     ui::Settings* settings = nullptr;
     char lastCmd[64] = "";
@@ -1004,10 +1021,19 @@ struct ShipViewer {
             else if (e.kind == E::HullHit && e.resist) spawnFloat(e.side, e.gx, e.gy, FloatText::Resist);
             else if (e.kind == E::HullHit && e.amount > 0) spawnFloat(e.side, e.gx, e.gy, FloatText::Damage, e.amount);
             else if (e.kind == E::ShieldHit) spawnFx(e.side, e.gx, e.gy, nullptr);
+            else if (e.kind == E::ShotDown) spawnFx(e.side, e.gx, e.gy, explosionFor(e.bp, fxRand(3)));  // defense drone kill
             // Sounds: weapon launch at the shooter, hits / misses at the target (player left, enemy right).
-            if (!audio || !e.bp) continue;
+            if (!audio) continue;
             const float pan = e.side == 0 ? -0.4f : 0.5f;
-            if (e.kind == E::Fired) audio->playOne(e.bp->launchSounds, pan);
+            if (e.kind == E::SolarFlare) sfx("solarFlare");
+            else if (e.kind == E::Pulsar) sfx("pulsar");
+            else if (e.kind == E::Boarded && e.side == 0) {  // intruders arrive on our ship: teleport + alarm
+                sfx("teleport", pan);
+                sfx("warning");
+                say("INTRUDERS DETECTED!", 2.5f);
+            }
+            if (!e.bp) continue;
+            if (e.kind == E::Fired || e.kind == E::Hazard) audio->playOne(e.bp->launchSounds, pan);
             else if (e.kind == E::HullHit) audio->playOne(e.bp->hitShipSounds, pan);
             else if (e.kind == E::ShieldHit) audio->playOne(e.bp->hitShieldSounds, pan);
             else if (e.kind == E::Miss) audio->playOne(e.bp->missSounds, pan);
@@ -1275,11 +1301,13 @@ struct ShipViewer {
                 // b: 0 = k-th own crew (shortcut), 1 = add k-th own crew, 2 = direct crew index (cursor)
                 int i = c.b == 2 ? c.a : ownCrew(c.a);
                 if (i < 0 || i >= sim.crewCount() || !orderable(i)) break;
+                dropWeaponAim();  // moving on to crew: the weapon is deselected
                 if (c.b != 1) ship.clearSelection();
                 ship.setSelected(i, true);
                 break;
             }
             case ui::Cmd::SelectAllCrew:
+                dropWeaponAim();
                 for (int i = 0; i < sim.crewCount(); ++i) ship.setSelected(i, orderable(i));
                 break;
             case ui::Cmd::Deselect:
@@ -1295,8 +1323,12 @@ struct ShipViewer {
                 // R+face: see ui::weaponPress.
                 auto& ws = sim.weapons();
                 if (c.a >= int(ws.size())) break;
-                const ui::WeaponPress press =
-                    ui::weaponPress(ws[size_t(c.a)].powered, targeting == c.a && aim != Aim::None, enemyOk);
+                const uint64_t nowUs = plat::timeUs();
+                const bool dbl = lastWeaponSlot == c.a && nowUs - lastWeaponUs < ui::kDoubleClickUs;
+                lastWeaponSlot = c.a;
+                lastWeaponUs = nowUs;
+                const ui::WeaponPress press = ui::weaponPress(ws[size_t(c.a)].powered, dbl, enemyOk);
+                if (press == ui::WeaponPress::PowerOff) lastWeaponSlot = -1;  // a third press starts over
                 if (press == ui::WeaponPress::PowerOff) {
                     sim.setWeaponPowered(c.a, false);
                     sim.setWeaponTarget(c.a, -1);
@@ -1317,6 +1349,10 @@ struct ShipViewer {
                     say(m);
                 }
                 if (press != ui::WeaponPress::PowerOff) warnAmmo(c.a);
+                if (press == ui::WeaponPress::PowerOn && enemyOk && !dblClickHinted) {  // cue, once per session
+                    dblClickHinted = true;
+                    say("Tip: press a weapon key twice quickly to power it off");
+                }
                 break;
             }
             case ui::Cmd::TargetRoom:
@@ -1435,7 +1471,11 @@ struct ShipViewer {
             case ui::Cmd::Jump:
                 if (!runMode) say("Star map: start a run (Menu > New run)");
                 else if (run.phase() == game::Run::Phase::Combat && !sim.ftlReady()) say("FTL drive still charging");
-                else runUi.mapOpen = true;
+                else if (run.active() && !sim.pilotReady()) {  // no jump without the pilot on his seat
+                    ftlWarnT = 4.0f;
+                    sfx("warning");
+                    say("NO PILOT: man the pilot's seat to jump");
+                } else runUi.mapOpen = true;
                 break;
             case ui::Cmd::MoveCrew:
             case ui::Cmd::RoomAction: {
@@ -1494,8 +1534,14 @@ struct ShipViewer {
                 }
                 sfx("doorClose");
                 break;
-            case ui::Cmd::PowerUp: sfx(sim.powerUp(data::SystemId(c.a)) ? "powerUpSystem" : "powerUpFail"); break;
-            case ui::Cmd::PowerDown: sfx(sim.powerDown(data::SystemId(c.a)) ? "powerDownSystem" : "powerUpFail"); break;
+            case ui::Cmd::PowerUp:
+                dropWeaponAim();  // moving on to systems: the weapon is deselected
+                sfx(sim.powerUp(data::SystemId(c.a)) ? "powerUpSystem" : "powerUpFail");
+                break;
+            case ui::Cmd::PowerDown:
+                dropWeaponAim();
+                sfx(sim.powerDown(data::SystemId(c.a)) ? "powerDownSystem" : "powerUpFail");
+                break;
             default: break;  // other commands need the sim (M4+)
         }
     }
@@ -1573,10 +1619,20 @@ struct ShipViewer {
                 run.shipChanged = false;
             }
             if (run.wantsCombat()) startRunCombat();
+            {  // FTLPSP_OPENMAP=1: open the star map once the first dialog is over (screenshots only)
+                static const bool openMap = getenv("FTLPSP_OPENMAP") != nullptr;
+                if (openMap && run.phase() == game::Run::Phase::Map && t > 3.0f) runUi.mapOpen = true;
+            }
             // Crew lost outside a fight (in a fight Battle reports PlayerCrewDead).
             if (ok && !enemyOk && run.active() && sim.nativeCount() == 0 && run.phase() != game::Run::Phase::GameOver) {
                 plat::log("run: all crew dead outside combat");
                 run.crewDied();
+            }
+            // Hull brought to 0 outside a fight (event damage, fire...): game over. In a fight Battle reports it.
+            if (ok && run.active() && sim.destroyed() && run.phase() != game::Run::Phase::GameOver &&
+                (!enemyOk || run.phase() != game::Run::Phase::Combat)) {
+                plat::log("run: ship destroyed outside combat");
+                run.shipDestroyed();
             }
             if (!run.fighting() && enemyOk) {
                 // Own boarders come home when the fight ends (unless they went down with the ship).
@@ -1661,6 +1717,7 @@ struct ShipViewer {
             lastCrewCount = sim.crewCount();
         }
         if (toastT > 0) toastT -= 1.0f / 60.0f;
+        if (ftlWarnT > 0) ftlWarnT -= 1.0f / 60.0f;
         // Every aim needs an enemy ship: drop one left over from a fight that ended any way.
         if (!enemyOk) cancelAim();
         // Heal / repair bombs aim at our own rooms: D-pad keeps its normal own-ship focus.
@@ -1674,10 +1731,23 @@ struct ShipViewer {
             ship.addTargets(view, sim, targets);
             if (settings && settings->selectPowerBars) power.addTargets(targets);
             if (enemyOk) enemyView.addEnemyTargets(eview, targets);
+            if (runMode && run.active()) {  // FTL jump button (cursor + X)
+                ui::Target b;
+                b.kind = ui::TargetKind::Button;
+                b.id = ui::kButtonJump;
+                b.x = float(power.ftlX());
+                b.y = float(power.ftlY());
+                b.w = float(ui::PowerHud::kFtlW);
+                b.h = float(ui::PowerHud::kFtlH);
+                b.priority = 5;
+                targets.add(b);
+            }
         }
         cmds.clear();
         input.update(in, targets, cmds);
         for (int i = 0; i < cmds.count; ++i) apply(cmds.items[i]);
+        // L moved the D-pad to our own ship (crew / rooms / systems): a weapon being aimed is deselected.
+        if (input.ownFocus()) dropWeaponAim();
         computeView();
         if (int(input.dpadMode()) != lastDpadMode) {
             lastDpadMode = int(input.dpadMode());
@@ -1720,6 +1790,7 @@ struct ShipViewer {
                 plat::log("run: combat over, phase %d, hull %d", int(run.phase()), sim.hull());
             if (autoplay && enemyOk && (int(t * 60.0f + 0.5f) % 300) == 0) logBattle();
         }
+        updateSfx(ok && !paused);
         float pulse = 0.55f + 0.1f * sinf(t * 3);
         // The bubble turns green while a Zoltan / super shield is up.
         ship.setShieldAlpha(ok && (sim.shieldLayers() > 0 || sim.superShield() > 0) ? pulse : 0, sim.superShield() > 0);
@@ -1733,7 +1804,7 @@ struct ShipViewer {
         enum Kind : uint8_t { Action, Toggle, Choice, Sub } kind;
         int id;
         bool dim = false;    // locked / not achieved
-        char note[160] = "";  // shown under the list while selected
+        char note[256] = "";  // shown under the list while selected
     };
     enum : int {
         kResume, kOpenSettings, kOpenHelp, kOpenDev, kOpenSettingsControls,
@@ -1783,6 +1854,115 @@ struct ShipViewer {
         if (warn && !lastSurgeWarn) sfx("surgeWarning", 0.5f);
         lastSurgeWarn = warn;
     }
+    // ---- Sounds the sim does not announce: polled once per frame (docs/mechanics/audio.md) ----
+    std::vector<int> sfxAlive[2];  // uids of living (non-drone) crew last frame, per ship
+    int sfxFires = 0, sfxBreaches[2] = {0, 0}, sfxShields[2] = {-1, -1};
+    bool sfxLowHp = false;
+    bool sfxDroneOut[8] = {};
+
+    void deathSfx(const game::Crew& c, float pan) {
+        if (!audio) return;
+        static const std::vector<std::string> kHuman = {"death1", "death2"}, kFemale = {"femaleDeath1", "femaleDeath2", "femaleDeath3"};
+        if (c.race == "human") audio->playOne(c.female ? kFemale : kHuman, pan);
+        else if (c.race == "rock") sfx("rockDeath", pan);
+        else if (c.race == "mantis") sfx("mantisDeath", pan);
+        else if (c.race == "crystal") sfx("crystalDeath", pan);
+        else if (c.race == "engi") sfx("engiDeath", pan);
+        else if (c.race == "energy") sfx("energyDeath", pan);
+        else audio->playOne(kHuman, pan);
+    }
+
+    std::vector<char> sfxHidden;
+    void updateSfx(bool live) {
+        if (!audio) return;
+        if (!live || !ok) {  // paused / menus: loops stop
+            for (const char* n : {"fire", "extinguish", "repair", "airLeak", "brawling"}) audio->sustain(n, false);
+            return;
+        }
+        bool extinguish = false, repair = false, brawl = false;
+        int fires = 0;
+        float firePan = 0.5f;
+        for (int s = 0; s < 2; ++s) {
+            game::Ship& sh = s ? enemy : sim;
+            if (s == 1 && !enemyOk) {
+                sfxAlive[1].clear();
+                sfxBreaches[1] = 0;
+                sfxShields[1] = -1;
+                continue;
+            }
+            const float pan = s == 0 ? -0.4f : 0.5f;
+            // Enemy interior sounds (repair, fire, brawl, deaths, breaches) only where sensors / our crew
+            // show the room (docs/mechanics/audio.md); hull-outside sounds (shields) stay.
+            const bool seeAll = s == 0 || (sensorLevel() >= 2 && !enemy.cloaked());
+            if (!seeAll) hiddenRooms(enemy, sfxHidden);
+            auto seen = [&](int roomId) {
+                if (seeAll) return true;
+                const data::ShipLayout& L = sh.layout();
+                for (int i = 0; i < L.roomCount; ++i)
+                    if (L.rooms[i].id == roomId) return !sfxHidden[size_t(i)];
+                return false;
+            };
+            // Crew deaths (a dead crewman stays in the list; teleported ones are removed, not dead).
+            std::vector<int>& prev = sfxAlive[s];
+            for (int i = 0; i < sh.crewCount(); ++i) {
+                const game::Crew& c = sh.crew(i);
+                if (c.traits.drone || c.alive || !seen(c.room)) continue;
+                if (std::find(prev.begin(), prev.end(), c.uid) != prev.end()) deathSfx(c, pan);
+            }
+            prev.clear();
+            for (int i = 0; i < sh.crewCount(); ++i)
+                if (sh.crew(i).alive && !sh.crew(i).traits.drone) prev.push_back(sh.crew(i).uid);
+            for (int i = 0; i < sh.crewCount(); ++i) {
+                const game::Crew& c = sh.crew(i);
+                if (!c.alive || c.traits.drone || c.stun > 0 || !seen(c.room)) continue;
+                brawl |= c.fighting;
+                if (c.working && !c.moving) {
+                    extinguish |= c.workKind == 1;
+                    repair |= c.workKind > 1;
+                }
+            }
+            int f = sh.fireCount();
+            if (!seeAll) {
+                f = 0;
+                const data::ShipLayout& L = sh.layout();
+                for (int i = 0; i < L.roomCount; ++i)
+                    if (!sfxHidden[size_t(i)]) f += sh.roomFires(L.rooms[i].id);
+            }
+            if (f > 0 && (fires == 0 || s == 0)) firePan = pan;
+            fires += f;
+            const int b = sh.breachCount();
+            if (b > sfxBreaches[s] && seeAll) sfx("breach", pan);
+            sfxBreaches[s] = b;
+            // Shield bubble down / back up (only in a fight).
+            const int sl = sh.shieldLayers();
+            if (enemyOk && sfxShields[s] >= 0) {
+                if (sfxShields[s] > 0 && sl == 0) sfx("shieldsDown", pan);
+                else if (sfxShields[s] == 0 && sl > 0) sfx("shieldsUp", pan);
+            }
+            sfxShields[s] = sl;
+        }
+        audio->sustain("fire", fires > 0, firePan);
+        audio->sustain("extinguish", extinguish, -0.2f);
+        audio->sustain("repair", repair, -0.2f);
+        audio->sustain("airLeak", sfxBreaches[0] > 0, -0.4f);
+        audio->sustain("brawling", brawl, 0.0f);
+        sfxFires = fires;
+        // A player crewman about to die.
+        bool low = false;
+        for (int i = 0; i < sim.crewCount(); ++i) {
+            const game::Crew& c = sim.crew(i);
+            low |= c.alive && !c.traits.drone && !sim.hostile(c) && c.hp < c.traits.maxHp * 0.25f;
+        }
+        if (low && !sfxLowHp) sfx("lowCrewHealth", -0.4f);
+        sfxLowHp = low;
+        // Drones launching.
+        for (int i = 0; i < int(sim.drones().size()) && i < 8; ++i) {
+            const bool out = sim.drones()[size_t(i)].deployed;
+            if (out && !sfxDroneOut[i]) sfx("droneLaunch", -0.4f);
+            sfxDroneOut[i] = out;
+        }
+    }
+
     // Weapon sounds of a fight decoded up front (first play would decode mid-fight).
     void preloadFightSounds() {
         if (!audio) return;
@@ -1857,14 +2037,48 @@ struct ShipViewer {
         else snprintf(id, sizeof id, "ship_PLAYER_SHIP_%s_%d_unlock", f.alias, layout + 1);
         std::string h = text.has(id) ? text.get(id) : "";
         if (layout == 0 && f.quest >= 0 && h.empty()) h = "Complete this ship's quest.";
-        // Flagship win with the previous ship of the chain (alt unlock).
+        // Flagship win with the previous ship of the chain (alt unlock, the game's "Alt Unlock: \1" line).
         for (int i = 0; i < game::Profile::familyCount() && layout == 0; ++i)
             if (game::Profile::family(i).winUnlocks == fam) {
-                h += h.empty() ? "" : " Or: defeat the Flagship with any layout of the ";
-                if (h.empty()) h = "Defeat the Flagship with any layout of the ";
-                h += shipClassName(game::Profile::family(i).base);
-                h += ".";
+                std::string alt = std::string("Defeat the Flagship with any layout of the ") +
+                                  shipClassName(game::Profile::family(i).base) + ".";
+                std::string pre = text.has("alt_unlock") ? text.get("alt_unlock") : "Alt Unlock: \\1";
+                const size_t k = pre.find("\\1");
+                if (k != std::string::npos) pre.replace(k, 2, alt);
+                else pre += " " + alt;
+                h += (h.empty() ? "" : " ") + pre;
             }
+        // Progress, so the player sees how far along the unlock is.
+        if (layout == 1 && achDb) {  // Type B: 2 of the ship's 3 achievements
+            int got = 0, total = 0;
+            std::string missing;
+            for (const data::AchievementDef& d : achDb->all()) {
+                if (d.ship.empty() || game::Profile::familyOf(d.ship) != fam) continue;
+                ++total;
+                if (profile.hasAchievement(d.id)) {
+                    ++got;
+                } else {
+                    missing += (missing.empty() ? "" : ", ") + d.name;
+                }
+            }
+            if (total > 0) {
+                char p[48];
+                snprintf(p, sizeof p, " (%d/%d done)", got, total);
+                h += p;
+                if (!missing.empty()) h += " To do: " + missing + ".";
+            }
+        } else if (layout == 2) {  // Type C needs Type B first
+            if (!profile.unlocked(game::Profile::blueprint(fam, 1))) h += " (Type B is still locked.)";
+        } else if (layout == 0 && std::string(f.base) == "PLAYER_SHIP_ANAEROBIC") {  // Lanius: 4 other ships
+            int n = 0;
+            for (int i = 1; i < game::Profile::familyCount(); ++i)
+                if (std::string(game::Profile::family(i).base) != "PLAYER_SHIP_ANAEROBIC" &&
+                    profile.unlocked(game::Profile::blueprint(i, 0)))
+                    ++n;
+            char p[48];
+            snprintf(p, sizeof p, " (%d/4 unlocked)", n > 4 ? 4 : n);
+            h += p;
+        }
         return h;
     }
     // Every frame of a run: achievements, unlocks, their toasts, profile writes.
@@ -2253,7 +2467,7 @@ struct ShipViewer {
                     snprintf(out, n, "{X} Set beam start (any point in a room)  {DPAD} Enemy rooms  {O} Cancel");
                     return;
                 }
-                snprintf(out, n, "{X} Fire at room  {DPAD} Enemy rooms  {O} Cancel  {R}+same key: power off"); return;
+                snprintf(out, n, "{X} Fire at room  {DPAD} Enemy rooms  {O} Cancel  {R}+same key twice: power off"); return;
             case Aim::Beam2: snprintf(out, n, "{X} Fire beam along this line  {NUB} Aim direction  {O} Back"); return;
             case Aim::Hack: snprintf(out, n, "{X} Launch hacking drone at system  {O} Cancel"); return;
             case Aim::Teleport: snprintf(out, n, "{X} Teleport crew to room  {O} Cancel"); return;
@@ -2296,6 +2510,15 @@ struct ShipViewer {
                 if (anySel) snprintf(out, n, "{X} Move crew here  {O} Deselect%s", tail);
                 else if (t.sysId >= 0) snprintf(out, n, "{X} Select crew in room  {TRI}{SQ} Power +/-%s", tail);
                 else snprintf(out, n, "{X} Select crew in room  {DPAD} %s%s", mode, tail);
+                return;
+            case ui::TargetKind::Button:
+                if (t.id != ui::kButtonJump) break;
+                if (runMode && run.phase() == game::Run::Phase::Combat && !sim.ftlReady())
+                    snprintf(out, n, "FTL drive charging: %d%%%s", int(sim.ftlCharge() * 100), tail);
+                else if (runMode && run.phase() == game::Run::Phase::Combat)
+                    snprintf(out, n, "{X} FTL jump: escape the fight%s", tail);
+                else
+                    snprintf(out, n, "{X} Star map / jump%s", tail);
                 return;
             case ui::TargetKind::EnemyRoom: {
                 const int b = crystalBoarder(t.id);
@@ -2362,7 +2585,7 @@ struct ShipViewer {
             const char* s = items[sel].note;
             float ly = 204;
             for (int line = 0; line < 3 && *s; ++line) {
-                char buf[160];
+                char buf[256];
                 int len = 0, lastSpace = -1;
                 for (; s[len] && len < int(sizeof buf) - 1; ++len) {
                     buf[len] = s[len];
@@ -2389,6 +2612,7 @@ struct ShipViewer {
             "{L} (tap) Switch D-pad between rooms, doors, crew",
             "    (+ power bars if Menu > Select power bars is on)",
             "{X} Select crew / move crew to room / open-close door",
+            "{X} on the FTL button (bottom) Star map / jump",
             "{O} Cancel, deselect",
             "{TRI} {SQ} Power +/- on hovered system",
             "{START} Pause     {SELECT} Menu (tap)",
@@ -2399,7 +2623,7 @@ struct ShipViewer {
             "{L} alone or {L}+key (not {R}): cursor back to your ship",
             "    While aiming: {L} own rooms, {R} enemy rooms",
             "#WEAPONS (HOLD {R})",
-            "{R}+{X}{O}{SQ}{TRI} Weapon 1-4",
+            "{R}+{X}{O}{SQ}{TRI} Weapon 1-4: aim; press twice = power off",
             "    No enemy: switches weapon power on / off",
             "{R}+{UP}{RIGHT}{DOWN} Drone 1-3     {R}+{LEFT} Autofire",
             "{R}+{START} Ship upgrades & cargo",
@@ -2458,6 +2682,14 @@ struct ShipViewer {
     // the art, docs/mechanics/ship-rendering.md "Status HUD"): hull box + 30-segment bar, scrap,
     // shields box with layer squares, fuel / missiles / drone parts, evade + O2 box.
     void drawStatusHud() {
+        drawHullRow();
+        const game::Ship& s = sim;
+        drawStatusHudRest(s);
+    }
+
+    // Top row: hull bar, scrap / fuel / missiles / drone parts. Also redrawn above the store and
+    // ship screens, which darken everything else.
+    void drawHullRow() {
         const game::Ship& s = sim;
         const bool inRun = runMode && run.active();
         // Hull (box art is 385x65 at 0.5; its frame starts ~y 10, so draw 4 px above the screen).
@@ -2493,27 +2725,32 @@ struct ShipViewer {
             plat::drawSprites(lt->handle, sp, 3, false);
         }
         if (small) small->draw(float(hx + 6), small->inkCenterY("HULL", float(hy) + 9.0f), "HULL", rgba(30, 40, 46));
-        // Scrap (runs) and FTL drive charge under it.
-        const int rx = 200;
+        // One row right of the hull box: scrap (runs), then fuel (runs) / missiles / drone parts.
+        // Art has ~3 px (scrap) / ~5 px (counters) of transparent glow left of the frame; counters
+        // sit 4 px lower so both frames are centred on the hull bar (y ~16).
+        float cx = 189;
         if (inRun) {
-            runUi.resBox(0, float(rx), 4, run.scrap);
-            const float ftl = s.ftlCharge();
-            const int by = 35, bw = 44;
-            if (small)
-                small->draw(float(rx + 2), small->inkCenterY("FTL", float(by) + 3.0f), "FTL",
-                            ftl >= 1.0f ? rgba(120, 255, 120) : rgba(190, 200, 210));
-            batch.rect(rx + 22, by, bw + 2, 6, rgba(220, 240, 232));
-            batch.rect(rx + 23, by + 1, bw, 4, rgba(20, 22, 26));
-            batch.rect(rx + 23, by + 1, int(float(bw) * (ftl > 1 ? 1 : ftl)), 4, ftl >= 1.0f ? rgba(120, 255, 120) : rgba(90, 170, 255));
-            batch.flush();
+            cx += float(runUi.resBox(0, cx, 2, run.scrap)) + 2;
+            cx += float(runUi.resBox(1, cx, 6, run.fuel, run.fuel <= 3)) + 1;
         }
-        // Shields box: four layer squares (slot centres measured at x 45 + 23 i, y 20 of 135x52).
-        const int sx = 2, sy = 32;
+        cx += float(runUi.resBox(2, cx, 6, s.missiles(), s.missiles() == 0)) + 1;
+        runUi.resBox(3, cx, 6, s.droneParts(), s.droneParts() == 0);
+    }
+
+    void drawStatusHudRest(const game::Ship& s) {
+        // Shields box right under the hull frame (art: frame y 3.5-22.5 of 26 at 0.5; hull frame
+        // ends at y 23). Four layer squares (slot centres measured at x 45 + 23 i, y 20 of 135x52).
+        const int sx = 2, sy = 21;
         uiTex("img/statusUI/top_shields4_on.png", sx, sy);
         for (int i = 0; i < s.shieldMax() && i < 4; ++i) {
             const int qx = sx + 15 + int(11.5f * float(i) + 0.5f), qy = sy + 2;
             const bool up = i < s.shieldLayers();
-            const gfx::Texture* q = uiTex(up ? "img/statusUI/top_shieldsquare1_on.png" : "img/statusUI/top_shieldsquare1_off.png", qx, qy);
+            // Hacked shields: the purple hacked squares (filled while the layer is still up).
+            const game::SystemState* shs = s.system(data::SYS_SHIELDS);
+            const bool hk = shs && shs->hacked > 0;
+            const gfx::Texture* q = uiTex(hk ? (up ? "img/statusUI/top_shieldsquare1_hacked_charged.png" : "img/statusUI/top_shieldsquare1_hacked.png")
+                                          : up ? "img/statusUI/top_shieldsquare1_on.png" : "img/statusUI/top_shieldsquare1_off.png",
+                                          qx, qy);
             if (!up && i == s.shieldLayers() && q) {  // recharging layer: fill from the bottom
                 int fh = int(float(q->h - 6) * s.shieldCharge());
                 batch.rect(qx + 3, qy + q->h - 3 - fh, q->w - 6, fh, rgba(60, 120, 200, 200));
@@ -2524,13 +2761,8 @@ struct ShipViewer {
             batch.rect(sx + 16, sy + 19, int(47.0f * float(s.superShield()) / float(s.superShieldMax())), 3, rgba(120, 255, 140));
             batch.flush();
         }
-        // Resource counters next to the shields box.
-        float cx = float(sx + 63);  // counter art has ~4 px transparent margin on the left
-        if (inRun) cx += float(runUi.resBox(1, cx, float(sy + 2), run.fuel, run.fuel <= 3)) + 1;
-        cx += float(runUi.resBox(2, cx, float(sy + 2), s.missiles(), s.missiles() == 0)) + 1;
-        runUi.resBox(3, cx, float(sy + 2), s.droneParts(), s.droneParts() == 0);
-        // Evade / O2 box.
-        const int ex = 2, ey = 60;
+        // Evade / O2 box under the shields box (frames ~3 px apart).
+        const int ex = 2, ey = sy + 23;
         float o2 = 0;
         const data::ShipLayout& L = s.layout();
         for (int i = 0; i < L.roomCount; ++i) o2 += s.roomOxygen(L.rooms[i].id);
@@ -2641,6 +2873,156 @@ struct ShipViewer {
         }
     }
 
+    // FTL jump button from the original art (img/buttons/FTL, 0.5): base box (frame 3.5-45.5 x
+    // 3.5-24, interior 5-44 x 5-22), the 10 loading bars (37x15) fill its interior with the drive
+    // charge, "FTL" / "JUMP" outlined on top. Red box when a jump is impossible (no fuel);
+    // "READY!" art above it once the drive is charged in a fight. Cursor + X (or L+R+X) = Cmd::Jump.
+    // Pilot / engines pull-out above the FTL button (img/buttons/FTL at 0.5, drawn flipped so its tab
+    // opens onto the button), only while the pilot is off his seat or the engines are down: a lamp per
+    // compartment, green when fine, red and blinking when not; plus a "WARNING!" line with a leader
+    // to it after a jump was tried without a pilot, or with the engines destroyed (text_misc
+    // "warning_engine"). Returns the top of what it drew (y when hidden).
+    static constexpr int kFtlBaseW = 49;
+    int drawFtlPullout(int x, int y) {
+        const game::SystemState* eng = sim.system(data::SYS_ENGINES);
+        const bool noPilot = !sim.pilotReady(), noEng = eng && eng->usable() <= 0;
+        if (!noPilot && !noEng) return y;
+        const gfx::Texture* pt = cache.get("img/buttons/FTL/ftl_pullout_red.png");
+        const int pw = pt ? int(pt->w) : 38, ph = pt ? int(pt->h) : 25;
+        const int px = x + (kFtlBaseW - pw) / 2, py = y + 4 - ph;  // mirror of the old y + 23 under the button
+        if (pt) {
+            plat::Sprite sp{float(px), float(py), float(pw), float(ph), 0, float(pt->h), float(pt->w), 0, 0xFFFFFFFFu};
+            plat::drawSprites(pt->handle, &sp, 1, false);
+        }
+        const int ly = py + ph - 11;  // lamp centres: 11 px from the tab's open edge, as before
+        const bool blink = int(t * 3.0f) & 1;
+        const char* pl = !noPilot ? "FTL_pilot_on" : blink ? "FTL_pilot_off1" : "FTL_pilot_off2";
+        const char* el = !noEng ? "FTL_engine_on" : blink ? "FTL_engine_off1" : "FTL_engine_off2";
+        char path[64];
+        snprintf(path, sizeof path, "img/buttons/FTL/%s.png", pl);
+        if (const gfx::Texture* tx = cache.get(path)) uiTex(path, px + 11 - int(tx->w) / 2, ly - int(tx->h) / 2);
+        snprintf(path, sizeof path, "img/buttons/FTL/%s.png", el);
+        if (const gfx::Texture* tx = cache.get(path)) uiTex(path, px + 26 - int(tx->w) / 2, ly - int(tx->h) / 2);
+        if (!small || !((noPilot && ftlWarnT > 0) || noEng)) return py;
+        const char* msg = noEng ? text.get("warning_engine") : "NO PILOT";
+        const char* head = text.get("warning_warning");
+        const uint32_t red = rgba(255, 90, 70);
+        const int tw = std::max(small->measure(head), small->measure(msg));
+        const int tx = x - tw - 12, ty = ly - 24;  // left of the pull-out; the leader ends at its lamps
+        for (int k = 0; k < 2; ++k) {
+            const char* s = k ? msg : head;
+            const int sx = tx + tw - small->measure(s), sy = ty + k * 14;
+            for (int o = 0; o < 8; ++o) {
+                static const int8_t kO[8][2] = {{-1, -1}, {0, -1}, {1, -1}, {-1, 0}, {1, 0}, {-1, 1}, {0, 1}, {1, 1}};
+                small->draw(float(sx + kO[o][0]), float(sy + kO[o][1]), s, rgba(20, 8, 8));
+            }
+            small->draw(float(sx), float(sy), s, red);
+        }
+        // Leader: rule under the headline, then a diagonal down to the pull-out.
+        batch.rect(tx, ty + 12, tw + 2, 1, red);
+        for (int k = 0; k < 12; ++k) batch.rect(tx + tw + 2 + k, ty + 12 + k, 1, 1, red);
+        batch.flush();
+        return py;
+    }
+
+    // Hover info like the original: "FTL Drive" over the 10-bar gauge (img/buttons/FTL loading bars at 2x)
+    // and a green CHARGING / READY line.
+    void drawFtlTooltip(int x, int y, float ftl, bool ready) {  // y: top of the button stack
+        if (!small) return;
+        const gfx::Texture* off = cache.get("img/buttons/FTL/FTL_loadingbars_off.png");
+        const gfx::Texture* on = cache.get("img/buttons/FTL/FTL_loadingbars.png");
+        if (!off || !on) return;
+        const int bw = int(off->w) * 2, bh = int(off->h) * 2;
+        const int pw = bw + 16, ph = bh + 42;
+        int px = x + kFtlBaseW / 2 - pw / 2, py = y - ph - 4;
+        px = std::max(2, std::min(px, 478 - pw));
+        py = std::max(2, py);
+        batch.rect(px, py, pw, ph, rgba(8, 10, 14, 235));
+        batch.rect(px, py, pw, 1, rgba(70, 76, 84));
+        batch.rect(px, py + ph - 1, pw, 1, rgba(70, 76, 84));
+        batch.rect(px, py, 1, ph, rgba(70, 76, 84));
+        batch.rect(px + pw - 1, py, 1, ph, rgba(70, 76, 84));
+        batch.flush();
+        const char* title = "FTL Drive";
+        small->draw(float(px + (pw - small->measure(title)) / 2), float(py + 4), title, rgba(200, 205, 210));
+        const int bx = px + 8, by = py + 17;
+        plat::Sprite so{float(bx), float(by), float(bw), float(bh), 0, 0, float(off->w), float(off->h), 0xFFFFFFFFu};
+        plat::drawSprites(off->handle, &so, 1, false);
+        const float fw = floorf(float(on->w) * ftl + 0.5f);
+        if (fw > 0) {
+            plat::Sprite sp{float(bx), float(by), fw * 2, float(bh), 0, 0, fw, float(on->h), 0xFFFFFFFFu};
+            plat::drawSprites(on->handle, &sp, 1, false);
+        }
+        const char* st = ready ? "READY" : "CHARGING";
+        small->draw(float(px + (pw - small->measure(st)) / 2), float(by + bh + 5), st, rgba(110, 230, 90));
+    }
+
+    void drawFtlButton() {
+        if (!runMode || !run.active()) return;
+        const int x = power.ftlX(), y = power.ftlY();
+        const float ftl = sim.ftlCharge() < 0 ? 0 : sim.ftlCharge() > 1 ? 1 : sim.ftlCharge();
+        const bool ready = ftl >= 1.0f, combat = run.phase() == game::Run::Phase::Combat;
+        const bool noFuel = run.fuel <= 0;
+        const int h = input.hovered();
+        const bool hover = h >= 0 && targets.items[h].kind == ui::TargetKind::Button && targets.items[h].id == ui::kButtonJump;
+        if (noFuel && cache.get("img/buttons/FTL/FTL_base_red.png"))  // 110x67: 6 px of glow around the 98x55 box
+            uiTex("img/buttons/FTL/FTL_base_red.png", x - 3, y - 3);
+        else
+            uiTex("img/buttons/FTL/FTL_base.png", x, y);
+        int top = drawFtlPullout(x, y);
+        // Charging: "CHARGING" in the original's outlined yellow over the button (and the pull-out).
+        if (!ready) {
+            const gfx::Font* f = outlined ? outlined : small;
+            if (f) {
+                const char* st = "CHARGING";
+                const float lx = floorf(float(x) + 24.5f - float(f->measure(st)) / 2);
+                const float ly = float(top - f->lineHeight() - 1);
+                if (!outlined)
+                    for (int k = 0; k < 8; ++k) {
+                        static const int8_t kO[8][2] = {{-1, -1}, {0, -1}, {1, -1}, {-1, 0}, {1, 0}, {-1, 1}, {0, 1}, {1, 1}};
+                        f->draw(lx + kO[k][0], ly + kO[k][1], st, rgba(16, 24, 32));
+                    }
+                f->draw(lx, ly, st, rgba(255, 215, 60));
+                top = int(ly) - 1;
+            }
+        }
+        const int bx = x + 6, by = y + 6;
+        // Bars not yet reached are left out (the box interior shows), not drawn greyed.
+        if (const gfx::Texture* tex = cache.get("img/buttons/FTL/FTL_loadingbars.png")) {
+            const float fw = floorf(float(tex->w) * ftl + 0.5f);
+            if (fw > 0) {
+                plat::Sprite sp{float(bx), float(by), fw, float(tex->h), 0, 0, fw, float(tex->h),
+                                ready ? rgba(140, 255, 140) : 0xFFFFFFFFu};
+                plat::drawSprites(tex->handle, &sp, 1, false);
+            }
+        }
+        if (hover) {
+            batch.rect(x + 5, y + 5, 39, 17, rgba(120, 200, 255, 70));
+            batch.flush();
+            if (combat) drawFtlTooltip(x, top, ftl, ready);
+        }
+        if (small && (ready || hover)) {
+            const char* lb = ready ? "JUMP" : "FTL";
+            const uint32_t col = hover ? rgba(255, 230, 90) : noFuel ? rgba(255, 110, 90)
+                               : ready ? rgba(140, 255, 140) : rgba(200, 210, 220);
+            const float lx = floorf(float(x) + 24.5f - float(small->measure(lb)) / 2), ly = small->inkCenterY(lb, float(y) + 13.5f);
+            for (int k = 0; k < 8; ++k) {  // dark outline: readable over lit and unlit bars
+                static const int8_t kO[8][2] = {{-1, -1}, {0, -1}, {1, -1}, {-1, 0}, {1, 0}, {-1, 1}, {0, 1}, {1, 1}};
+                small->draw(lx + kO[k][0], ly + kO[k][1], lb, rgba(16, 24, 32));
+            }
+            small->draw(lx, ly, lb, col);
+        }
+        // "READY! Click to jump!" (art centred in a 128x128 texture: ink x 16-112, y 44-84).
+        if (ready && combat && !noFuel && sim.pilotReady())
+            if (const gfx::Texture* tex = cache.get("img/buttons/Top_FTL_ready.png")) {
+                const float a = 0.75f + 0.25f * sinf(t * 5.0f);
+                const int ia = int(255 * a);
+                plat::Sprite sp{float(x + ui::PowerHud::kFtlW / 2 - int(tex->w) / 2), float(top - 1 - int(tex->h) * 84 / 128),
+                                float(tex->w), float(tex->h), 0, 0, float(tex->w), float(tex->h), rgba(255, 255, 255, ia)};
+                plat::drawSprites(tex->handle, &sp, 1, false);
+            }
+    }
+
     void drawDroneBar() {
         const auto& ds = sim.drones();
         if (ds.empty() || !small || !icons) return;
@@ -2671,6 +3053,19 @@ struct ShipViewer {
         batch.flush();
     }
 
+    // Cursor art per aiming mode (img/mouse); crosshairs light up over an enemy room.
+    const char* cursorArt() const {
+        const int h = input.hovered();
+        const bool onEnemy = h >= 0 && targets.items[h].kind == ui::TargetKind::EnemyRoom;
+        switch (aim) {
+            case Aim::None: return "img/mouse/pointerValid.png";
+            case Aim::Hack: return onEnemy ? "img/mouse/mouse_hacking_valid.png" : "img/mouse/mouse_hacking.png";
+            case Aim::Mind: return onEnemy ? "img/mouse/mouse_mind_valid.png" : "img/mouse/mouse_mind.png";
+            case Aim::Teleport: return "img/mouse/mouse_teleport_out1.png";
+            default: return onEnemy ? "img/mouse/mouse_crosshairs_valid.png" : "img/mouse/mouse_crosshairs.png";
+        }
+    }
+
     void drawResultAndToast() {
         using R = game::Battle::Result;
         if (enemyOk && small && !battle.environment().empty()) {
@@ -2678,7 +3073,16 @@ struct ShipViewer {
             const char* nm = e == "asteroid" ? "ASTEROID FIELD" : e == "sun" ? "SOLAR FLARES" : e == "pulsar" ? "PULSAR"
                            : e == "storm" ? "ION STORM: REACTOR HALVED" : e == "PDS" ? "ANTI-SHIP BATTERY"
                            : e == "nebula" ? "NEBULA" : e.c_str();
-            small->draw(float(kEnemyPanelX + 4), float(kEnemyPanelY + 12), nm, rgba(255, 150, 90));
+            // Original warning triangle (img/warnings/danger_*) before the name.
+            const char* ic = e == "asteroid" ? "danger_asteroids" : e == "sun" ? "danger_star" : e == "pulsar" ? "danger_pulsar"
+                           : e == "storm" ? "danger_storm" : e == "PDS" ? "danger_pds" : e == "nebula" ? "danger_nebula" : nullptr;
+            int tx = kEnemyPanelX + 4;
+            if (ic) {
+                char ip[64];
+                snprintf(ip, sizeof ip, "img/warnings/%s.png", ic);
+                if (const gfx::Texture* it = uiTex(ip, tx, kEnemyPanelY + 12 - 2)) tx += int(it->w) + 3;
+            }
+            small->draw(float(tx), float(kEnemyPanelY + 12), nm, rgba(255, 150, 90));
         }
         const char* msg = nullptr;
         uint32_t col = rgba(120, 255, 140);
@@ -2780,7 +3184,99 @@ struct ShipViewer {
         return true;
     }
 
+    // One hacking drone sprite (31x49 art, legs pointing down in the art) centred at screen (x, y),
+    // turned by `angle` (radians clockwise), at world scale `sc`. Frame of `anim` at time t (held on
+    // the last frame), then optional same-size overlay art (lights) with opacity `ovA` 0..255.
+    bool drawHackSprite(float x, float y, float angle, float sc, const char* anim, float t, const char* overlay, int ovA) {
+        // `anim`: an anim name from data/dlcAnimations.xml, or a plain single-frame image path ("img/...").
+        const data::Anim* a = nullptr;
+        int cols = 1, rows = 1;
+        const bool still = strncmp(anim, "img/", 4) == 0;
+        const gfx::Texture* tex = still ? cache.get(anim) : animTex(anim, a, cols, rows);
+        if (!tex || cols <= 0 || rows <= 0) return false;
+        const float fu = float(tex->w) / cols, fv = float(tex->h) / rows;
+        const float w = float(tex->origW) / cols * sc, h = float(tex->origH) / rows * sc;
+        int col = 0, row = 0;
+        if (a) {
+            const int len = a->length > 0 ? a->length : 1;
+            int frame = a->time > 0 ? int(t / a->time * len) : len - 1;
+            if (frame >= len) frame = len - 1;
+            if (frame < 0) frame = 0;
+            col = a->x + frame;
+            row = rows - 1 - a->y;
+        }
+        // Quarter turns (attached drones sit square on a wall): pixel-snapped, nearest filtering.
+        const float q = angle / 1.57079633f;
+        const int qi = int(lroundf(q));
+        const bool square = fabsf(q - float(qi)) < 1e-3f;
+        plat::Sprite sp{x - w / 2, y - h / 2, w, h, col * fu, row * fv, (col + 1) * fu, (row + 1) * fv, 0xFFFFFFFF};
+        if (square) {
+            sp.rot = uint8_t(qi & 3);
+            if (sp.rot & 1) {  // dst rect = on-screen extents
+                sp.w = h;
+                sp.h = w;
+            }
+            sp.x = floorf(x - sp.w / 2 + 0.5f);
+            sp.y = floorf(y - sp.h / 2 + 0.5f);
+        } else {
+            sp.angle = angle;
+        }
+        plat::drawSprites(tex->handle, &sp, 1, !square);
+        if (overlay && ovA > 0) {
+            if (const gfx::Texture* o = cache.get(overlay)) {
+                plat::Sprite os = sp;
+                os.u0 = os.v0 = 0;
+                os.u1 = float(o->w);
+                os.v1 = float(o->h);
+                os.abgr = uint32_t(ovA > 255 ? 255 : ovA) * 0x01010101u;
+                plat::drawSprites(o->handle, &os, 1, !square);
+            }
+        }
+        return true;
+    }
+
+    // Attached hacking drones (both sides) on the wall of the hacked room: landing anim, legs
+    // extending into the hull, then the drone at rest with blinking leg lights; during a hack pulse
+    // the lit art (drone_hack_on) with the big glow. Timings / placement UNVERIFIED,
+    // docs/mechanics/hacking.md.
+    void drawHackDrones() {
+        if (!enemyOk) return;
+        for (int s = 0; s < 2; ++s) {
+            const game::Battle::Hack& hk = battle.hack(s);
+            if (!hk.attached) continue;
+            const game::ShipView& target = s == 0 ? enemyView : ship;
+            const game::View& tv = s == 0 ? eview : view;
+            const game::Ship& own = s == 0 ? sim : enemy;
+            const float ux = cosf(hk.angle), uy = sinf(hk.angle);
+            // body (land art bottom 8.5 px below the art centre) on the wall; legs reach ~6 px past it
+            const float x = tv.sx(target.gridToWorldX(hk.x)) + ux * 8.5f * tv.scale;
+            const float y = tv.sy(target.gridToWorldY(hk.y)) + uy * 8.5f * tv.scale;
+            const float ang = atan2f(ux, -uy);
+            const game::SystemState* hs = own.system(data::SYS_HACKING);
+            const bool pulse = hs && hs->active > 0;
+            const float kLand = 0.3f, kExtend = 1.0f;  // anim times (data/dlcAnimations.xml)
+            bool ok;
+            if (hk.t < kLand) ok = drawHackSprite(x, y, ang, tv.scale, "drone_hack_land", hk.t, nullptr, 0);
+            else if (hk.t < kLand + kExtend)
+                ok = drawHackSprite(x, y, ang, tv.scale, "drone_hack_extend", hk.t - kLand, nullptr, 0);
+            else if (pulse) {
+                const int a = 170 + int(85.0f * sinf(t * 9.0f));
+                ok = drawHackSprite(x, y, ang, tv.scale, "img/ship/drones/drone_hack_on.png", 0,
+                                    "img/ship/drones/drone_hack_light2.png", a);
+            } else {
+                const int a = int(255.0f * (0.5f + 0.5f * sinf(t * 4.0f)));
+                ok = drawHackSprite(x, y, ang, tv.scale, "img/ship/drones/drone_hack_base.png", 0,
+                                    "img/ship/drones/drone_hack_light1.png", a);
+            }
+            if (!ok) {
+                batch.rect(int(x) - 3, int(y) - 3, 6, 6, rgba(200, 120, 255));
+                batch.flush();
+            }
+        }
+    }
+
     void drawSpaceDrones() {
+        drawHackDrones();
         for (int s = 0; s < 2; ++s) {
             if (s == 1 && !enemyOk) continue;
             game::Ship& own = s == 0 ? sim : enemy;
@@ -2905,8 +3401,16 @@ struct ShipViewer {
             }
             const float flyAngle = atan2f(vy, vx);
             if (!p.bp) {  // hacking / boarding drone in flight
-                const gfx::Texture* dt = cache.get(p.kind == game::ProjKind::HackDrone ? "img/ship/drones/drone_hack_base.png"
-                                                                                       : "img/ship/drones/boarder_engine.png");
+                if (p.kind == game::ProjKind::HackDrone) {
+                    // anim drone_hack_fly (legs folded), legs leading along the flight path
+                    const float sc = p.t < p.outTime ? sv.scale : tv.scale;
+                    if (!drawHackSprite(x, y, atan2f(-vx, vy), sc, "drone_hack_fly", 0.0f, nullptr, 0)) {
+                        batch.rect(int(x) - 3, int(y) - 3, 6, 6, rgba(200, 120, 255));
+                        batch.flush();
+                    }
+                    continue;
+                }
+                const gfx::Texture* dt = cache.get("img/ship/drones/boarder_engine.png");
                 if (dt) {
                     float w = dt->origW * 0.375f, h = dt->origH * 0.375f;
                     plat::Sprite sp{floorf(x - w / 2), floorf(y - h / 2), w, h, 0, 0, float(dt->w), float(dt->h), 0xFFFFFFFF};
@@ -3416,6 +3920,7 @@ struct ShipViewer {
                 }
             }
             drawWeaponBar();
+            drawFtlButton();
             drawDroneBar();
             int h = input.hovered();
             int hs = h >= 0 && (targets.items[h].kind == ui::TargetKind::Room ||
@@ -3479,13 +3984,13 @@ struct ShipViewer {
         if (runMode && !menuOpen) {
             runUi.draw(run, batch, sim);
             batch.flush();
+            if (runUi.dimsHud(run)) drawHullRow();
         }
         if (menuOpen) {
             drawMenu();
         } else if (runMode && runUi.active(run)) {
             // overlay: no cursor
-        } else if (const gfx::Texture* cur = cache.get(aim != Aim::None ? "img/mouse/mouse_crosshairs.png"
-                                                                         : "img/mouse/pointerValid.png")) {
+        } else if (const gfx::Texture* cur = cache.get(cursorArt())) {
             plat::Sprite sp{floorf(input.cursorX()), floorf(input.cursorY()), float(cur->w), float(cur->h), 0, 0,
                             float(cur->w), float(cur->h), 0xFFFFFFFF};
             plat::drawSprites(cur->handle, &sp, 1, false);
@@ -3662,6 +4167,8 @@ int main(int, char**) {
     settings.load();
     sv.font = &uiFont;
     sv.small = &smallFont;
+    static gfx::Font hl2Font;
+    if (hl2Font.load(pak, "fonts/HL2.font") && hl2Font.valid()) sv.outlined = &hl2Font;
     sv.icons = &icons;
     sv.settings = &settings;
     sv.events = &events;
@@ -3735,6 +4242,10 @@ int main(int, char**) {
     }
     static FontViewer fv;
     int mode = 0;  // 0 ship, 1 textures, 2 fonts
+    if (const char* e = getenv("FTLPSP_FONTVIEW")) {  // dev: boot into the font check screen, scrolled by N px
+        mode = 2;
+        fv.scroll = atoi(e);
+    }
     if (!tv.init()) plat::log("texture viewer: no textures");
 
     uint64_t fpsT0 = plat::timeUs();

@@ -58,6 +58,7 @@ public:
     void start(Ship* player, Ship* enemy, uint64_t seed, const data::Blueprints* bps = nullptr);
     void stop() {
         releaseMind();
+        clearHacks();
         active_ = false;
         solo_ = false;
         result_ = Result::None;
@@ -111,6 +112,15 @@ public:
     static int superShieldHit(const data::WeaponBlueprint& w, int boost, bool drone);
 
     // Player (or AI) actions. Return false if not possible right now.
+    // Hacking drone of a side. While attached it sits at (x, y) (target-ship grid px) on the wall of
+    // `room` it flew in through, legs along (-cos, -sin)(angle) into the room (render only);
+    // `t` = seconds since it attached (landing / leg anims). docs/mechanics/hacking.md.
+    struct Hack {
+        int room = -1;
+        bool attached = false, inFlight = false;
+        float x = 0, y = 0, angle = 0, t = 0;
+    };
+    const Hack& hack(int side) const { return hack_[side]; }
     bool launchHack(int side, int roomId);
     bool hackPulse(int side);
     int hackRoom(int side) const { return hack_[side].room; }
@@ -149,7 +159,9 @@ public:
 
     // Events since the last clear (HUD flashes / sounds later).
     struct Event {
-        enum Kind { ShieldHit, HullHit, Miss, ShotDown, Boarded, Fired, PowerSurge } kind;
+        // Hazard: an asteroid / anti-ship battery shot leaves (bp = its pseudo weapon, side = target);
+        // SolarFlare / Pulsar: the pulse hits both ships (side -1). Sounds only.
+        enum Kind { ShieldHit, HullHit, Miss, ShotDown, Boarded, Fired, PowerSurge, Hazard, SolarFlare, Pulsar } kind;
         int side;  // ship that was targeted (Fired: the shooter)
         int room;
         float gx = 0, gy = 0;  // impact point in the target ship's grid px
@@ -180,13 +192,12 @@ private:
     void aiCrew(int side);
     int pickTarget(int side, const data::WeaponBlueprint* bp);
     void checkResult();
+    // Fight over (result / stop): hacking drones gone, both ships' hack pulses, attached flags and
+    // room locks cleared (docs/mechanics/combat.md, Hacking).
+    void clearHacks();
     void crystalVengeance(int hitSide);  // CRYSTAL_SHARDS augment
     void handOverDead();
 
-    struct Hack {
-        int room = -1;
-        bool attached = false, inFlight = false;
-    };
     Ship* player_ = nullptr;
     Ship* enemy_ = nullptr;
     const data::Blueprints* bps_ = nullptr;

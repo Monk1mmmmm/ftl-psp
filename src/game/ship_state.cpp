@@ -47,7 +47,6 @@ constexpr float kMedbayHacked = 13.0f;     // hp/s a hacked medbay drains
 
 // ---- Combat tuning. ALL UNVERIFIED (docs/mechanics/combat.md). ----
 constexpr float kShieldRechargeTime = 2.0f;   // s per layer
-constexpr float kMannedChargeBonus = 0.10f;   // weapons charge faster when manned
 constexpr float kCrewDamagePerPoint = 15.0f;  // hp per point of personnel damage
 constexpr float kIonTime = 5.0f;              // s per ion bar
 constexpr float kIonIntruder = 3.0f;          // s per ion bar added by an ion intruder drone
@@ -122,6 +121,49 @@ RaceTraits raceTraits(const std::string& r) {
     }
     return t;
 }
+
+// XP per level (wiki "Crew skills"; level 1 at one step, mastery at two). Humans need 10 % less.
+int skillStep(const std::string& race, int skill) {
+    static const int kStep[SK_COUNT] = {15, 15, 55, 65, 18, 8};
+    static const int kHuman[SK_COUNT] = {13, 13, 50, 58, 16, 7};
+    if (skill < 0 || skill >= SK_COUNT) return 1;
+    return race == "human" ? kHuman[skill] : kStep[skill];
+}
+
+const char* skillName(int skill) {
+    static const char* n[SK_COUNT] = {"Piloting", "Engines", "Shields", "Weapons", "Repair", "Combat"};
+    return skill >= 0 && skill < SK_COUNT ? n[skill] : "";
+}
+
+int Crew::skillLevel(int skill) const {
+    const int st = skillStep(race, skill), x = skillXp[skill];
+    return x >= 2 * st ? 2 : x >= st ? 1 : 0;
+}
+
+const Crew* Ship::manner(data::SystemId id) const {
+    const SystemState* s = system(id);
+    if (!s) return nullptr;
+    for (const Crew& c : crew_)
+        if (c.alive && c.manning && c.room == s->room && !hostile(c)) return &c;
+    return nullptr;
+}
+
+void Ship::awardManner(data::SystemId id, int skill) {
+    const SystemState* s = system(id);
+    if (!s) return;
+    for (Crew& c : crew_)
+        if (c.alive && c.manning && c.room == s->room && !hostile(c)) {
+            c.addXp(skill, 1);
+            return;
+        }
+}
+
+namespace {
+// Skill level 0 / 1 / 2 bonuses while manning (wiki "Crew skills").
+constexpr int kMannedEvasion[3] = {5, 7, 10};                  // Piloting / Engines: evasion points
+constexpr float kMannedShield[3] = {1.10f, 1.20f, 1.30f};       // Shields: recharge speed
+constexpr float kMannedWeapons[3] = {0.10f, 0.15f, 0.20f};      // Weapons: cut in charge time
+}  // namespace
 
 const char* facingName(Facing f) {
     static const char* n[] = {"down", "up", "left", "right"};
@@ -832,9 +874,11 @@ void Ship::updateZoltanPower() {
             s.zoltan = 0;
             continue;
         }
+        // A Zoltan held at the doors of a locked room (hacking drone / lockdown) still stands in it.
+        const bool locked = roomLocked(s.room);
         int n = 0;
         for (const Crew& c : crew_)
-            if (c.alive && c.traits.powers && !hostile(c) && !c.moving && c.room == s.room) ++n;
+            if (c.alive && c.traits.powers && !hostile(c) && (!c.moving || locked) && c.room == s.room) ++n;
         if (n > s.usable()) n = s.usable();
         const int was = s.zoltan;
         s.zoltan = n;
@@ -919,6 +963,15 @@ int Ship::shieldMax() const {
     return s ? s->power / 2 : 0;
 }
 
+// A jump (and the FTL drive's charging) needs the pilot at the console: a powered, unhacked piloting
+// system with a crewman on its seat (autopilot, pilot level 2+, flies without one: the same rule the
+// drive already used for charging).
+bool Ship::pilotReady() const {
+    const SystemState* pil = system(data::SYS_PILOT);
+    if (!pil) return true;  // no piloting system at all (only bare test hulls): nothing to wait for
+    return pil->power > 0 && pil->hacked <= 0 && (pil->manned || automated_ || pil->usable() >= 2);
+}
+
 int Ship::evasion() const {
     const SystemState* eng = system(data::SYS_ENGINES);
     const SystemState* pil = system(data::SYS_PILOT);
@@ -926,9 +979,13 @@ int Ship::evasion() const {
     if (!eng || !pil || eng->power <= 0 || pil->power <= 0 || eng->hacked > 0 || pil->hacked > 0) return cloak;
     int e = kEngineEvasion[eng->power > 8 ? 8 : eng->power];
     bool pilotManned = pil->manned || automated_;
-    if (eng->manned || automated_) e += 5;
+    if (eng->manned || automated_) {
+        const Crew* c = manner(data::SYS_ENGINES);
+        e += kMannedEvasion[c ? c->skillLevel(SK_ENGINES) : 0];
+    }
     if (pilotManned) {
-        e += 5;
+        const Crew* c = manner(data::SYS_PILOT);
+        e += kMannedEvasion[c ? c->skillLevel(SK_PILOT) : 0];
     } else {
         int lvl = pil->usable();  // autopilot by pilot level (UNVERIFIED: 0 / 50 % / 80 %)
         e = lvl >= 3 ? e * 8 / 10 : lvl == 2 ? e / 2 : 0;
@@ -952,7 +1009,9 @@ void Ship::tickCombatSystems(float dt) {
         // 3+ layer systems recharge faster: +0.166 per layer above 2 (wiki "Shields": 2 / 1.72 /
         // 1.5 / 1.33 s). The odd spare bar is only a damage buffer.
         const float layerBoost = 1.0f + 0.166f * float(smax > 2 ? smax - 2 : 0);
-        float rate = (sh && sh->manned ? 1.1f : 1.0f) * layerBoost * (1.0f + augValue("SHIELD_RECHARGE", 0.15f));
+        const Crew* shm = sh && sh->manned ? manner(data::SYS_SHIELDS) : nullptr;
+        const float manned = !(sh && sh->manned) ? 1.0f : kMannedShield[shm ? shm->skillLevel(SK_SHIELDS) : 0];
+        float rate = manned * layerBoost * (1.0f + augValue("SHIELD_RECHARGE", 0.15f));
         shieldCharge_ += dt * rate / kShieldRechargeTime;
         if (shieldCharge_ >= 1.0f) {
             shieldCharge_ = 0;
@@ -999,15 +1058,18 @@ void Ship::tickCombatSystems(float dt) {
     // (or autopilot level 2+) and unhacked engines/pilot.
     if (ftlCharge_ < 1.0f) {
         const SystemState* eng = system(data::SYS_ENGINES);
-        const SystemState* pil = system(data::SYS_PILOT);
-        bool piloted = pil && pil->power > 0 && pil->hacked <= 0 && (pil->manned || automated_ || pil->usable() >= 2);
-        if (eng && eng->power > 0 && eng->hacked <= 0 && piloted)
+        if (eng && eng->power > 0 && eng->hacked <= 0 && system(data::SYS_PILOT) && pilotReady())
             ftlCharge_ = fminf(1.0f, ftlCharge_ + dt * (1.0f + 0.25f * float(eng->power - 1)) *
                                                 (1.0f + augValue("FTL_BOOSTER", 0.25f)) / (40.0f * ftlJam_));
     }
     bool hacked = ws && ws->hacked > 0;
-    float rate = (1.0f + (ws && (ws->manned || automated_) ? kMannedChargeBonus : 0.0f)) *
-                 (1.0f + augValue("AUTO_COOLDOWN", 0.10f));  // Automated Re-loader
+    // Manned: charge time cut by 10 / 15 / 20 % with the Weapons skill level (wiki "Crew skills").
+    float mannedRate = 1.0f;
+    if (ws && (ws->manned || automated_)) {
+        const Crew* wm = manner(data::SYS_WEAPONS);
+        mannedRate = 1.0f / (1.0f - kMannedWeapons[wm ? wm->skillLevel(SK_WEAPONS) : 0]);
+    }
+    float rate = mannedRate * (1.0f + augValue("AUTO_COOLDOWN", 0.10f));  // Automated Re-loader
     for (WeaponState& w : weapons_) {
         if (!w.powered) {
             w.charge = fmaxf(0.0f, w.charge - dt * 2.0f);
@@ -1224,7 +1286,9 @@ void Ship::tickFights(float dt) {
         const float dx = crewDrawX(target) - crewDrawX(int(i)), dy = t.y - c.y;
         if (fabsf(dx) >= fabsf(dy) && fabsf(dx) > 0.01f) c.facing = dx > 0 ? Facing::Right : Facing::Left;
         else if (fabsf(dy) > 0.01f) c.facing = dy > 0 ? Facing::Down : Facing::Up;
-        t.hp -= kCrewDps * c.traits.fightMul * dt;
+        const bool wasUp = t.hp > 0;
+        t.hp -= kCrewDps * c.traits.fightMul * c.combatSkillMul() * dt;
+        if (wasUp && t.hp <= 0 && !t.traits.drone) c.addXp(SK_COMBAT);  // wiki: the killing blow
     }
 }
 
@@ -1254,10 +1318,13 @@ void Ship::tickIntruders(float dt) {
         // Sabotage the system in this room while no defenders are present.
         if (here && !c.traits.ionizer) {
             c.punching = true;  // punch anim while sabotaging (UNVERIFIED which anim the original uses)
-            here->damageAcc += kSabotage * c.traits.fightMul * dt;
+            here->damageAcc += kSabotage * c.traits.fightMul * c.combatSkillMul() * dt;
             while (here->damageAcc >= 1.0f && here->damage < here->capacity) {
                 here->damageAcc -= 1.0f;
                 damageSystemInRoom(c.room, 1);
+                c.addXp(SK_COMBAT);  // wiki: damaging a system level by sabotage
+                // wiki "Boarding": sabotage that destroys a system completely also costs 1 hull (as fire).
+                if (here->damage >= here->capacity && hull_ > 0) --hull_;
             }
             continue;
         }
@@ -1346,6 +1413,7 @@ void Ship::tickInternalDrones(float dt) {
                 }
                 for (SystemState& s : systems_)
                     if (s.room == d.room && s.damage > 0) {
+                        s.repairActive = true;
                         s.repairProgress += kSysRepair * 2.0f * dt;
                         if (s.repairProgress >= 1.0f) {
                             s.repairProgress = 0;
@@ -1489,6 +1557,18 @@ int Ship::roomFires(int roomId) const {
             const TileState* t = tile(x, y);
             n += t && t->fire > 0;
         }
+    return n;
+}
+
+int Ship::fireCount() const {
+    int n = 0;
+    for (const TileState& t : tiles_) n += t.fire > 0;
+    return n;
+}
+
+int Ship::breachCount() const {
+    int n = 0;
+    for (const TileState& t : tiles_) n += t.breach > 0;
     return n;
 }
 
@@ -1677,6 +1757,12 @@ bool Ship::walkTo(Crew& c, int tx, int ty) {
 void Ship::tickJobs(float dt) {
     // Idle crew handle hazards in their own room: fire first, then breaches, then system
     // repair; afterwards they walk back to their assigned tile. (FTL-like priority, UNVERIFIED)
+    // Partial bar progress is lost when nobody (crew or repair drone) worked on the system
+    // since the last job tick, e.g. the crew left the room.
+    for (SystemState& s : systems_) {
+        if (!s.repairActive) s.repairProgress = 0;
+        s.repairActive = false;
+    }
     for (Crew& c : crew_) {
         if (!c.alive || hostile(c) || c.traits.drone || c.stun > 0 || c.fighting) continue;
         if (c.moving && !c.working) continue;  // player-ordered walk: don't interrupt
@@ -1684,21 +1770,79 @@ void Ship::tickJobs(float dt) {
         if (!r) continue;
         // Pick job tile in room.
         int jx = -1, jy = -1, kind = 0;  // 1 fire, 2 breach, 3 repair
-        float best = 1e9f;
+        int fx = -1, fy = -1;            // the fire being fought (kind 1)
+        // Tiles another friendly crewman already works from: each fighter / fixer gets its own tile.
+        auto claimed = [&](int x, int y) {
+            for (const Crew& o : crew_)
+                if (&o != &c && o.alive && o.owner == c.owner && o.working && o.workX == x && o.workY == y)
+                    return true;
+            return false;
+        };
+        // Someone else standing idle there (console, assigned tile): worse than a free tile.
+        auto occupied = [&](int x, int y) {
+            for (const Crew& o : crew_)
+                if (&o != &c && o.alive && o.owner == c.owner && !o.working && o.tileX == x && o.tileY == y &&
+                    o.room == c.room)
+                    return true;
+            return false;
+        };
+        // Fire: everyone in the room fights the same one, the weakest, first in scan order (wiki
+        // "Fires", same pick as fightFire), but each from a tile of their own, next to it if possible.
+        float weakest = 1e9f;
         for (int y = r->y; y < r->y + r->h; ++y)
             for (int x = r->x; x < r->x + r->w; ++x) {
                 const TileState* t = tileMut(x, y);
-                int k = t->fire > 0 ? 1 : t->breach > 0 ? 2 : 0;
-                if (!k || (kind && k > kind)) continue;
-                // Fire: everyone takes the weakest fire (same pick as fightFire). Breach: nearest.
-                float d = k == 1 ? t->fire : fabsf(float(x - c.tileX)) + fabsf(float(y - c.tileY));
-                if (!kind || k < kind || d < best) {
-                    kind = k;
-                    best = d;
-                    jx = x;
-                    jy = y;
+                if (t->fire > 0 && t->fire < weakest) {
+                    weakest = t->fire;
+                    fx = x;
+                    fy = y;
                 }
             }
+        if (fx >= 0) {
+            kind = 1;
+            auto cost = [&](int x, int y) {
+                const int dx = abs(x - fx), dy = abs(y - fy), d = dx > dy ? dx : dy;
+                float k2 = d == 0 ? 100.0f : float(d - 1) * 4.0f + (dx && dy ? 0.5f : 0.0f);  // beside it is best
+                if (occupied(x, y)) k2 += 20.0f;
+                return k2 + 0.01f * float(abs(x - c.tileX) + abs(y - c.tileY));
+            };
+            if (c.working && c.workKind == 1 && c.workX >= 0 && roomAt(c.workX, c.workY) == c.room &&
+                !claimed(c.workX, c.workY) && abs(c.workX - fx) <= 1 && abs(c.workY - fy) <= 1 &&
+                (c.workX != fx || c.workY != fy)) {
+                jx = c.workX;  // already in position beside the fire: stay
+                jy = c.workY;
+            } else {
+                float bestCost = 1e9f;
+                for (int y = r->y; y < r->y + r->h; ++y)
+                    for (int x = r->x; x < r->x + r->w; ++x) {
+                        if (claimed(x, y)) continue;
+                        const float k2 = cost(x, y);
+                        if (k2 < bestCost) {
+                            bestCost = k2;
+                            jx = x;
+                            jy = y;
+                        }
+                    }
+                if (jx < 0) {  // nowhere else to stand (tiny room): share the burning tile
+                    jx = fx;
+                    jy = fy;
+                }
+            }
+        } else {
+            float best = 1e9f;
+            for (int pass = 0; pass < 2 && jx < 0; ++pass)  // breaches: nearest unclaimed, else nearest
+                for (int y = r->y; y < r->y + r->h; ++y)
+                    for (int x = r->x; x < r->x + r->w; ++x) {
+                        if (tileMut(x, y)->breach <= 0 || (!pass && claimed(x, y))) continue;
+                        const float d = fabsf(float(x - c.tileX)) + fabsf(float(y - c.tileY));
+                        if (d < best) {
+                            best = d;
+                            jx = x;
+                            jy = y;
+                        }
+                    }
+            if (jx >= 0) kind = 2;
+        }
         SystemState* sys = nullptr;
         for (SystemState& s : systems_)
             if (s.room == c.room && s.damage > 0) sys = &s;
@@ -1723,6 +1867,7 @@ void Ship::tickJobs(float dt) {
             }
             continue;
         }
+        c.workKind = kind;
         if (c.workX != jx || c.workY != jy) {
             c.workX = jx;
             c.workY = jy;
@@ -1733,17 +1878,23 @@ void Ship::tickJobs(float dt) {
         }
         if (c.moving) continue;
         c.manning = false;
-        TileState* t = tileMut(jx, jy);
+        TileState* t = tileMut(kind == 1 ? fx : jx, kind == 1 ? fy : jy);
         if (kind == 1) {  // wiki "Fires": 8 x repair x fire multiplier per second; a fire has 100 health
-            t->fire -= kFireFight * c.traits.repairMul * c.traits.fireMul * dt;
+            // Face the fire for the extinguisher anim (<race>_fire_<dir>).
+            const int dx = fx - c.tileX, dy = fy - c.tileY;
+            if (abs(dx) >= abs(dy) && dx) c.facing = dx > 0 ? Facing::Right : Facing::Left;
+            else if (dy) c.facing = dy > 0 ? Facing::Down : Facing::Up;
+            t->fire -= kFireFight * c.traits.repairMul * c.repairSkillMul() * c.traits.fireMul * dt;
             if (t->fire <= 0) t->fire = t->fireStarve = 0;
         }
-        else if (kind == 2) t->breach = fmaxf(0.0f, t->breach - kBreachRepair * c.traits.repairMul * dt);
+        else if (kind == 2) t->breach = fmaxf(0.0f, t->breach - kBreachRepair * c.traits.repairMul * c.repairSkillMul() * dt);
         else if (sys) {
-            sys->repairProgress += kSysRepair * c.traits.repairMul * dt;
+            sys->repairActive = true;
+            sys->repairProgress += kSysRepair * c.traits.repairMul * c.repairSkillMul() * dt;
             if (sys->repairProgress >= 1.0f) {
                 sys->repairProgress = 0;
                 --sys->damage;
+                c.addXp(SK_REPAIR);  // wiki: the crewman who finishes a system level
             }
         }
     }
@@ -1969,6 +2120,9 @@ void Ship::reviveClone() {
     c.pathLen = c.pathPos = 0;
     c.cloneSeen = false;
     c.owner = side_;
+    // Cloning costs 20 % of every skill's XP (only 1 point of Combat), wiki "Crew skills".
+    for (int k = 0; k < SK_COUNT; ++k)
+        c.skillXp[k] = k == SK_COMBAT ? (c.skillXp[k] > 0 ? c.skillXp[k] - 1 : 0) : c.skillXp[k] * 8 / 10;
     // A fresh uid: the dead body may still be listed (until the fight ends) under the old one.
     c.uid = nextUid_++;
     addCrew(c, s->room);
@@ -2007,14 +2161,16 @@ void Ship::onJump() {
     for (Crew& c : crew_) c.lockdownCd = 0;  // wiki: recharged by a jump (not for crew in the clone bay)
     // Zoltan Shield: fully recharged by a jump; overcharger points without the augment are lost.
     superShield_ = superShieldMax_ = hasAugment("ENERGY_SHIELD") ? kSuperShield : 0;
-    // Drones don't survive a jump: powered ones relaunch at the next fight for a new part
-    // (Battle::start). Drone Recovery Arm: the parts of retrieved drones come back.
+    // Drones are retracted and switched off by a jump: nothing relaunches (or spends a part) until
+    // the player powers a drone on again. Drone Recovery Arm: the parts of retrieved drones come back.
     const bool recover = hasAugment("DRONE_RECOVERY");
-    for (DroneState& d : drones_) {
-        if (!d.deployed) continue;
+    for (size_t i = 0; i < drones_.size(); ++i) {
+        DroneState& d = drones_[i];
+        if (d.deployed && recover) ++droneParts_;
         d.deployed = false;
+        d.launched = false;
         d.timer = 0;
-        if (recover) ++droneParts_;
+        if (d.powered) setDronePowered(int(i), false);
     }
     const SystemState* s = system(data::SYS_CLONEBAY);
     if (!s) return;
@@ -2074,6 +2230,15 @@ void Ship::repairAll() {
     }
     for (TileState& t : tiles_) t = TileState{};
     resetOxygen();
+}
+
+void Ship::clearHacks() {
+    for (SystemState& s : systems_) {
+        s.hacked = 0;
+        s.hackAttached = false;
+    }
+    // Door locks follow the door system's hack state; drop them now, not on the next tick.
+    for (DoorState& d : doors_) d.locked = false;
 }
 
 void Ship::resetOxygen() {
@@ -2143,7 +2308,8 @@ void Ship::saveState(core::SaveWriter& w) const {
     for (const Crew& c : crew_) {
         if (!c.alive || c.traits.drone) continue;  // boarding drones are re-launched, bodies dropped
         w.key("crew").s(c.race).i(c.trueOwner()).f(c.hp).i(c.destX).i(c.destY).i(c.stationRoom).i(c.uid).s(c.name)
-            .i(c.female ? 1 : 0).i(c.stationX).i(c.stationY);
+            .i(c.female ? 1 : 0).i(c.stationX).i(c.stationY)
+            .i(c.skillXp[0]).i(c.skillXp[1]).i(c.skillXp[2]).i(c.skillXp[3]).i(c.skillXp[4]).i(c.skillXp[5]);
     }
     for (int y = 0; y < gh_; ++y)
         for (int x = 0; x < gw_; ++x) {
@@ -2253,6 +2419,8 @@ bool Ship::loadState(core::SaveReader& r, const data::Blueprints& bps) {
                 c.stationX = int(r.i(9));
                 c.stationY = int(r.i(10));
             }
+            if (r.count() > 16)  // skill XP (saves before crew skills have none)
+                for (int k = 0; k < SK_COUNT; ++k) c.skillXp[k] = int(r.i(11 + k));
             int room = roomAt(tx, ty);
             if (room >= 0 && !tileReserved(tx, ty, -1, c.owner)) {
                 c.tileX = c.destX = tx;

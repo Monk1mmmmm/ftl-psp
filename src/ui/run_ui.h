@@ -35,6 +35,7 @@ public:
     static constexpr int kIconPx = 16;  // ui_icons are 32 px art stored at 0.5
 
     bool mapOpen = false;
+    float waitFlash = 0;  // seconds left of the red "Waiting..." text over the map after a wait
     bool sectorView = false;     // star map: R shows the run's sector map
     bool shipOpen = false;       // upgrades & cargo screen
     bool wantNewRun = false;     // game over: start again
@@ -54,6 +55,10 @@ public:
     bool active(const game::Run& run) const;
     void update(game::Run& run, const plat::InputState& in);
     void draw(const game::Run& run, gfx::QuadBatch& qb, const game::Ship& ship) const;
+    // Store / ship screen up: it darkens the screen; the caller redraws the hull + resource row on top.
+    bool dimsHud(const game::Run& run) const {
+        return run.active() && !mapOpen && (shipOpen || run.phase() == game::Run::Phase::Store);
+    }
 
 private:
     void updateMap(game::Run& run, const plat::InputState& in);
@@ -61,6 +66,13 @@ private:
     void drawEvent(const game::Run& run, gfx::QuadBatch& qb) const;
     void drawFooter(int x, int y, int w, const char* hint, const std::string& toast) const;
     void windowFrame(gfx::QuadBatch& qb, int x, int y, int w, int h, uint32_t fill = 0) const;
+    // Store / upgrade screen look (img/storeUI, img/upgradeUI): pale folder window with a title tab,
+    // dark hex inner panels, the store's highlighted item bar.
+    void folderFrame(gfx::QuadBatch& qb, int x, int y, int w, int h, const char* title) const;
+    void hexPanel(gfx::QuadBatch& qb, int x, int y, int w, int h) const;
+    void selectBar(gfx::QuadBatch& qb, int x, int y, int w, int h) const;
+    void artSprite(const char* tex, float u0, float v0, float u1, float v1, int x, int y, int w, int h,
+                   uint32_t col = 0xFFFFFFFF) const;
     // Outcome box centred on cx; returns its height (0 = nothing to show).
     int outcomeBox(gfx::QuadBatch& qb, int cx, int y, const std::string& summary, bool measureOnly) const;
     void drawStore(const game::Run& run, gfx::QuadBatch& qb, const game::Ship& ship) const;
@@ -82,6 +94,7 @@ private:
     // Crew rename: on-screen keyboard over the ship screen.
     void updateRename(game::Run& run, const plat::InputState& in);
     void drawRename(gfx::QuadBatch& qb) const;
+    bool oskOpen_ = false;  // the system keyboard (PSP) is doing the rename
     int renameCrew_ = -1;  // crew index being renamed, -1 = keyboard closed
     std::string nameBuf_;
     int keyX_ = 0, keyY_ = 0;

@@ -138,7 +138,10 @@ void AchTracker::poll(Run& run, const Ship& player, const Ship* enemy) {
     for (const SystemState& s : enemy->systems()) ioned += s.ion > 0;
     if (ioned >= 4) give("ACH_IONED");
     if (allTilesBurning(*enemy)) give("ACH_BURNING");
-    if (!enemy->automated() && !enemy->destroyed() && avgOxygen(*enemy) < 5.0f) give("ACH_SUFFOCATE");
+    // Asphyxiation: the enemy must have had air to lose. Ships without an oxygen system (AUTO_*,
+    // Lanius ships) sit at 0 % from the start and never count.
+    if (!enemy->automated() && !enemy->destroyed() && enemy->system(data::SYS_OXYGEN) && avgOxygen(*enemy) < 5.0f)
+        give("ACH_SUFFOCATE");
 }
 
 void AchTracker::fightStart(const Ship& player, const Ship& enemy) {

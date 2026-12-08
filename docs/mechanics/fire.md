@@ -19,6 +19,7 @@ Sources:
 | New fire | health 100; fire never grows or heals, only fire fighting lowers it | W ("never replenishing"), X |
 | Fire O2 use | −0.96 %/s per fire in the room | W |
 | System damage | 0.08 bars/s per fire in the room (same as one boarder) | W, X |
+| Boarders | sabotage: same 0.08 bars/s; a system sabotaged to nothing also costs 1 hull, like fire (wiki "Boarding"); fire and sabotage progress add up | W |
 | Hull damage | none per second; **−1 hull** when fire burns a system down completely. Rock Plating / System Casing don't help | W |
 | Crew damage | −2.128 hp/s **per fire in the room**, anywhere in the room. Rock, boarding drones immune; Lanius take damage | W, X |
 | Spread | a tile next to fire gets a counter of 10–49; each adjacent fire drains it per second by: 1.6 (same room, open door, hacked doors), 32/35 (closed door level 0–1, no or disabled door system), 0.16 (closed door level 2+); at 0 the tile ignites; no adjacent fire → counter cleared. One fire → neighbour in 6.25–30.6 s (same room) | W (summary), X (numbers) |
@@ -26,6 +27,7 @@ Sources:
 | O2 starvation | the first time a fire meets < 10 % O2 a timer of 5–14 starts, drained (5 − adjacent fires) × 0.48 per second, whatever the O2 does next; once run out, the fire goes out as soon as its room is < 10 %. Lone fire: 2.08–5.83 s; 4 neighbours: up to 29.2 s | W, X |
 | Fire fighting | 8 × race repair × race fire multiplier health/s: human 9.6 (≈ 10.4 s), engi 19.2, rock 16 (fire ×2.0), crystal 8 (fire ×1.0), mantis 4.8; everyone else fire ×1.2 | W ("Engi fastest", "Rock +67 %", "Crystal −17 %", "Human 9.6/s, ~10.5 s"), X (formula) |
 | Several fires | all crew in a room fight the same fire, one tile at a time | W |
+| Where fighters stand | each fighter stands on a tile of their own (next to the fire when one is free, on it only in a room with no other tile), faces it and plays `<race>_fire_<dir>` (the extinguisher art in the crew sheet); rates add up. Positioning is our choice, UNVERIFIED | ours |
 | Fire Suppression (`FIRE_EXTINGUISHERS`) | every fire fought at a Crystal's rate (8/s), no crew needed | W |
 | System repair drone | goes to rooms on fire first, fights at Engi efficiency (19.2/s), immune | W |
 | Start chance | weapon `fireChance` × 10 % per hit (Heavy Laser 30 %, Hermes 30 %, Fire Bomb 100 %...) | W table = XML |

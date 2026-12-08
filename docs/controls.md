@@ -9,7 +9,7 @@ Implementation: `src/ui/hybrid_input.cpp` → `ui::Cmd` commands (game logic nev
 | Nub | Free cursor |
 | D-pad | Jump cursor to the next target of the current D-pad mode (Rooms / Doors / Crew) in that direction |
 | L (tap alone) | Cycle D-pad mode: Rooms → Doors (→ Systems when Menu → Select power bars is On; Off by default). The cursor jumps to the nearest target of the new kind on your own ship (also from the enemy panel). While aiming, it goes to your own rooms instead and the mode does not change (see below). Current mode is always shown in a badge top-right; on change a toast appears and every target of the new kind flashes for ~1 s |
-| ✕ | On a room: move selected crew there, or (nothing selected) select crew in that room, repeated ✕ cycles. On crew: select. On door: open/close. Nothing hovered: deselect |
+| ✕ | On a room: move selected crew there, or (nothing selected) select crew in that room, repeated ✕ cycles. On crew: select. On door: open/close. On the FTL / JUMP button (bottom, between the power bars and the weapons): star map / jump, same as L + R + ✕. Nothing hovered: deselect |
 | ○ | Cancel / deselect |
 | △ / □ | Power + / − on the hovered room's system (its power-bar column is highlighted) |
 | Start | Pause |
@@ -37,7 +37,7 @@ back to the enemy rooms. Heal / repair bombs always stay on your own ship.
 ## R held — weapons & drones
 | Button | Action |
 |---|---|
-| R + ✕ ○ □ △ | Weapon 1–4: unpowered → power + aim; aiming → power off; powered → aim. ✕ on an enemy room sets the target. Beams: ✕ sets the beam start at the exact cursor point inside an enemy room; then move the cursor (nub / D-pad): a yellow line of the weapon's length from the start shows the sweep and every room it crosses is outlined yellow; ✕ confirms, ○ goes back to picking the start. The planned line stays faintly visible while the weapon charges. No enemy ship: powered ↔ unpowered (a toast says which). No missiles: "NO MISSILES" warning, weapon slot name and bar red |
+| R + ✕ ○ □ △ | Weapon 1–4: unpowered → power + aim; powered → aim; **double click (same key twice within 0.4 s) → power off** (the aim hint says "{R}+same key twice: power off"). Aiming a weapon and then selecting crew / systems or sending L to your own ship deselects the weapon. ✕ on an enemy room sets the target. Beams: ✕ sets the beam start at the exact cursor point inside an enemy room; then move the cursor (nub / D-pad): a yellow line of the weapon's length from the start shows the sweep and every room it crosses is outlined yellow; ✕ confirms, ○ goes back to picking the start. The planned line stays faintly visible while the weapon charges. No enemy ship: powered ↔ unpowered (a toast says which). No missiles: "NO MISSILES" warning, weapon slot name and bar red |
 | R + ↑ → ↓ | Drone 1–3 power on/off (first deploy costs a drone part) |
 | R + ← | Autofire toggle (off: a target is used for one volley) |
 | R + Start | Ship screen: upgrades, equipment, cargo, crew (in a run, on the map or in a fight; the game is paused) |
@@ -91,3 +91,11 @@ The game is paused while any of these is open. Menu ▸ New run restarts with th
 - Menu → Select power bars (default Off): power-bar columns become targets (cursor + D-pad Systems mode).
 - Menu → Cursor speed: slow / normal / fast (1.5 / 2.5 / 4 px per frame at full tilt). Saved to `settings.ini`.
 - Button icons are original pixel art generated in code (`src/gfx/button_icons.cpp`).
+
+## FTL button / jump
+
+While the drive charges the button shows its bars without a label and a yellow outlined CHARGING (HL2 font)
+above it; "JUMP" once charged. The original pull-out (pilot lamp left, engines lamp right, red and blinking) appears above the button,
+under CHARGING, only while the pilot is off his seat or the engines are down. A jump (map or fleeing) needs the pilot on his seat (or pilot level 2+ autopilot); without
+one X on the button shows red "WARNING! NO PILOT" and plays `warning`; destroyed engines show "ENGINES CRITICAL"
+(not a jump block). Ship-screen upgrades (reactor / systems) are locked during a battle.

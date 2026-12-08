@@ -265,7 +265,8 @@ static void testWeaponPress() {
     using ui::weaponPress;
     CHECK(weaponPress(false, false, true) == WeaponPress::PowerOn);
     CHECK(weaponPress(true, false, true) == WeaponPress::Aim);
-    CHECK(weaponPress(true, true, true) == WeaponPress::PowerOff);
+    CHECK(weaponPress(true, true, true) == WeaponPress::PowerOff);   // double click
+    CHECK(weaponPress(false, true, true) == WeaponPress::PowerOn);   // unpowered: always on first
     CHECK(weaponPress(false, false, false) == WeaponPress::PowerOn);
     CHECK(weaponPress(true, false, false) == WeaponPress::PowerOff);  // no enemy: never a silent no-op
 
@@ -284,8 +285,47 @@ static void testWeaponPress() {
     CHECK(!hi.targeting() && !hi.ownFocus());
 }
 
+// Cursor on the HUD's FTL button + X = Jump; it wins over a room underneath it.
+static void testJumpButton() {
+    ui::TargetSet t;
+    ui::Target r;
+    r.kind = ui::TargetKind::Room;
+    r.id = 4;
+    r.x = 180;
+    r.y = 200;
+    r.w = r.h = 60;
+    t.add(r);
+    ui::Target b;
+    b.kind = ui::TargetKind::Button;
+    b.id = ui::kButtonJump;
+    b.x = 206;
+    b.y = 226;
+    b.w = 49;
+    b.h = 28;
+    b.priority = 5;
+    t.add(b);
+    ui::HybridInput hi;
+    ui::CommandQueue q;
+    hi.setCursor(230, 240);
+    plat::InputState in{};
+    in.held = in.pressed = plat::BTN_CROSS;
+    hi.update(in, t, q);
+    CHECK(q.count == 1 && q.items[0].type == ui::Cmd::Jump);
+    q.clear();
+    hi.setCursor(185, 205);  // room only
+    in.held = 0;
+    in.pressed = 0;
+    in.released = plat::BTN_CROSS;
+    hi.update(in, t, q);
+    in.held = in.pressed = plat::BTN_CROSS;
+    in.released = 0;
+    hi.update(in, t, q);
+    CHECK(q.count == 1 && q.items[0].type == ui::Cmd::RoomAction && q.items[0].a == 4);
+}
+
 int main() {
     testWeaponPress();
+    testJumpButton();
     testXml();
     testDpadSnap();
     testShipFocus();

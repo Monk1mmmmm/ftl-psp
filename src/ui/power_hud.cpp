@@ -16,7 +16,9 @@ constexpr int kIconTex = 32, kIconPad = 6, kIcon = 20;
 constexpr int kColW = 21;
 constexpr int kBarW = 16, kBarH = 3, kBarGap = 1;
 constexpr int kReactorX = 4;
-constexpr int kRightEdge = 266;  // the weapon bar starts at 268
+constexpr int kWeaponX = 268;    // the weapon bar starts here
+constexpr int kRightEdge = 266;  // last column's right edge when the FTL button moves elsewhere
+constexpr int kMinColW = 16;     // squeeze limit for making room for the FTL button (icons overlap 4 px)
 }  // namespace
 
 void drawIonBadge(gfx::TextureCache& tc, gfx::QuadBatch& qb, int cx, int cy, float frac, bool lock) {
@@ -74,10 +76,30 @@ void drawIonBadge(gfx::TextureCache& tc, gfx::QuadBatch& qb, int cx, int cy, flo
 void PowerHud::layout(const game::Ship& ship) {
     count_ = 0;
     int x = kReactorX + 16;
-    // Many systems: columns move closer (icons stay 1:1) so the last one clears the weapon bar.
+    // The FTL button sits between the last column and the weapon bar. Many systems: columns move
+    // closer (icons stay 1:1) to make room for it; past kMinColW the button goes above the weapon
+    // bar instead and the columns only have to clear the weapon bar.
     const int n = int(ship.systems().size());
+    const int ftlEdge = kWeaponX - 4 - kFtlW - 2;  // last column's right edge with the button beside it
     int colW = kColW;
-    if (n > 1 && x + (n - 1) * colW + 6 + kIcon > kRightEdge) colW = (kRightEdge - x - 6 - kIcon) / (n - 1);
+    ftlBeside_ = true;
+    if (n > 1 && x + (n - 1) * colW + 6 + kIcon > ftlEdge) {
+        colW = (ftlEdge - x - 6 - kIcon) / (n - 1);
+        if (colW < kMinColW) {
+            ftlBeside_ = false;
+            colW = kColW;
+            if (x + (n - 1) * colW + 6 + kIcon > kRightEdge) colW = (kRightEdge - x - 6 - kIcon) / (n - 1);
+        }
+    }
+    const int end = n > 0 ? x + (n - 1) * colW + 6 + kIcon : x;
+    if (ftlBeside_) {  // centred in the gap, bottom on the icons' baseline
+        ftlX_ = end + (kWeaponX - end - kFtlW) / 2;
+        ftlY_ = kBaseY - kFtlH;  // the pilot / engines pull-out and CHARGING sit above the button
+    } else {  // above the weapon bar's labels, left of the enemy panel (x 300); the R-held drone
+              // bar covers it while shown
+        ftlX_ = 300 - 4 - kFtlW;
+        ftlY_ = 222 - 12 - kFtlH;
+    }
     // Main systems first, then subsystems after a gap (like PC).
     for (int pass = 0; pass < 2; ++pass) {
         if (pass == 1) x += 6;
@@ -128,25 +150,27 @@ void PowerHud::draw(const game::Ship& ship, gfx::TextureCache& tc, gfx::QuadBatc
         }
         if (s->hacked > 0 || s->hackAttached) {
             int h = kIcon + 4 + s->capacity * (kBarH + kBarGap);
-            qb.rect(x - 2, kBaseY - h - 2, kIcon + 4, h + 4, rgba(200, 80, 255, s->hacked > 0 ? 110 : 45));
+            qb.rect(x - 2, kBaseY - h - 2, kIcon + 4, h + 4, rgba(200, 80, 255, s->hacked > 0 ? 80 : 45));
         }
         for (int b = 0; b < s->capacity; ++b) {
             int y = kBaseY - kIcon - 2 - (b + 1) * (kBarH + kBarGap);
             // top bars: damaged (red), then ionized (blue outline); below: powered / unpowered.
             // Top bars: damaged (red), then ionized and event-limited (cyan, crossed out). A hacked
-            // system's powered bars are crossed out too. Zoltan bars (yellow) sit on top of the reactor bars.
+            // system's powered bars turn the hacking purple during a pulse (UNVERIFIED shade,
+            // docs/mechanics/hacking.md). Zoltan bars (yellow) sit on top of the reactor bars.
             const int lost = s->capacity - s->damage - s->ion - s->usable();  // event limit
             const bool disabled = b >= s->capacity - s->damage - s->ion - lost && b < s->capacity - s->damage;
             const bool hackedOn = s->hacked > 0 && b < s->power && !disabled;
             const bool zol = !s->subsystem && b < s->power && b >= s->power - s->zoltan;
             uint32_t col = b >= s->capacity - s->damage ? dmg
-                         : disabled || hackedOn ? rgba(60, 200, 215)
+                         : disabled ? rgba(60, 200, 215)
+                         : hackedOn ? rgba(207, 70, 253)
                          : zol ? rgba(255, 215, 60)
                          : b < s->power ? (s->subsystem ? sub : on) : off;
             int bx = x + (kIcon - kBarW) / 2;
             qb.rect(bx - 1, y - 1, kBarW + 2, kBarH + 2, rim);
             qb.rect(bx, y, kBarW, kBarH, col);
-            if (disabled || hackedOn) {
+            if (disabled) {
                 // The original's crossed-out bar (img/systemUI/manning_bar_ion.png: end caps plus a
                 // slash) redrawn pixel for pixel at bar size: its 8 px art is unreadable squeezed to 3 px.
                 const uint32_t ink = rgba(24, 70, 80), cy = rgba(60, 200, 215);
@@ -176,16 +200,45 @@ void PowerHud::draw(const game::Ship& ship, gfx::TextureCache& tc, gfx::QuadBatc
         const game::SystemState* s = ship.system(cols_[c].id);
         if (!s) continue;
         char name[64];
-        // red = destroyed (no working bar), orange = damaged, blue = ionized, green = powered, grey = off
+        // red = destroyed (no working bar), orange = damaged, blue = ionized, green = powered, grey = off;
+        // hack pulse: the grey art tinted the hacking purple (no purple icon variant exists, UNVERIFIED)
+        const bool hacked = s->hacked > 0 && s->damage == 0 && s->ion <= 0;
         const char* state = s->damage > 0 && s->damage >= s->capacity ? "red1"
                           : s->damage > 0 ? "orange1"
                           : s->ion > 0 ? "blue1"
+                          : hacked ? "grey1"
                           : s->power > 0 ? "green1" : "grey1";
         snprintf(name, sizeof name, "img/icons/s_%s_%s.png", data::systemName(s->id), state);
         const gfx::Texture* t = tc.get(name);
         if (!t) continue;
         plat::Sprite sp{float(cols_[c].x - kIconPad), float(kBaseY - kIcon - kIconPad), float(kIconTex), float(kIconTex),
-                        0, 0, float(t->w), float(t->h), 0xFFFFFFFF};
+                        0, 0, float(t->w), float(t->h), hacked ? rgba(207, 70, 253) : 0xFFFFFFFF};
+        plat::drawSprites(t->handle, &sp, 1, false);
+    }
+    // Manning marker above each mannable system (img/systemUI/manning_*, art 13x24 at 0.5): an outline
+    // while nobody sits at the console, a white head when someone does, a green head + star at skill
+    // level 1 and a gold head + two stars at mastery (Piloting / Engines / Shields / Weapons skills).
+    for (int c = 0; c < count_; ++c) {
+        const game::SystemState* s = ship.system(cols_[c].id);
+        if (!s || s->stationSlot < 0 || s->ion > 0) continue;
+        int skill = -1;
+        switch (s->id) {
+            case data::SYS_PILOT: skill = game::SK_PILOT; break;
+            case data::SYS_ENGINES: skill = game::SK_ENGINES; break;
+            case data::SYS_SHIELDS: skill = game::SK_SHIELDS; break;
+            case data::SYS_WEAPONS: skill = game::SK_WEAPONS; break;
+            default: break;
+        }
+        const game::Crew* m = s->manned ? ship.manner(s->id) : nullptr;
+        const int lvl = m && skill >= 0 ? m->skillLevel(skill) : 0;
+        const char* art = !s->manned ? "img/systemUI/manning_outline.png"
+                        : lvl >= 2 ? "img/systemUI/manning_yellow.png"
+                        : lvl == 1 ? "img/systemUI/manning_green.png" : "img/systemUI/manning_white.png";
+        const gfx::Texture* t = tc.get(art);
+        if (!t) continue;
+        const int top = kBaseY - kIcon - 2 - s->capacity * (kBarH + kBarGap);
+        plat::Sprite sp{float(cols_[c].x + (kIcon - int(t->w)) / 2), float(top - int(t->h) - 1), float(t->w), float(t->h),
+                        0, 0, float(t->w), float(t->h), 0xFFFFFFFFu};
         plat::drawSprites(t->handle, &sp, 1, false);
     }
     // Ion lock above each ionized column, with the seconds until the system is clear.

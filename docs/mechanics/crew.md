@@ -31,6 +31,12 @@ Implementation: `src/game/ship_state.cpp`.
 
 Both ships use the same code. Tests: `tests/test_crew.cpp` (`autoManForSide`).
 
+## Repair progress reset
+
+Partial system-repair progress (`SystemState::repairProgress`) is cleared when no crewman and no repair
+drone worked on the system since the previous job tick (`Ship::tickJobs`, `repairActive` flag), e.g. the
+crew left the room. Confidence: matches the requested behaviour; original timing UNVERIFIED.
+
 ## Room slots and melee
 
 `Ship::tileReserved` (per side), `Ship::tickFights`, `Ship::crewDrawX`; render in `ShipView::draw`.
@@ -97,6 +103,7 @@ See docs/mechanics/sensors.md. Mind control immunity: `crew_slug_power_2`.
 |---|---|
 | Free bar | each own Zoltan standing (not walking) in a non-subsystem room gives 1 yellow bar, up to the system's usable level; counted in `power`, not in the reactor (`SystemState::zoltan`); drawn on top of the green reactor bars |
 | On arrival | the Zoltan bar *replaces* a reactor bar: total `power` stays, reactor cost drops by one (shields at 2 stay 2 = 1 reactor + 1 Zoltan, never jump to 4). `power` is only raised when it is below the Zoltan count (unpowered / ionized system; a lone Zoltan fills the odd shield buffer: wiki "Zoltans"). Weapons / drones: no automatic power (slots) |
+| Locked room | a Zoltan ordered out of a locked room (hacking drone / lockdown) waits at its doors and keeps powering it until it can leave (UNVERIFIED); the bar returns as soon as the hack ends |
 | Not modelled (UNVERIFIED) | ion-proofing of Zoltan bars, cooldown-lock "cleaning" of activated systems, slot priority of Zoltan power in weapons/drones |
 | On leaving | if the reactor can't cover the bar, that system loses power; a weapon cut this way is flagged `autoOff` (re-powers, docs/mechanics/combat.md) |
 
@@ -139,3 +146,32 @@ Implemented (`Ship::resetOxygen`, `tickOxygen`, `startFire`):
   draws airless auto-ship rooms with the red hazard hatch rather than a flat tint.
 - Installing an oxygen system later (event) refills from 0 as usual. Previously these ships started at 100 % and
   leaked 0.4 %/s, so boarders had ~4 minutes of air.
+
+## Skills
+
+Wiki "Crew skills" (ftl.fandom.com, web.archive.org copy, Dec 2025). Code: `skillStep`, `Crew::skillLevel`, `Crew::addXp`,
+`Ship::awardManner`. Enemy crew never train (`Crew::addXp` ignores them); drones neither.
+
+| Skill | XP per level (human) | Level 0 / 1 / 2 (mastery) when manning | XP source |
+|---|---|---|---|
+| Piloting | 15 (13) | evasion +5 / +7 / +10 | +1 per dodged shot while manning the pilot seat (not cloaked) |
+| Engines | 15 (13) | evasion +5 / +7 / +10 | same, at the engines console |
+| Shields | 55 (50) | recharge x1.1 / 1.2 / 1.3 | +1 per shot the bubble absorbs (ion: none) |
+| Weapons | 65 (58) | charge time -10 / -15 / -20 % | +1 per weapon fired (a burst once) |
+| Repair | 18 (16) | repair speed x1 / 1.1 / 1.2 (also fires, breaches) | +1 per system level the crewman finishes |
+| Combat | 8 (7) | melee / sabotage damage x1 / 1.1 / 1.2 | +1 for a killing blow on a crew member, or per system level sabotaged |
+
+- Level 1 at one step of XP, level 2 at two steps (the wiki gives one XP value per level; cumulative reading is ours, UNVERIFIED).
+- A clone loses 20 % XP in each skill (only 1 point of Combat) (wiki).
+- Event `<crewMember all_skills="N">`: every skill starts at level N (the wiki does not describe it; ours).
+- Save: `crew` lines carry six XP numbers after the station tile (older saves have none).
+- UI: ship screen crew card lists the six skills with the game's `img/people/skill_*_white.png` icons (white / green /
+  gold by level) and an XP bar; the power HUD marks each mannable system with `img/systemUI/manning_*` (outline: empty,
+  white: manned, green head + star: level 1, gold head + two stars: mastery).
+
+## Jobs
+
+- Crew at work play `<race>_fire_<dir>` (extinguishing, facing the fire) or `<race>_repair` (breaches, systems);
+  `Crew::workKind` 1 fire / 2 breach / 3 system. Partial repair progress is lost when nobody worked on the system
+  since the previous job tick (crew left, was interrupted) (`SystemState::repairActive`, requested behaviour; the
+  wiki says nothing).

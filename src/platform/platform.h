@@ -115,6 +115,15 @@ const uint8_t* saveData(uint32_t* size);
 const char* saveSlot();
 bool saveDialogActive();  // a list dialog is on screen (the game should ignore input)
 
+// ---- Text input ----
+// PSP: the system on-screen keyboard (runs across frames, endFrame drives it; pollInput reports no
+// buttons meanwhile). Desktop: unsupported, textInputStart returns false (the game shows its own keyboard).
+bool textInputStart(const char* title, const char* initial, int maxChars);  // ASCII only
+// Busy until the keyboard closes; Done = confirmed (textInputResult), Cancelled = backed out.
+SaveStatus textInputStatus();
+const char* textInputResult();
+bool textInputActive();
+
 // Free user memory in bytes (0 if unknown).
 uint32_t freeMemBytes();
 

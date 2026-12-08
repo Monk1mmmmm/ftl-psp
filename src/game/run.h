@@ -97,6 +97,8 @@ public:
     bool reachable(int b) const;
     bool canJump(int b) const;
     bool jump(int b);
+    bool pilotMissing() const;  // nobody on the pilot's seat: no jump
+    bool upgradesLocked() const { return fighting(); }  // reactor / system upgrades wait until the battle is over
     bool atExit() const { return cur_ >= 0 && beacons_[size_t(cur_)].exit; }
     // Beacon contents (store / distress tags; quests are always marked) are known when visited, one jump from a
     // visited beacon, or after an event <reveal_map/> (rest of the sector). UNVERIFIED.
@@ -120,6 +122,8 @@ public:
     bool flagshipJumpsNext() const { return flagTimer_ <= 1; }  // ... at the end of the next turn
     int baseBeacon() const;
     int baseTurns() const { return baseTurns_; }
+    int turnsUntilBase() const;        // player turns until the flagship reaches the base (0 there, -1 no flagship)
+    bool repairBeacon(int i) const;    // an unvisited Rebel-sector repair station (event with <repair/>)
     int bossPhase() const { return bossPhase_; }  // 1..3, 4 = destroyed
     bool bossFight() const { return bossFight_; }
     bool won() const { return won_; }
@@ -165,6 +169,7 @@ public:
     bool fleeTo(int b);  // jump away mid-combat (FTL charged)
     // All own crew died outside a fight (intruders, events, fire, suffocation): game over.
     void crewDied();
+    void shipDestroyed();  // hull 0 outside a fight (event damage, fire, ...): game over
 
     // ---- Store ----
     const std::vector<StoreItem>& store() const { return store_; }

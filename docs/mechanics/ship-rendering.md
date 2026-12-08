@@ -38,4 +38,12 @@ Source: observation + data files. Confidence noted per item.
   (energy / Zoltan shield). 	op_shieldsquare1_on/off.png 30x30 drawn in the slots.
 - 	op_evade_oxygen.png 104x56: evade row y 9-26, O2 row y 30-47, text area x 33-96.
 - Reward icons: img/ui_icons/icon_{scrap,fuel,missiles,drones}.png 32x32 white (the game tints them).
+- FTL button (img/buttons/FTL): FTL_base.png 98x55, frame x 7-91 y 7-48, interior x 10-88 y 10-44;
+  FTL_loadingbars(_off).png 74x29 = 10 bars, placed at (15,25) per FTL_loadingbars_mask.png and filling the
+  interior; FTL_base_red.png 110x67 is the same box with 6 px more glow. Top_FTL_ready.png 128x128:
+  "READY! Click to jump!" ink x 16-112, y 44-84. We draw the box at the bottom between the power bars and
+  the weapon bar (power columns squeeze to 16 px pitch for it, else it sits above the weapon bar), bars =
+  drive charge, "FTL" / "JUMP" label by the game's font over the bars, red box with no fuel.
+- Top row (ours): hull box, then scrap, fuel, missiles, drone parts in one row; shields and evade/O2 boxes
+  stacked right under the hull with ~3 px between frames.
 - UNVERIFIED: exact screen placement and colours of the original HUD (we lay it out for 480x272).

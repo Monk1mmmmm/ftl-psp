@@ -169,8 +169,9 @@ struct Stream {
 
 namespace {
 struct Cmd {
-    enum Kind : uint8_t { Play, Music } kind = Play;
+    enum Kind : uint8_t { Play, Music, Stop } kind = Play;  // Stop: end the looping voices of `pcm`
     const Pcm* pcm = nullptr;
+    bool loop = false;
     int volL = 0, volR = 0;  // 0..256
     Stream* st[2] = {nullptr, nullptr};
 };
@@ -181,6 +182,7 @@ struct Voice {
     // frames, ~3 s at 22 kHz: longer sounds such as the jump looped their start forever.)
     uint32_t frame = 0, frac = 0, step = 65536;
     int volL = 0, volR = 0;
+    bool loop = false;  // sustained sounds (fire, repair ...): wraps until a Stop command
 };
 }  // namespace
 
@@ -201,7 +203,10 @@ struct Mixer {
         if (frames > 1024) frames = 1024;
         Cmd c;
         while (cmds.pop(c)) {
-            if (c.kind == Cmd::Play) {
+            if (c.kind == Cmd::Stop) {
+                for (Voice& v : voices)
+                    if (v.loop && v.pcm == c.pcm) v.pcm = nullptr;
+            } else if (c.kind == Cmd::Play) {
                 int slot = -1;
                 for (int i = 0; i < kVoices && slot < 0; ++i)
                     if (!voices[i].pcm) slot = i;
@@ -212,6 +217,7 @@ struct Mixer {
                 v.step = uint32_t((uint64_t(c.pcm->rate) << 16) / plat::kAudioRate);
                 v.volL = c.volL;
                 v.volR = c.volR;
+                v.loop = c.loop;
             } else {
                 for (int k = 0; k < 2; ++k) {
                     if (music[k] && !retired.push(music[k])) {
@@ -258,10 +264,15 @@ struct Mixer {
             const int l = v.volL * sg >> 8, r = v.volR * sg >> 8;
             const int ch = p.channels;
             for (int i = 0; i < frames; ++i) {
-                const int f = int(v.frame);
+                int f = int(v.frame);
                 if (f >= p.frames) {
-                    v.pcm = nullptr;
-                    break;
+                    if (v.loop && p.frames > 0) {
+                        f -= p.frames;
+                        v.frame = uint32_t(f);
+                    } else {
+                        v.pcm = nullptr;
+                        break;
+                    }
                 }
                 const int g = f + 1 < p.frames ? f + 1 : f, fr = int(v.frac >> 1);  // 15 bits
                 const int a0 = p.data[f * ch], a1 = p.data[g * ch];
@@ -538,9 +549,38 @@ void Audio::preload(const std::string& name) {
     if (it != sounds_.end()) request(it->second.file);
 }
 
-void Audio::start(const Pcm* p, float volume, float pan) {
+void Audio::sustain(const std::string& name, bool on, float pan) {
+    if (!mixer_) return;
+    auto it = sounds_.find(name);
+    if (it == sounds_.end()) return;
+    bool& active = loops_[name];
+    auto c = cache_.find(it->second.file);
+    if (on && sfxVol_ > 0) {
+        if (c == cache_.end()) {  // not decoded yet: ask, start on a later call
+            request(it->second.file);
+            return;
+        }
+        c->second.lastUse = now_;  // keeps it out of eviction while a voice may read it
+        if (!active) {
+            start(c->second.pcm, it->second.volume, pan, true);
+            active = true;
+        }
+    } else if (active) {
+        if (c != cache_.end()) {
+            Cmd s;
+            s.kind = Cmd::Stop;
+            s.pcm = c->second.pcm;
+            mixer_->cmds.push(s);
+            c->second.lastUse = now_;
+        }
+        active = false;
+    }
+}
+
+void Audio::start(const Pcm* p, float volume, float pan, bool loop) {
     Cmd c;
     c.kind = Cmd::Play;
+    c.loop = loop;
     c.pcm = p;
     const float v = volume * 256.0f;
     pan = pan < -1 ? -1 : pan > 1 ? 1 : pan;

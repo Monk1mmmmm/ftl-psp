@@ -8,6 +8,7 @@
 #include <pspsysmem.h>
 #include <psprtc.h>
 #include <psputility.h>
+#include <psputility_osk.h>
 #include <malloc.h>
 #include <math.h>
 #include <stdarg.h>
@@ -168,7 +169,7 @@ void pollInput(InputState& in) {
     map(PSP_CTRL_RTRIGGER, BTN_R);
     map(PSP_CTRL_START, BTN_START);
     map(PSP_CTRL_SELECT, BTN_SELECT);
-    if (saveDialogActive()) {  // the system dialog owns the pad; nothing reaches the game
+    if (saveDialogActive() || textInputActive()) {  // the system dialog owns the pad; nothing reaches the game
         g_prevHeld = b;        // buttons held when it closes are not new presses
         in = InputState{};
         return;
@@ -224,12 +225,14 @@ void drawQuads(const Quad* q, int n) {
 
 namespace {
 void savePump();
+void oskPump();
 }
 
 void endFrame() {
     sceGuFinish();
     sceGuSync(0, 0);
-    savePump();  // the savedata utility draws its dialog over the finished frame
+    savePump();  // the system utilities draw their dialogs over the finished frame
+    oskPump();
     sceDisplayWaitVblankStart();
     sceGuSwapBuffers();
 }
@@ -610,4 +613,100 @@ uint32_t freeMemBytes() {
 
 const char* dataDir() { return ""; }  // cwd = EBOOT directory
 
+}  // namespace plat
+
+// ---- On-screen keyboard (system utility) ----
+namespace plat {
+namespace {
+constexpr int kOskMax = 32;
+SceUtilityOskData g_oskData;
+SceUtilityOskParams g_oskParams;
+unsigned short g_oskIn[kOskMax + 1], g_oskDesc[48], g_oskOut[kOskMax + 1];
+char g_oskResult[kOskMax + 1];
+SaveStatus g_oskStatus = SaveStatus::Idle;
+bool g_oskActive = false, g_oskShutdown = false;
+int g_oskFrames = 0;
+
+void toU16(unsigned short* dst, const char* s, int cap) {
+    int i = 0;
+    for (; s && s[i] && i < cap; ++i) dst[i] = (unsigned char)s[i];
+    dst[i] = 0;
+}
+
+void oskFinish() {
+    g_oskActive = false;
+    if (g_oskData.result == PSP_UTILITY_OSK_RESULT_CHANGED) {
+        int n = 0;
+        for (; n < kOskMax && g_oskOut[n]; ++n) g_oskResult[n] = (g_oskOut[n] >= 32 && g_oskOut[n] < 127) ? char(g_oskOut[n]) : '?';
+        g_oskResult[n] = 0;
+        g_oskStatus = SaveStatus::Done;
+    } else {
+        g_oskStatus = SaveStatus::Cancelled;
+    }
+    log("osk: result %d", g_oskData.result);
+}
+
+void oskPump() {
+    if (!g_oskActive) return;
+    ++g_oskFrames;
+    switch (sceUtilityOskGetStatus()) {
+        case PSP_UTILITY_DIALOG_VISIBLE: sceUtilityOskUpdate(1); break;
+        case PSP_UTILITY_DIALOG_QUIT:
+            sceUtilityOskShutdownStart();
+            g_oskShutdown = true;
+            break;
+        case PSP_UTILITY_DIALOG_NONE:
+            if (g_oskShutdown) {
+                oskFinish();
+            } else if (g_oskFrames > 600) {
+                g_oskStatus = SaveStatus::Failed;
+                g_oskActive = false;
+            }
+            break;
+        default: break;
+    }
+}
+}  // namespace
+
+bool textInputStart(const char* title, const char* initial, int maxChars) {
+    if (g_oskActive || g_sactive) return false;
+    if (maxChars > kOskMax) maxChars = kOskMax;
+    toU16(g_oskIn, initial, kOskMax);
+    toU16(g_oskDesc, title, 47);
+    memset(g_oskOut, 0, sizeof g_oskOut);
+    memset(&g_oskData, 0, sizeof g_oskData);
+    g_oskData.language = PSP_UTILITY_OSK_LANGUAGE_ENGLISH;
+    g_oskData.lines = 1;
+    g_oskData.desc = g_oskDesc;
+    g_oskData.intext = g_oskIn;
+    g_oskData.outtextlength = kOskMax;
+    g_oskData.outtextlimit = maxChars;
+    g_oskData.outtext = g_oskOut;
+    memset(&g_oskParams, 0, sizeof g_oskParams);
+    g_oskParams.base.size = sizeof g_oskParams;
+    int lang = PSP_SYSTEMPARAM_LANGUAGE_ENGLISH, swap = PSP_UTILITY_ACCEPT_CROSS;
+    sceUtilityGetSystemParamInt(PSP_SYSTEMPARAM_ID_INT_LANGUAGE, &lang);
+    sceUtilityGetSystemParamInt(PSP_SYSTEMPARAM_ID_INT_BUTTON_SWAP, &swap);
+    g_oskParams.base.language = lang;
+    g_oskParams.base.buttonSwap = swap;
+    g_oskParams.base.graphicsThread = 0x11;
+    g_oskParams.base.accessThread = 0x13;
+    g_oskParams.base.fontThread = 0x12;
+    g_oskParams.base.soundThread = 0x10;
+    g_oskParams.datacount = 1;
+    g_oskParams.data = &g_oskData;
+    const int rc = sceUtilityOskInitStart(&g_oskParams);
+    if (rc < 0) {
+        log("osk: InitStart failed %08x", unsigned(rc));
+        return false;
+    }
+    g_oskStatus = SaveStatus::Busy;
+    g_oskActive = true;
+    g_oskShutdown = false;
+    g_oskFrames = 0;
+    return true;
+}
+SaveStatus textInputStatus() { return g_oskStatus; }
+const char* textInputResult() { return g_oskResult; }
+bool textInputActive() { return g_oskActive; }
 }  // namespace plat

@@ -29,7 +29,8 @@ public:
               gfx::TextureCache& tc);
 
     // Weapon art follows the sim's weapon list (weapons bought / found during a run).
-    void syncWeapons(const Ship& s);
+    void syncWeapons(const Ship& s);  // also the room art of systems bought since load
+    void setRoomSystem(const data::ShipSystemDef& s);
     void setWeapons(const std::vector<const data::WeaponBlueprint*>& ws);
 
     // Debug/visual state until the sim drives these.
@@ -94,7 +95,8 @@ private:
     };
     struct RaceGfx {
         std::string name;
-        AnimRef anim[4][4];  // [walk, type, shoot (melee), punch (doors / sabotage)][Facing]
+        // [walk, type, shoot (melee), punch (doors / sabotage), fire (extinguisher), repair][Facing]
+        AnimRef anim[6][4];
         AnimRef laser;       // crewLaser: the bolt crew fire at each other in melee
     };
     const RaceGfx* race(const std::string& name) const;
@@ -118,6 +120,7 @@ private:
     const gfx::Texture* hull_ = nullptr;
     const gfx::Texture* floor_ = nullptr;
     const gfx::Texture* doorSheet_ = nullptr;
+    const gfx::Texture* o2Stripes_[3] = {};  // low_o2_stripes 2x2, 2x1, 1x2
     const gfx::Texture* shields_ = nullptr;
     const gfx::Texture* cloak_ = nullptr;  // img/ship/<cloakImage|img>_cloak.png
     float cloakT_ = 0.0f;                  // cloak fade 0 (visible) .. 1 (fully cloaked)
@@ -136,6 +139,12 @@ private:
     const gfx::Texture* smoke_ = nullptr;
     float destroyedT_ = 0;  // seconds since the hull reached 0 (gibs drift apart)
     void drawGibs(const View& v) const;
+    // Zoltan death blast (animations.xml energy_death: 10 frames / 0.5 s) at the spot the crewman fell.
+    struct DeathFx {
+        float x, y, t;
+    };
+    std::vector<DeathFx> deathFx_;
+    std::vector<int> liveUid_;  // uids alive at the last tick
 
     std::vector<char> hidden_;  // per layout room index: no sensor vision (dark, crew/fires hidden)
     bool lifeforms_ = false;    // Slug telepathy: enemy crew show even in dark rooms

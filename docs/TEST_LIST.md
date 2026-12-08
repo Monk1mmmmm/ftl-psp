@@ -20,9 +20,9 @@ Newest first. Each item: commit, what to check. Copy `build/psp/EBOOT.PBP` (and 
 
 ## Combat / ship augments, drones lost on jump — copy EBOOT.PBP (untested on hardware)
 
-- Drones: after a jump the deployed drones are gone; at the next fight the powered ones launch again and
-  each uses a drone part (no part: it switches off). With the Drone Recovery Arm the parts come back on
-  the jump.
+- Drones: a jump switches every drone off (power freed, none deployed); the drone part count does not
+  change on the jump, and nothing relaunches until you power a drone on (1 part). With the Drone Recovery
+  Arm the parts of deployed drones come back on the jump.
 - Rock Plating / Titanium System Casing / Reverse Ion Field: some hits do no hull damage / no system
   damage / no ion.
 - Automated Reloader, Shield Charge Booster, FTL Booster, Battery Charger: visibly a bit (battery: much)
@@ -515,3 +515,14 @@ Use Menu ▸ Developer ▸ "Start fire / Breach / Damage system in last room" (l
 - Menu ▸ Developer ▸ Next / Previous enemy ship cycles all non-player ships (incl. bosses, shrunk to fit).
 - Check enemy hull art and rooms line up for several enemies; FPS with both ships.
 - D-pad mode badge moved to bottom-right (above the hint bar).
+
+## Batch: crew / fire / sfx / jump (untested on hardware)
+
+- Several crew in a burning room stand on different tiles and face the fire (extinguisher anim); repairs use the repair anim.
+- Repair progress (partial bar) is lost when the crew leaves.
+- Boarders destroying a system cost 1 hull. An event that takes hull to 0 shows GAME OVER.
+- Weapon: double click R+key powers it off; selecting crew / systems or L (own ship) drops the aimed weapon.
+- Jump with nobody on the pilot seat: red pull-out, "WARNING! NO PILOT". Systems bought in stores show up in their room.
+- Sounds: fire / extinguish / repair / air leak / brawl loops, boarding alarm, pulsar, flare, asteroid hits, deaths.
+- Crew skills: ship screen card, power HUD manning heads (outline / white / green+star / gold+2 stars).
+- Ship upgrades locked during battle. Hangar locked ships show achievement progress. Map: "Flagship stage" text and SECTOR label.

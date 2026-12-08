@@ -16,6 +16,9 @@ constexpr float kBombTime = 0.8f;
 constexpr float kHackFlight = 2.5f;
 constexpr float kBoarderFlight = 2.0f;
 constexpr float kDefenseLaserHit = 0.5f; // DEFENSE_2 chance to shoot down a laser
+// Defense drones engage a shot this far (fraction of shieldF) into its approach leg, so the kill
+// happens on screen near the ship instead of at the off-screen start of the leg.
+constexpr float kDefenseEngage = 0.75f;
 constexpr float kCombatDroneInterval = 30.0f;  // s = this / drone speed (speed 15 -> 2 s)
 constexpr float kCloakFirePenalty = 1.0f;  // s per cloak level lost per weapon fired while cloaked (wiki "Cloaking": 20 %)
 constexpr float kLockdownTime = 12.0f;  // s a lockdown bomb seals the room (wiki: same as the Crystal power)
@@ -330,6 +333,7 @@ void Battle::spawnVolleyShots(int s, float dt) {
             ++st.missileShots;
         if (w.bp->name.compare(0, 9, "ARTILLERY") == 0) ++st.artilleryShots;
         pushEvent(Event::Fired, s, -1, 0, 0, w.bp);
+        if (w.shotsLeft == 0) side(s)->awardManner(data::SYS_WEAPONS, SK_WEAPONS);  // wiki: +1 per weapon fired (a burst counts once)
         if (w.volleyOwn) {
             OwnBomb b;
             b.side = s;
@@ -353,6 +357,7 @@ void Battle::spawnVolleyShots(int s, float dt) {
         ++stats_[s].artilleryShots;
         if (a.bp->kind == data::WeaponType::Missile) ++stats_[s].missileShots;
         pushEvent(Event::Fired, s, -1, 0, 0, a.bp);
+        if (a.shotsLeft == 0) sh->awardManner(data::SYS_WEAPONS, SK_WEAPONS);
         const size_t n0 = proj_.size(), f0 = fake_.size();
         spawnShot(s, a.bp, a.volleyRoom, a.volleyRoom2, -1, -1);
         for (size_t k = n0; k < proj_.size(); ++k) proj_[k].artRoom = sh->systems()[size_t(a.sys)].room;
@@ -426,6 +431,10 @@ void Battle::resolve(Projectile& p) {
         if (st.hitStreak > st.maxHitStreak) st.maxHitStreak = st.hitStreak;
     }
     if (dodged) {
+        if (!target->cloaked()) {  // wiki: +1 Piloting / Engines XP per dodged shot, not while cloaked
+            target->awardManner(data::SYS_PILOT, SK_PILOT);
+            target->awardManner(data::SYS_ENGINES, SK_ENGINES);
+        }
         p.hit = false;
         p.missOffset = 120.0f;
         pushEvent(Event::Miss, ts, p.targetRoom, p.tx, p.ty, &w);
@@ -452,6 +461,7 @@ void Battle::resolve(Projectile& p) {
     }
     if (target->shieldLayers() > 0 && !pierces(w, target->shieldLayers())) {
         target->popShield();
+        if (w.ion <= 0) target->awardManner(data::SYS_SHIELDS, SK_SHIELDS);  // wiki: +1 per shot the shield takes (ion: none)
         if (w.ion > 0)
             if (const SystemState* sh = target->system(data::SYS_SHIELDS))
                 if (!target->augRoll("ION_ARMOR", 0.5f)) target->ionize(sh->room, w.ion + p.boost);
@@ -630,7 +640,8 @@ void Battle::tickDrones(int s, float dt) {
                 }
                 for (Projectile& p : proj_) {
                     if (p.fromSide == s || p.resolved || p.destroyed) continue;
-                    if (p.t < p.outTime) continue;  // not yet in our space
+                    const float engageF = (p.shieldF < 1.0f ? p.shieldF : 1.0f) * kDefenseEngage;
+                    if (p.t < p.outTime + p.inTime * engageF) continue;  // not yet close enough
                     if (!interceptable(p, d.bp->target)) continue;
                     d.timer = d.bp->cooldown > 0.5f ? d.bp->cooldown : 0.5f;
                     d.flash = 0.2f;
@@ -647,7 +658,10 @@ void Battle::tickDrones(int s, float dt) {
                             shooter->setDronePowered(p.droneSlot, false);
                         }
                     }
-                    pushEvent(Event::ShotDown, s, -1, p.tx, p.ty, p.bp);
+                    // Where it is now on its approach (target grid px): the render shows the kill there.
+                    const float f = p.inTime > 0 ? (p.t - p.outTime) / p.inTime : 1.0f;
+                    const float dist = p.inDist * (1.0f - (f < 1.0f ? f : 1.0f));
+                    pushEvent(Event::ShotDown, s, -1, p.tx + cosf(p.inAngle) * dist, p.ty + sinf(p.inAngle) * dist, p.bp);
                     plat::log("battle: side %d defense drone shoots down a projectile", s);
                     break;
                 }
@@ -719,6 +733,29 @@ bool Battle::launchHack(int s, int roomId) {
     p.outTime = kHackFlight * 0.4f;
     p.inTime = kHackFlight * 0.6f;
     setApproach(p);
+    // The drone latches onto the room's wall on the side it flies in from (UNVERIFIED placement,
+    // docs/mechanics/hacking.md): aim at where the approach ray leaves the room rect (kept a third
+    // of a tile off the corners), legs perpendicular to that wall.
+    hk.angle = p.inAngle;
+    if (const data::Room* r = other->layout().room(roomId)) {
+        const float ux = cosf(p.inAngle), uy = sinf(p.inAngle);
+        const float hw = r->w * data::kTile * 0.5f, hh = r->h * data::kTile * 0.5f;
+        const float sx = fabsf(ux) > 1e-4f ? hw / fabsf(ux) : 1e9f, sy = fabsf(uy) > 1e-4f ? hh / fabsf(uy) : 1e9f;
+        const float m = data::kTile / 3.0f;
+        auto clampf = [](float v, float lim) { return lim <= 0 ? 0.0f : v < -lim ? -lim : v > lim ? lim : v; };
+        if (sx < sy) {  // left / right wall
+            p.ty += clampf(uy * sx, hh - m);
+            p.tx += ux > 0 ? hw : -hw;
+            hk.angle = ux > 0 ? 0.0f : 3.14159265f;
+        } else {        // top / bottom wall
+            p.tx += clampf(ux * sy, hw - m);
+            p.ty += uy > 0 ? hh : -hh;
+            hk.angle = uy > 0 ? 1.57079633f : 4.71238898f;
+        }
+    }
+    hk.x = p.tx;
+    hk.y = p.ty;
+    hk.t = 0;
     proj_.push_back(p);
     plat::log("battle: side %d launches hacking drone at room %d", s, roomId);
     return true;
@@ -1138,10 +1175,15 @@ void Battle::tickEnvironment(float dt) {
             w.kind = data::WeaponType::Laser;
             w.damage = 1;
             w.image = "asteroid_1";
+            // No sounds in the game data for rocks: borrow the ordinary hull / shield / miss ones.
+            w.hitShipSounds = {"hitHull1", "hitHull2", "hitHull3"};
+            w.hitShieldSounds = {"hitShield1", "hitShield2", "hitShield3"};
+            w.missSounds = {"miss"};
             return w;
         }();
         int s = solo_ ? 1 : rng_.below(100) < 65 ? 1 : 0;  // shooter side: mostly hits the player (only ship when alone)
         spawnShot(s, &rock, side(1 - s)->randomRoom(), -1, -1, -1);
+        pushEvent(Event::Hazard, 1 - s, -1, 0, 0, &rock);
         if (!proj_.empty()) {
             proj_.back().outTime = 0;
             proj_.back().inTime = 1.2f;
@@ -1157,6 +1199,7 @@ void Battle::tickEnvironment(float dt) {
             const int n = up ? 1 + int(rng_.below(2)) : 3 + int(rng_.below(4));
             for (int k = 0; k < n; ++k) sh->startFire(sh->randomRoom());
         }
+        pushEvent(Event::SolarFlare, -1, -1, 0, 0, nullptr);
         plat::log("battle: solar flare");
         envTimer_ = 25.0f + float(rng_.below(60)) / 10.0f;
     } else if (env_ == "pulsar") {
@@ -1178,6 +1221,7 @@ void Battle::tickEnvironment(float dt) {
                 sh->ionize(sh->randomSystemRoom(), 2);
             }
         }
+        pushEvent(Event::Pulsar, -1, -1, 0, 0, nullptr);
         plat::log("battle: pulsar pulse");
         envTimer_ = 18.0f + float(rng_.below(40)) / 10.0f;
     } else if (env_ == "PDS") {
@@ -1190,11 +1234,16 @@ void Battle::tickEnvironment(float dt) {
             w.fireChance = 2;
             w.breachChance = 2;
             w.image = "laser_heavy1";
+            w.launchSounds = {"heavyLaser1", "heavyLaser2", "heavyLaser3"};
+            w.hitShipSounds = {"hitHull1", "hitHull2", "hitHull3"};
+            w.hitShieldSounds = {"hitShield1", "hitShield2", "hitShield3"};
+            w.missSounds = {"miss"};
             return w;
         }();
         int tgt = envTarget_ == "enemy" ? 1 : envTarget_ == "all" ? int(rng_.below(2)) : 0;
         if (solo_) tgt = 0;  // no enemy to hit: the battery shoots you
         spawnShot(1 - tgt, &asb, side(tgt)->randomSystemRoom(), -1, -1, -1);
+        pushEvent(Event::Hazard, tgt, -1, 0, 0, &asb);
         if (!proj_.empty()) {
             proj_.back().outTime = 0;
             proj_.back().inTime = 1.0f;
@@ -1476,7 +1525,16 @@ void Battle::checkResult() {
         proj_.clear();
         fake_.clear();
         releaseMind();
+        clearHacks();
     }
+}
+
+// Battle::tick stops once there is a result, so nothing else would detach the drones: the hacked
+// room would stay locked (crew stuck at its doors, a Zoltan there giving no power) until the next fight.
+void Battle::clearHacks() {
+    hack_[0] = hack_[1] = Hack{};
+    for (int s = 0; s < 2; ++s)
+        if (Ship* sh = side(s)) sh->clearHacks();
 }
 
 void Battle::tickProjectiles(float dt) {
@@ -1545,6 +1603,7 @@ void Battle::tick(float dt) {
     for (int s = 0; s < 2; ++s) {
         const SystemState* h = side(s)->system(data::SYS_HACKING);
         if (hack_[s].attached && (!h || h->usable() <= 0)) hack_[s] = Hack{};
+        if (hack_[s].attached) hack_[s].t += dt;
         for (const SystemState& st : side(1 - s)->systems()) {
             bool on = hack_[s].attached && st.room == hack_[s].room;
             if (st.hackAttached != on) side(1 - s)->systemMut(st.id)->hackAttached = on;

@@ -54,6 +54,9 @@ bool ShipView::load(const core::Pak& pak, const data::AnimDb& anims, const data:
     destroyedT_ = 0;
     smoke_ = tc.get("img/effects/fire_smoke.png");
     doorSheet_ = tc.get("img/effects/door_sheet.png");
+    o2Stripes_[0] = tc.get("img/effects/low_o2_stripes_2x2.png");
+    o2Stripes_[1] = tc.get("img/effects/low_o2_stripes_2x1.png");
+    o2Stripes_[2] = tc.get("img/effects/low_o2_stripes_1x2.png");
     // Cloak art: <cloakImage> override or the hull image name (all in img/ship/, enemies too).
     snprintf(path, sizeof path, "img/ship/%s_cloak.png", (bp.cloakImage.empty() ? bp.img : bp.cloakImage).c_str());
     cloak_ = tc.get(path);
@@ -72,20 +75,8 @@ bool ShipView::load(const core::Pak& pak, const data::AnimDb& anims, const data:
     }
 
     roomGfx_.resize(layout_.roomCount);
-    for (const data::ShipSystemDef& s : bp.systems) {
-        if (!s.start) continue;
-        for (int i = 0; i < layout_.roomCount; ++i) {
-            if (layout_.rooms[i].id != s.room) continue;
-            RoomGfx& g = roomGfx_[i];
-            g.sys = s.id;
-            if (!s.img.empty()) {
-                snprintf(path, sizeof path, "img/ship/interior/%s.png", s.img.c_str());
-                g.interior = tc.get(path);
-            }
-            snprintf(path, sizeof path, "img/icons/s_%s_overlay.png", data::systemName(s.id));
-            g.icon = tc.get(path);
-        }
-    }
+    for (const data::ShipSystemDef& s : bp.systems)
+        if (s.start) setRoomSystem(s);
 
     // Crew art per race: walk + type anims for all four facings.
     races_.clear();
@@ -118,10 +109,40 @@ void ShipView::setWeapons(const std::vector<const data::WeaponBlueprint*>& ws) {
     }
 }
 
+// Room interior art + system icon for a system definition of the ship blueprint.
+void ShipView::setRoomSystem(const data::ShipSystemDef& s) {
+    char path[128];
+    for (int i = 0; i < layout_.roomCount && i < int(roomGfx_.size()); ++i) {
+        if (layout_.rooms[i].id != s.room) continue;
+        RoomGfx& g = roomGfx_[size_t(i)];
+        g.sys = s.id;
+        if (!s.img.empty()) {
+            snprintf(path, sizeof path, "img/ship/interior/%s.png", s.img.c_str());
+            g.interior = tc_->get(path);
+        }
+        snprintf(path, sizeof path, "img/icons/s_%s_overlay.png", data::systemName(s.id));
+        g.icon = tc_->get(path);
+    }
+}
+
 void ShipView::syncWeapons(const Ship& s) {
     std::vector<const data::WeaponBlueprint*> ws;
     for (const WeaponState& w : s.weapons()) ws.push_back(w.bp);
     setWeapons(ws);
+    // Systems bought in a store (blueprint entries with start="false") get their room art now.
+    if (!bp_) return;
+    for (const SystemState& st : s.systems()) {
+        for (const data::ShipSystemDef& d : bp_->systems) {
+            if (d.id != st.id) continue;
+            for (int i = 0; i < layout_.roomCount && i < int(roomGfx_.size()); ++i)
+                if (layout_.rooms[i].id == st.room && roomGfx_[size_t(i)].sys != st.id) {
+                    data::ShipSystemDef def = d;
+                    def.room = st.room;
+                    setRoomSystem(def);
+                }
+            break;
+        }
+    }
 }
 
 const ShipView::RaceGfx* ShipView::race(const std::string& name) const {
@@ -154,19 +175,22 @@ const ShipView::RaceGfx* ShipView::race(const std::string& name) const {
     };
     // Anim names from data/animations.xml: <race>_walk_<dir>, _type_<dir>, _shoot_<dir> (melee),
     // _punch_up / _punch_down (no left/right in the data: left/right/down use punch_down).
-    static const char* kAct[4] = {"walk", "type", "shoot", "punch"};
+    // _fire_<dir> is the extinguisher (fire fighting); _repair has no direction (system / breach repair).
+    static const char* kAct[6] = {"walk", "type", "shoot", "punch", "fire", "repair"};
     const char* raceName = name == "female" ? "human" : name.c_str();
-    for (int act = 0; act < 4; ++act)
+    for (int act = 0; act < 6; ++act)
         for (int f = 0; f < 4; ++f) {
             const char* dir = act == 3 ? (Facing(f) == Facing::Up ? "up" : "down") : facingName(Facing(f));
             char an[64];
-            snprintf(an, sizeof an, "%s_%s_%s", raceName, kAct[act], dir);
+            if (act == 5) snprintf(an, sizeof an, "%s_repair", raceName);
+            else snprintf(an, sizeof an, "%s_%s_%s", raceName, kAct[act], dir);
             const data::Anim* a = anims_->anim(an);
-            if (!a && act < 2) {  // walk / type: human art for races without their own
-                snprintf(an, sizeof an, "human_%s_%s", kAct[act], dir);
+            if (!a && (act < 2 || act >= 4)) {  // walk / type / fire / repair: human art for races without their own
+                if (act == 5) snprintf(an, sizeof an, "human_repair");
+                else snprintf(an, sizeof an, "human_%s_%s", kAct[act], dir);
                 a = anims_->anim(an);
             }
-            fill(g.anim[act][f], a);  // missing shoot / punch fall back to type at draw time
+            fill(g.anim[act][f], a);  // missing shoot / punch / fire / repair fall back to type at draw time
         }
     fill(g.laser, anims_->anim("crewLaser"));
     races_.push_back(g);
@@ -278,6 +302,20 @@ void ShipView::tick(float dt, const Ship& ship) {
         float d = (ship.doorOpen(int(i)) ? 1.0f : -1.0f) * dt * 4.0f;  // ~0.25 s (UNVERIFIED)
         doorT_[i] = fminf(1.0f, fmaxf(0.0f, doorT_[i] + d));
     }
+    for (DeathFx& f : deathFx_) f.t += dt;
+    for (size_t i = 0; i < deathFx_.size();)
+        if (deathFx_[i].t >= 0.5f) deathFx_.erase(deathFx_.begin() + long(i));
+        else ++i;
+    // Zoltan that were alive and are not any more explode.
+    for (int uid : liveUid_) {
+        const int i = ship.crewIndexByUid(uid);
+        if (i < 0) continue;
+        const Crew& c = ship.crew(i);
+        if (!c.alive && c.race == "energy" && deathFx_.size() < 16) deathFx_.push_back({ship.crewDrawX(i), c.y, 0.0f});
+    }
+    liveUid_.clear();
+    for (int i = 0; i < ship.crewCount(); ++i)
+        if (ship.crew(i).alive) liveUid_.push_back(ship.crew(i).uid);
 }
 
 void ShipView::addTargets(const View& v, const Ship& ship, ui::TargetSet& ts) const {
@@ -512,7 +550,23 @@ void ShipView::draw(const View& v, gfx::QuadBatch& qb, const Ship& ship) const {
         int a = int((100.0f - o2) * 1.6f);
         if (a > 160) a = 160;
         float x = v.sx(gx + r.x * data::kTile), y = v.sy(gy + r.y * data::kTile);
-        qb.rect(int(lroundf(x)), int(lroundf(y)), int(lroundf(r.w * T)), int(lroundf(r.h * T)), rgba(255, 60, 60, a));
+        qb.rect(int(lroundf(x)), int(lroundf(y)), int(lroundf(r.w * T)), int(lroundf(r.h * T)), rgba(255, 60, 60, a / 3));
+        qb.flush();
+        // Original art (img/effects/low_o2_stripes_*): pink / red stripes, tiled in 2x2 / 2x1 / 1x2 blocks;
+        // only where the air is thin enough to suffocate crew (Ship kSuffocateBelow = 5 %), else just the tint.
+        if (o2 >= 5.0f) continue;
+        const int sa = 255;
+        for (int cy = 0; cy < r.h; cy += 2)
+            for (int cx = 0; cx < r.w; cx += 2) {
+                const int bw = r.w - cx >= 2 ? 2 : 1, bh = r.h - cy >= 2 ? 2 : 1;
+                const gfx::Texture* t = bw == 2 && bh == 2 ? o2Stripes_[0] : bw == 2 ? o2Stripes_[1] : o2Stripes_[2];
+                if (!t) continue;
+                const float wx = gx + (r.x + cx) * data::kTile, wy = gy + (r.y + cy) * data::kTile;
+                const float vh = bw == 1 && bh == 1 ? 0.5f : 1.0f;  // 1x1: top half of the 1x2 art
+                plat::Sprite sp{v.sx(wx), v.sy(wy), t->origW * v.scale, t->origH * v.scale * vh,
+                                0, 0, float(t->w), float(t->h) * vh, uint32_t(sa) * 0x01010101u};
+                plat::drawSprites(t->handle, &sp, 1, true);
+            }
     }
     qb.flush();
 
@@ -548,6 +602,30 @@ void ShipView::draw(const View& v, gfx::QuadBatch& qb, const Ship& ship) const {
         qb.rect(x + 1, y + h - 3, w - 2, 2, rgba(200, 240, 255, 200));
         qb.rect(x + 1, y + 3, 2, h - 6, rgba(200, 240, 255, 200));
         qb.rect(x + w - 3, y + 3, 2, h - 6, rgba(200, 240, 255, 200));
+    }
+    qb.flush();
+
+    // Hacked room (docs/mechanics/hacking.md, look UNVERIFIED): a hacking drone on the room's system
+    // rims it in the hacking purple (207,70,253, the colour of img/icons/s_hacked*.png); during a hack
+    // pulse the room also fills with a pulsing purple veil.
+    for (const SystemState& s : ship.systems()) {
+        if (s.hacked <= 0 && !s.hackAttached) continue;
+        const data::Room* r = layout_.room(s.room);
+        if (!r) continue;
+        int x = int(lroundf(v.sx(gx + r->x * data::kTile))), y = int(lroundf(v.sy(gy + r->y * data::kTile)));
+        int w = int(lroundf(r->w * T)), h = int(lroundf(r->h * T));
+        const int e = v.scale >= 0.7f ? 2 : 1;
+        int ra = 150;
+        if (s.hacked > 0) {
+            const float ph = 0.5f + 0.5f * sinf(animClock_ * 6.0f);
+            qb.rect(x, y, w, h, rgba(207, 70, 253, 50 + int(60.0f * ph)));
+            ra = 200 + int(55.0f * ph);
+        }
+        const uint32_t rim = rgba(207, 70, 253, ra);
+        qb.rect(x + 1, y + 1, w - 2, e, rim);
+        qb.rect(x + 1, y + h - 1 - e, w - 2, e, rim);
+        qb.rect(x + 1, y + 1 + e, e, h - 2 - 2 * e, rim);
+        qb.rect(x + w - 1 - e, y + 1 + e, e, h - 2 - 2 * e, rim);
     }
     qb.flush();
 
@@ -624,7 +702,7 @@ void ShipView::draw(const View& v, gfx::QuadBatch& qb, const Ship& ship) const {
             if (s->damage > 0 && s->damage >= s->capacity) tint = rgba(255, 60, 50);
             else if (s->damage > 0) tint = rgba(255, 150, 40);
             else if (s->ion > 0) tint = rgba(90, 150, 255);
-            else if (s->hacked > 0) tint = rgba(200, 90, 255);
+            else if (s->hacked > 0) tint = rgba(207, 70, 253);
         }
         plat::Sprite sp{floorf(v.sx(cx) - w / 2 + 0.5f), floorf(v.sy(cy) - h / 2 + 0.5f), w, h, 0, 0,
                         float(ic->w), float(ic->h), tint};
@@ -643,7 +721,9 @@ void ShipView::draw(const View& v, gfx::QuadBatch& qb, const Ship& ship) const {
         const Crew& c = ship.crew(i);
         if (!c.alive || (hiddenRoom(c.room) && !(lifeforms_ && c.owner != 0 && !c.traits.drone))) continue;
         const RaceGfx* rg = race(c.female ? kFemale : c.race);
-        const int act = c.fighting ? 2 : c.punching ? 3 : (c.manning || (c.working && !c.moving)) ? 1 : 0;
+        const bool job = c.working && !c.moving;
+        const int act = c.fighting ? 2 : c.punching ? 3 : job && c.workKind == 1 ? 4 : job && c.workKind > 1 ? 5
+                        : (c.manning || job) ? 1 : 0;
         const AnimRef* ap = &rg->anim[act][int(c.facing)];
         if (!ap->tex && act >= 2) ap = &rg->anim[1][int(c.facing)];
         if (!ap->tex) ap = &rg->anim[0][int(c.facing)];
@@ -697,6 +777,15 @@ void ShipView::draw(const View& v, gfx::QuadBatch& qb, const Ship& ship) const {
             qb.rect(x, y + s2 - 1, s2, 1, g);
             qb.rect(x, y, 1, s2, g);
             qb.rect(x + s2 - 1, y, 1, s2, g);
+        }
+    }
+    if (const gfx::Texture* t = deathFx_.empty() ? nullptr : tc_->get("img/effects/explosion_big1_strip10_green.png")) {
+        const float fu = float(t->w) / 10.0f, w = float(t->origW) / 10.0f * k, h = float(t->origH) * k;
+        for (const DeathFx& f : deathFx_) {
+            const int fr = int(f.t / 0.5f * 10.0f) > 9 ? 9 : int(f.t / 0.5f * 10.0f);
+            const float cx = v.sx(gx + f.x), cy = v.sy(gy + f.y);
+            plat::Sprite s{floorf(cx - w / 2 + 0.5f), floorf(cy - h / 2 + 0.5f), w, h, fr * fu, 0, (fr + 1) * fu, float(t->h), 0xFFFFFFFF};
+            plat::drawSprites(t->handle, &s, 1, false);
         }
     }
     // Internal drones (repair / anti-personnel): small marker in their room (art TODO).

@@ -561,7 +561,11 @@ bool Run::reachable(int b) const {
     return beacons_[size_t(b)].visited && player_->hasAugment("FTL_JUMPER");
 }
 
-bool Run::canJump(int b) const { return phase_ == Phase::Map && fuel > 0 && reachable(b); }
+bool Run::canJump(int b) const {
+    return phase_ == Phase::Map && fuel > 0 && reachable(b) && (!player_ || player_->pilotReady());
+}
+
+bool Run::pilotMissing() const { return player_ && !player_->pilotReady(); }
 
 bool Run::jump(int b) {
     if (!canJump(b)) return false;
@@ -583,7 +587,7 @@ bool Run::jump(int b) {
 
 bool Run::fleeTo(int b) {
     if (phase_ != Phase::Combat || !player_->ftlReady() || fuel <= 0) return false;
-    if (!reachable(b)) return false;
+    if (!reachable(b) || !player_->pilotReady()) return false;
     if (bossFight_) {  // the flagship repairs; its crew is replaced only in phase 1 (FTL wiki)
         bossFight_ = false;
         bossCrew_ = bossPhase_ == 1 ? kBossCrew : bossCrewNow_;
@@ -597,7 +601,7 @@ bool Run::fleeTo(int b) {
 bool Run::fleeNextSector() {
     // At the sector exit with the FTL drive charged: leave the fight for the next sector (no fuel, as
     // from the map). UNVERIFIED: the original may differ for fuel cost.
-    if (phase_ != Phase::Combat || !atExit() || !player_->ftlReady() || bossFight_) return false;
+    if (phase_ != Phase::Combat || !atExit() || !player_->ftlReady() || bossFight_ || !player_->pilotReady()) return false;
     encounter_ = nullptr;
     hostile_ = false;
     phase_ = Phase::Map;
@@ -649,6 +653,28 @@ int Run::stepToward(int from, int to) const {
     for (int l : beacons_[size_t(from)].links)
         if (d[size_t(l)] >= 0 && (best == from || d[size_t(l)] < d[size_t(best)])) best = l;
     return best;
+}
+
+int Run::turnsUntilBase() const {
+    const int base = baseBeacon(), n = int(beacons_.size());
+    if (flagship_ < 0 || base < 0 || flagship_ >= n) return -1;
+    if (flagship_ == base) return 0;
+    std::vector<int> d(size_t(n), -1), q{base};  // hops to the base
+    d[size_t(base)] = 0;
+    for (size_t i = 0; i < q.size(); ++i)
+        for (int l : beacons_[size_t(q[i])].links)
+            if (d[size_t(l)] < 0) {
+                d[size_t(l)] = d[size_t(q[i])] + 1;
+                q.push_back(l);
+            }
+    const int hops = d[size_t(flagship_)];
+    return hops < 0 ? -1 : flagTimer_ + (hops - 1) * kFlagshipEvery;  // first jump after the timer, then every 2nd turn
+}
+
+bool Run::repairBeacon(int i) const {
+    if (i < 0 || i >= int(beacons_.size()) || !ev_) return false;
+    const Beacon& b = beacons_[size_t(i)];
+    return !b.visited && b.event >= 0 && ev_->event(b.event).repair;
 }
 
 void Run::warnBeacons() {
@@ -819,6 +845,7 @@ void Run::arrive() {
     hostile_ = false;
     enemyStatus_.clear();
     Beacon& b = beacons_[size_t(cur_)];
+    b.distress = false;  // answered by visiting it: the marker goes away
     if (finalSector() && cur_ == flagship_ && bossPhase_ <= 3) {
         b.visited = true;
         startBoss();
@@ -1239,6 +1266,11 @@ void Run::enterEvent(int idx) {
             // Named crew (Charlie, Kazaaak, ...). Their all_skills bonus waits for crew skills.
             if (!e.crewNameId.empty() && text_->has(e.crewNameId.c_str()))
                 player_->crewMut(idx).name = text_->get(e.crewNameId.c_str());
+            if (e.crewSkills > 0) {  // all_skills="N": every skill starts at level N
+                Crew& nc = player_->crewMut(idx);
+                const int lvl = e.crewSkills > 2 ? 2 : e.crewSkills;
+                for (int k = 0; k < SK_COUNT; ++k) nc.skillXp[k] = skillStep(nc.race, k) * lvl;
+            }
             const std::string& nm = player_->crew(idx).name;
             snprintf(buf, sizeof buf, "  New crew: %s", nm.empty() ? race.c_str() : nm.c_str());
             summary += buf;
@@ -1324,7 +1356,8 @@ void Run::enterEvent(int idx) {
         beacons_[size_t(cur_)].envTarget = e.envTarget;
         if (e.environment == "nebula") beacons_[size_t(cur_)].nebula = true;
     }
-    if (e.distress && cur_ >= 0) beacons_[size_t(cur_)].distress = true;
+    // (A <distressBeacon/> in an event used to mark the beacon we are standing on; a visited beacon
+    // no longer shows the distress marker, so nothing is set here.)
     if (e.revealMap && !mapRevealed_) {
         mapRevealed_ = true;
         summary += "  Sector map revealed";
@@ -1651,6 +1684,19 @@ void Run::crewDied() {
     pendingAugs_.clear();
     discarding_ = false;
     evText_ = "Your crew is dead.";
+}
+
+void Run::shipDestroyed() {
+    if (!player_ || phase_ == Phase::GameOver) return;
+    phase_ = Phase::GameOver;
+    ++dialogId;
+    evSummary_.clear();
+    choices_.clear();
+    inCombatDialog_ = false;
+    pendingAugs_.clear();
+    discarding_ = false;
+    won_ = false;
+    evText_ = "Your ship was destroyed.";
 }
 
 bool Run::tickCombat(float dt, Battle& battle, Ship& enemy) {
@@ -2015,6 +2061,10 @@ int Run::upgradeCost(data::SystemId id) const {
 }
 
 bool Run::upgrade(data::SystemId id) {
+    if (upgradesLocked()) {
+        toast = "Upgrades are locked during battle.";
+        return false;
+    }
     int c = upgradeCost(id);
     if (c < 0 || scrap < c) return false;
     if (!player_->upgradeSystem(id)) return false;
@@ -2036,6 +2086,10 @@ int Run::reactorCostAt(int r) {
 }
 
 bool Run::upgradeReactor() {
+    if (upgradesLocked()) {
+        toast = "Upgrades are locked during battle.";
+        return false;
+    }
     int c = reactorCost();
     if (c < 0 || scrap < c) return false;
     player_->upgradeReactor(1);

@@ -551,6 +551,11 @@ const char* saveSlot() { return g_save.outSlot.c_str(); }
 
 bool saveDialogActive() { return g_save.pending && (g_save.op == SaveOp::ListLoad || g_save.op == SaveOp::ListSave); }
 
+bool textInputStart(const char*, const char*, int) { return false; }
+SaveStatus textInputStatus() { return SaveStatus::Idle; }
+const char* textInputResult() { return ""; }
+bool textInputActive() { return false; }
+
 uint32_t freeMemBytes() { return 0; }
 
 const char* dataDir() {

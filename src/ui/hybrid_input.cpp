@@ -303,6 +303,7 @@ void HybridInput::update(const plat::InputState& in, const TargetSet& targets, C
         else if (h->kind == TargetKind::Room) out.push(Cmd::RoomAction, h->id);  // move selected crew, else select crew in room
         else if (h->kind == TargetKind::Door) out.push(Cmd::ToggleDoor, h->id);
         else if (h->kind == TargetKind::EnemyRoom) out.push(Cmd::TargetRoom, h->id);
+        else if (h->kind == TargetKind::Button && h->id == kButtonJump) out.push(Cmd::Jump);
     }
     if (in.pressed & BTN_CIRCLE) out.push(Cmd::Deselect);
     if (h && h->sysId >= 0) {

@@ -44,3 +44,21 @@ nebula ambience, hacking / mind control.
 UNVERIFIED: the original's mixing levels and crossfade time; music volume default.
 CPU: PPSSPP reports ~7 % on the audio thread (was ~21 % with runtime Vorbis decoding; emulator timing
 is coarse). Debug overlay line "AUDIO n% CPU" shows the real number on hardware.
+
+## Sounds added with the polling director (`updateSfx`, main.cpp)
+
+Loops (`Audio::sustain`, mixer voices with `loop`, stopped by a `Stop` command): `fire` (any fire on either ship),
+`extinguish`, `repair`, `airLeak` (breach on our ship), `brawling` (melee). One-shots: `breach` (new breach),
+`shieldsDown` / `shieldsUp` (fight only), crew deaths per race (`death1/2`, `femaleDeath1-3`, `rockDeath`, ...),
+`lowCrewHealth`, `droneLaunch`, `teleport` + `warning` + toast on boarders arriving, `solarFlare`, `pulsar`
+(Battle events `SolarFlare` / `Pulsar`), asteroid and anti-ship-battery shots (event `Hazard`; the pseudo weapons
+borrow `hitHull*` / `hitShield*` / `miss` / `heavyLaser*`), `warning` when a jump is refused without a pilot.
+Still unused: `victory`, `levelup`, `lightning1-4`, `nebula`, `healing`, `distress`, `engines*`, `jumpArrive`,
+`decloak`, `batteryStop`, hacking / mind-control end, clone bay sounds, race melee sounds. Not tested on HW.
+
+## Enemy interior sounds (UNVERIFIED)
+
+Repair / extinguish / brawl loops, fire loop, crew-death and breach sounds from the enemy ship are
+only played for rooms we can see (sensors level 2+ and not cloaked, or our own crew / a Slug in the
+room); otherwise they are silent. Shield and weapon sounds are exterior and always play. Source: none
+found online either way; chosen so sounds never leak what blind sensors hide.

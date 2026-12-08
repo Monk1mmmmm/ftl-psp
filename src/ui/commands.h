@@ -44,12 +44,14 @@ struct Command {
 const char* cmdName(Cmd c);
 
 // What ToggleWeapon (R + face) does. With no enemy ship there is nothing to aim at, so it
-// switches the weapon's power; with one: unpowered -> power + aim, aiming it -> off, else aim.
+// switches the weapon's power; with one: unpowered -> power + aim, powered -> aim, and a quick
+// second press of the same key (double click) -> power off.
 enum class WeaponPress : uint8_t { PowerOn, Aim, PowerOff };
-inline WeaponPress weaponPress(bool powered, bool aimingThis, bool enemy) {
+inline WeaponPress weaponPress(bool powered, bool doubleClick, bool enemy) {
     if (!powered) return WeaponPress::PowerOn;
-    return aimingThis || !enemy ? WeaponPress::PowerOff : WeaponPress::Aim;
+    return doubleClick || !enemy ? WeaponPress::PowerOff : WeaponPress::Aim;
 }
+constexpr uint64_t kDoubleClickUs = 400000;  // two presses of one weapon key closer than this = double click
 
 // Fixed-size per-frame queue.
 struct CommandQueue {

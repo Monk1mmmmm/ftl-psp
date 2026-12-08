@@ -10,6 +10,7 @@
 namespace ui {
 
 enum class TargetKind : uint8_t { None, Room, Crew, Door, Button, Weapon, System, EnemyRoom };
+constexpr int kButtonJump = 0;  // TargetKind::Button id of the HUD's FTL jump button (X = Cmd::Jump)
 
 struct Target {
     TargetKind kind = TargetKind::None;

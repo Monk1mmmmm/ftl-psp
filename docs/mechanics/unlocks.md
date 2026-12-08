@@ -33,7 +33,7 @@ Detected (checks every frame or every 0.25 s; "fight" = from enemy load to its r
 | No missiles, No drones, No buying, No deaths (sector 8) | run flags: missile/bomb weapon shot; any drone deployed; any store purchase except repair; own crew count dropped |
 | 10,000 scrap, 1000 ships | lifetime counters (scrap gains only; enemy destroyed or crew killed) |
 | Burning | every tile of the enemy on fire at once |
-| Asphyxiation | crewed enemy's average room oxygen < 5 % |
+| Asphyxiation | crewed (non-automated) enemy that has an oxygen system: average room oxygen < 5 % during a fight. Source: achievement text ("Empty the oxygen (net level less than 5 percent) of a non-automated, hostile enemy ship"); dev forum post: O2 level only, crew need not die; FTL Multiverse wiki: "the enemy has to have had a Life Support system". Airless ships (no oxygen system: AUTO_*, Lanius) never count. Crew race / cause of death not checked |
 | Trustworthy Auto-Pilot | enemy defeated while all own crew are aboard it |
 | Kestrel: 6 races, 11 systems (incl. subsystems), 1 HP → full hull | polled |
 | Zoltan: shield never broken in a won fight; 29 power in systems (subsystems: working bars); sector 5 without reactor upgrade | |

@@ -937,6 +937,67 @@ void testRun() {
         tr.seesWholeEnemyBlind();
         RCHECK(prof.hasAchievement("ACH_SLUG_VISION"));
     }
+    // Victory through Asphyxiation: only a ship with an oxygen system whose air we emptied.
+    // Rules: docs/mechanics/unlocks.md "Asphyxiation".
+    for (int airless = 1; airless >= 0; --airless) {
+        static data::Blueprints bps;
+        data::ShipBlueprint bp, ebp;
+        data::ShipLayout L;
+        makeShip(bp, L);
+        ebp = bp;
+        if (airless) {  // Lanius-style enemy: no oxygen system, anaerobic crew
+            for (size_t i = 0; i < ebp.systems.size(); ++i)
+                if (ebp.systems[i].id == data::SYS_OXYGEN) ebp.systems.erase(ebp.systems.begin() + long(i--));
+        }
+        const char* race = airless ? "anaerobic" : "human";
+        ebp.crewClasses = {race, race};
+        ebp.crewCount = 2;
+        game::Ship ship, enemy;
+        ship.init(bp, L);
+        enemy.setSide(1);
+        enemy.init(ebp, L);
+        RCHECK(!enemy.automated() && enemy.nativeCount() == 2);
+        RCHECK(airless ? enemy.roomOxygen(0) == 0.0f : enemy.roomOxygen(0) > 90.0f);
+        game::Run run;
+        run.start(bps, db, text, &ship, 5);
+        game::Profile prof;
+        game::AchTracker tr;
+        tr.bind(&prof, nullptr);
+        tr.reset();
+        game::Battle battle;
+        battle.start(&ship, &enemy, 1);
+        auto tick = [&](float t) {
+            for (float e = 0; e < t; e += 0.1f) {
+                enemy.tick(0.1f);
+                tr.tick(0.1f, run, ship, &enemy, &battle, "TEST");
+                battle.events().clear();
+            }
+        };
+        if (airless) {
+            // Sitting at 0 % O2 the whole fight: no achievement; crew killed by weapons: still none.
+            tick(10.0f);
+            RCHECK(enemy.nativeCount() == 2);  // Lanius don't suffocate
+            RCHECK(!prof.hasAchievement("ACH_SUFFOCATE"));
+            for (int r = 0; r < L.roomCount; ++r) enemy.damageCrewInRoom(L.rooms[r].id, 1000);
+            tick(0.5f);
+            battle.tick(0.01f);
+            tick(0.3f);
+            RCHECK(battle.result() == game::Battle::Result::EnemyCrewDead);
+            RCHECK(!prof.hasAchievement("ACH_SUFFOCATE"));
+        } else {
+            // Oxygen system destroyed, every room breached: air drains, the crew suffocates.
+            tick(1.0f);
+            RCHECK(!prof.hasAchievement("ACH_SUFFOCATE"));
+            enemy.damageSystemInRoom(1, 10);
+            for (int k = 0; k < 8; ++k) {
+                enemy.breachRoom(0);
+                enemy.breachRoom(1);
+            }
+            for (int k = 0; k < 600 && !prof.hasAchievement("ACH_SUFFOCATE"); ++k) tick(0.1f);
+            RCHECK(prof.hasAchievement("ACH_SUFFOCATE"));
+            RCHECK(enemy.roomOxygen(0) < 5.0f && enemy.roomOxygen(1) < 5.0f);
+        }
+    }
     {  // secretSector, reveal_map, upgrade previews, augment sold without a slot
         static data::EventDb db5, db6;  // db6: no CRYSTAL_HOME
         const char* events =

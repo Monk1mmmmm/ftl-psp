@@ -42,6 +42,12 @@ struct RaceTraits {
 };
 RaceTraits raceTraits(const std::string& race);
 
+// Crew skills (wiki "Crew skills"): XP is earned by doing the job; level 1 at one step, level 2
+// (mastery) at two steps. docs/mechanics/crew.md "Skills".
+enum Skill : int { SK_PILOT, SK_ENGINES, SK_SHIELDS, SK_WEAPONS, SK_REPAIR, SK_COMBAT, SK_COUNT };
+int skillStep(const std::string& race, int skill);  // XP per skill level (humans need 10 % less)
+const char* skillName(int skill);                   // "Piloting", ...
+
 struct Crew {
     std::string race;
     std::string name;     // player crew: from data/names.xml ("" if none loaded)
@@ -58,7 +64,8 @@ struct Crew {
     // Sent to its saved station by "return to stations": stays on that tile even if the room's console
     // is free (no auto-manning) until it gets another order, a job or a fight.
     bool holdTile = false;
-    int workX = -1, workY = -1;  // tile of the current job
+    int workX = -1, workY = -1;  // tile the crewman stands on for the current job
+    int workKind = 0;            // 1 fire (extinguisher anim), 2 breach, 3 system repair (repair anim)
     float x = 0, y = 0;  // grid px, tile center when standing
     int room = -1;
     int tileX = 0, tileY = 0;  // current/last tile
@@ -82,6 +89,12 @@ struct Crew {
     int mindOwner = 0;                 // real side while controlled
     float mindHp = 0, mindFight = 1;  // level 2-3 boosts, undone on release
     int trueOwner() const { return mind ? mindOwner : owner; }
+    int skillXp[SK_COUNT] = {0, 0, 0, 0, 0, 0};
+    int skillLevel(int skill) const;  // 0..2
+    void addXp(int skill, int n = 1) { if (trueOwner() == 0 && !traits.drone) skillXp[skill] += n; }  // enemy crew never train
+    // Multiplier of repair speed / melee damage by skill (wiki: +10 % per level).
+    float repairSkillMul() const { return 1.0f + 0.1f * float(skillLevel(SK_REPAIR)); }
+    float combatSkillMul() const { return 1.0f + 0.1f * float(skillLevel(SK_COMBAT)); }
 };
 
 struct SystemState {
@@ -97,6 +110,7 @@ struct SystemState {
     bool subsystem = false;  // pilot/sensors/doors/battery: powered by own capacity, not reactor
     float damageAcc = 0;     // fractional damage from fire/sabotage, converts to whole bars
     float repairProgress = 0;  // 0..1 toward fixing one damaged bar
+    bool repairActive = false; // crew / repair drone worked on it since the last job tick
     bool manned = false;       // a crew member is at the station
     int stationSlot = -1;    // tile index in room for manning, -1 none
     Facing stationDir = Facing::Down;
@@ -310,6 +324,8 @@ public:
     int tileKeyAt(float gx, float gy) const;
     void igniteAt(float gx, float gy);
     int roomFires(int roomId) const;  // burning tiles in the room
+    int fireCount() const;            // burning tiles on the whole ship
+    int breachCount() const;          // hull breaches on the whole ship
     void breachRoom(int roomId);   // breaches a random tile of the room
     void damageSystemInRoom(int roomId, int bars = 1);  // negative = repair
 
@@ -351,8 +367,13 @@ public:
     float ftlCharge() const { return ftlCharge_; }
     void setFtlCharge(float f) { ftlCharge_ = f; }
     bool ftlReady() const { return ftlCharge_ >= 1.0f; }
+    bool pilotReady() const;  // pilot on his seat (or autopilot): required to charge the drive and to jump
+    // The crewman standing at the console of a system (nullptr: nobody). XP for manning skills goes there.
+    const Crew* manner(data::SystemId id) const;
+    void awardManner(data::SystemId id, int skill);  // +1 XP to whoever mans `id` (player crew only)
     void repairAll();  // hull to max, systems, fires, breaches, O2 (between sectors / repair events)
     void resetForCombat();  // clear shields charge, weapon charge, intruders gone etc.
+    void clearHacks();      // hack pulses, attached hacking drones and hacked-door locks gone (fight over)
     int systemMax(data::SystemId id) const;  // upgrade cap from blueprint "max" (default 8)
 
     // Save files (between fights): hull, resources, systems, power, weapons, drones, augments,

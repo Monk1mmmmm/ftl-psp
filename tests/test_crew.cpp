@@ -3,6 +3,7 @@
 #include <math.h>
 #include <stdio.h>
 
+#include "core/serial.h"
 #include "game/ship_state.h"
 
 extern int g_fail, g_pass;
@@ -257,6 +258,15 @@ void airlessShip() {
         int i = s.addCrew(c, 2);
         run(s, 5);
         CCHECK(s.crew(i).hp < 100 - 5 * 6.0f);  // suffocating ~6.4 hp/s
+        for (const char* race : {"engi", "energy", "rock", "mantis", "slug"}) {  // every race that breathes
+            game::Crew e = member(0);
+            e.race = race;
+            e.traits = game::raceTraits(race);
+            const int j = s.addCrew(e, 2);
+            const float h0 = s.crew(j).hp;
+            run(s, 2);
+            CCHECK(s.crew(j).hp < h0 - 2 * 5.0f);
+        }
         for (int r = 0; r < 3; ++r) CCHECK(s.roomOxygen(r) == 0.0f);
         s.resetForCombat();
         CCHECK(s.roomOxygen(1) == 0.0f);
@@ -275,9 +285,116 @@ void airlessShip() {
     }
 }
 
+// Fire fighting: everyone in the room works the same fire (wiki "Fires") but from their own tile, facing
+// it; repair progress is lost when the crew leaves. Rules: docs/mechanics/fire.md, crew.md.
+void fireFightersSpread() {
+    data::ShipBlueprint bp;
+    data::ShipLayout L;
+    makeShip(bp, L);
+    addPilot(bp);
+    data::ShipSystemDef o;
+    o.id = data::SYS_OXYGEN;
+    o.room = 0;
+    o.power = 1;
+    o.start = true;
+    bp.systems.push_back(o);
+    {
+        game::Ship s;
+        s.setSide(0);
+        s.init(bp, L);
+        for (int k = 0; k < 3; ++k) s.addCrew(member(0), 1);
+        s.startFire(1);
+        int fx = -1, fy = -1;
+        for (int y = 0; y < 2; ++y)
+            for (int x = 2; x < 4; ++x)
+                if (s.tile(x, y)->fire > 0) {
+                    fx = x;
+                    fy = y;
+                }
+        CCHECK(fx >= 0);
+        run(s, 0.5f);
+        int onFire = 0;
+        bool distinct = true, working = true, facing = true;
+        for (int i = 0; i < s.crewCount(); ++i) {
+            const game::Crew& a = s.crew(i);
+            working &= a.working && a.workKind == 1;
+            onFire += a.workX == fx && a.workY == fy;
+            for (int j = i + 1; j < s.crewCount(); ++j)
+                distinct &= !(a.workX == s.crew(j).workX && a.workY == s.crew(j).workY);
+        }
+        CCHECK(working && distinct && onFire == 0);  // three crew, three different tiles, none on the flames
+        run(s, 2);
+        for (int i = 0; i < s.crewCount(); ++i) {
+            const game::Crew& a = s.crew(i);
+            const int dx = fx - a.tileX, dy = fy - a.tileY;
+            const game::Facing want = fabsf(float(dx)) >= fabsf(float(dy)) && dx ? (dx > 0 ? game::Facing::Right : game::Facing::Left)
+                                                                          : (dy > 0 ? game::Facing::Down : game::Facing::Up);
+            facing &= !a.working || a.tileX == fx || a.facing == want;
+        }
+        CCHECK(facing);
+        // 3 x 9.6 hp/s: out well inside 5 s (alone it takes 10.4 s)
+        run(s, 2.5f);
+        CCHECK(s.roomFires(1) == 0);
+    }
+    {  // repair progress does not persist when the crew leaves the room
+        game::Ship s;
+        s.setSide(0);
+        s.init(bp, L);
+        const int a = s.addCrew(member(0), 2);
+        s.damageSystemInRoom(2, 1);
+        run(s, 3);
+        CCHECK(s.system(data::SYS_PILOT)->repairProgress > 0.1f && s.system(data::SYS_PILOT)->damage == 1);
+        CCHECK(s.moveCrew(a, 1));
+        run(s, 1);
+        CCHECK(s.system(data::SYS_PILOT)->repairProgress == 0.0f && s.system(data::SYS_PILOT)->damage == 1);
+    }
+}
+
+// Crew skills: thresholds, XP for finishing a repair, effect on repair speed, save round trip.
+void crewSkills() {
+    game::Crew h = member(0), e = member(0);
+    e.race = "engi";
+    CCHECK(game::skillStep("human", game::SK_REPAIR) == 16 && game::skillStep("engi", game::SK_REPAIR) == 18);
+    CCHECK(h.skillLevel(game::SK_REPAIR) == 0);
+    h.addXp(game::SK_REPAIR, 16);
+    CCHECK(h.skillLevel(game::SK_REPAIR) == 1 && h.repairSkillMul() > 1.09f && h.repairSkillMul() < 1.11f);
+    h.addXp(game::SK_REPAIR, 16);
+    CCHECK(h.skillLevel(game::SK_REPAIR) == 2);
+    game::Crew enemy = member(1);
+    enemy.addXp(game::SK_COMBAT, 50);  // enemy crew never train
+    CCHECK(enemy.skillXp[game::SK_COMBAT] == 0);
+
+    data::ShipBlueprint bp;
+    data::ShipLayout L;
+    makeShip(bp, L);
+    addPilot(bp);
+    game::Ship s;
+    s.setSide(0);
+    s.init(bp, L);
+    const int a = s.addCrew(member(0), 2);
+    s.damageSystemInRoom(2, 1);
+    run(s, 15);
+    CCHECK(s.system(data::SYS_PILOT)->damage == 0 && s.crew(a).skillXp[game::SK_REPAIR] == 1);
+    run(s, 3);
+    CCHECK(s.system(data::SYS_PILOT)->manned && s.manner(data::SYS_PILOT) == &s.crew(a));
+    s.crewMut(a).skillXp[game::SK_PILOT] = 13;  // human: level 1 at 13
+    CCHECK(s.crew(a).skillLevel(game::SK_PILOT) == 1);
+    core::SaveWriter w;
+    s.saveState(w);
+    game::Ship s2;
+    s2.setSide(0);
+    s2.init(bp, L);
+    core::SaveReader r(w.str());
+    static data::Blueprints bps;
+    CCHECK(s2.loadState(r, bps));
+    CCHECK(s2.crewCount() == 1 && s2.crew(0).skillXp[game::SK_PILOT] == 13 && s2.crew(0).skillXp[game::SK_REPAIR] == 1);
+}
+
 }  // namespace
 
 void testCrewSlots() {
+    crewSkills();
+    fireFightersSpread();
     airlessShip();
     slotsForSide(0);  // player ship: enemy boarders
     slotsForSide(1);  // enemy ship: player boarders
