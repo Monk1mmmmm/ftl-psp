@@ -13,6 +13,12 @@ namespace ui {
 struct ItemCard {
     std::string title, desc;
     std::vector<std::string> stats;  // one "Label value" line each
+    // Crew skills: icon (img/people/skill_*_white.png, tinted by level), name, level 0-2, XP toward the next level.
+    struct SkillRow {
+        std::string icon, name;
+        int level = 0, xp = 0, step = 0;  // xp 0..2*step: green bar first step, yellow second
+    };
+    std::vector<SkillRow> skills;
     // Icon: a texture (PAK name) and the source frame in original art pixels (w/h 0 = whole texture).
     std::string icon;
     int srcX = 0, srcY = 0, srcW = 0, srcH = 0;

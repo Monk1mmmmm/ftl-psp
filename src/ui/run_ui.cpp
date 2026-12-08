@@ -267,6 +267,18 @@ void RunUi::drawFooter(int x, int y, int w, const char* hint, const std::string&
 
 void RunUi::updateShip(game::Run& run, const plat::InputState& in) {
     using namespace plat;
+    if (renameCrew_ >= 0 && oskOpen_) {  // system keyboard running; input is blocked meanwhile
+        const plat::SaveStatus st = plat::textInputStatus();
+        if (st == plat::SaveStatus::Busy) return;
+        if (st == plat::SaveStatus::Done) {
+            const std::string r = plat::textInputResult();
+            const size_t a = r.find_first_not_of(' '), b = r.find_last_not_of(' ');
+            if (a != std::string::npos) run.renameCrew(renameCrew_, r.substr(a, b - a + 1));
+        }
+        oskOpen_ = false;
+        renameCrew_ = -1;
+        return;
+    }
     if (renameCrew_ >= 0) {
         updateRename(run, in);
         return;
@@ -294,6 +306,7 @@ void RunUi::updateShip(game::Run& run, const plat::InputState& in) {
             renameCrew_ = r.id;
             nameBuf_ = run.player()->crew(r.id).name;
             keyX_ = keyY_ = 0;
+            oskOpen_ = plat::textInputStart("Rename crew", nameBuf_.c_str(), kNameMax);  // else the built-in keyboard
             return;
     }
     if (!ok && run.toast.empty()) run.toast = "Can't do that (scrap, max level or no space).";
@@ -304,8 +317,7 @@ void RunUi::updateShip(game::Run& run, const plat::InputState& in) {
 
 // Item card: icon + title on top, the game's description, then the computed stats.
 void RunUi::drawCard(gfx::QuadBatch& qb, const ItemCard& c, int x, int y, int w, int h) const {
-    frame(qb, x, y, w, h, rgba(6, 10, 20, 235), rgba(70, 90, 130));
-    qb.flush();
+    hexPanel(qb, x, y, w, h);
     if (!c.valid()) return;
     const int pad = 6, lh = small->lineHeight() + 1;
     int tx = x + pad;
@@ -344,10 +356,31 @@ void RunUi::drawCard(gfx::QuadBatch& qb, const ItemCard& c, int x, int y, int w,
     // Stats: consecutive ones share a line while they fit.
     std::vector<std::string> lines;
     for (const std::string& st : c.stats) {
-        if (!lines.empty() && small->measure((lines.back() + "   " + st).c_str()) <= iw) lines.back() += "   " + st;
-        else lines.push_back(st);
+        if (!lines.empty() && small->measure((lines.back() + "   " + st).c_str()) <= iw) {
+            lines.back() += "   " + st;
+        } else if (small->measure(st.c_str()) <= iw) {
+            lines.push_back(st);
+        } else {  // too long for one line (crew powers: "Telepathic powers reveal rooms ..."): wrap by words
+            std::string cur;
+            size_t i = 0;
+            while (i < st.size()) {
+                size_t j = st.find(' ', i);
+                if (j == std::string::npos) j = st.size();
+                const std::string word = st.substr(i, j - i);
+                const std::string trial = cur.empty() ? word : cur + " " + word;
+                if (!cur.empty() && small->measure(trial.c_str()) > iw) {
+                    lines.push_back(cur);
+                    cur = word;
+                } else {
+                    cur = trial;
+                }
+                i = j + 1;
+            }
+            if (!cur.empty()) lines.push_back(cur);
+        }
     }
-    const int statsH = int(lines.size()) * lh;
+    const int skillH = c.skills.empty() ? 0 : ((int(c.skills.size()) + 1) / 2) * 18 + 4;
+    const int statsH = int(lines.size()) * lh + skillH;
     const int bottom = y + h - pad;
     int descLines = (bottom - cy - statsH - 4) / lh;
     if (descLines < 0) descLines = 0;
@@ -362,6 +395,33 @@ void RunUi::drawCard(gfx::QuadBatch& qb, const ItemCard& c, int x, int y, int w,
         small->draw(float(x + pad), float(cy), st.c_str(), rgba(235, 238, 245));
         cy += lh;
     }
+    // Crew skills like the original's crew panel: icon (white / green / gold by level) with an XP bar
+    // beside it, 2 columns x 3 rows (column-major), always inside the card.
+    if (!c.skills.empty()) {
+        const int rowH = 18, colW = iw / 2;
+        const int rows = (int(c.skills.size()) + 1) / 2;
+        cy = bottom - rows * rowH;
+        if (cy < y + pad) cy = y + pad;
+        for (int k = 0; k < int(c.skills.size()); ++k) {
+            const ItemCard::SkillRow& s = c.skills[size_t(k)];
+            const int sx = x + pad + (k / rows) * colW, sy = cy + (k % rows) * rowH;
+            int ix = 16;
+            if (const gfx::Texture* t = tc ? tc->get(s.icon.c_str()) : nullptr) {
+                plat::Sprite sp{float(sx), float(sy), float(t->w), float(t->h), 0, 0, float(t->w), float(t->h), rgba(225, 230, 240)};
+                plat::drawSprites(t->handle, &sp, 1, false);
+                ix = t->w + 4;
+            }
+            // Double bar, no numbers: green (level 1) below, yellow (mastery) above.
+            const int bx = sx + ix, bw = colW - ix - 6;
+            const int step = s.step > 0 ? s.step : 1;
+            const int g = s.xp < step ? s.xp : step, y2 = s.xp > step ? s.xp - step : 0;
+            qb.rect(bx, sy + 1, bw, 6, rgba(40, 46, 58));
+            qb.rect(bx, sy + 1, bw * y2 / step, 6, rgba(255, 200, 60));
+            qb.rect(bx, sy + 9, bw, 6, rgba(40, 46, 58));
+            qb.rect(bx, sy + 9, bw * g / step, 6, rgba(110, 230, 90));
+        }
+        qb.flush();
+    }
 }
 
 namespace {
@@ -369,11 +429,8 @@ constexpr int kListW = 200;  // list column of the ship screen and store; the it
 }
 
 void RunUi::drawShip(const game::Run& run, gfx::QuadBatch& qb, const game::Ship& ship) const {
-    const int x = 20, y = 14, w = 440, h = 236;
-    frame(qb, x, y, w, h, rgba(10, 16, 30, 240), rgba(150, 170, 220));
-    qb.flush();
-    title->draw(float(x + 10), float(y + 10), "SHIP", rgba(150, 200, 255));
-    drawResources(run, ship, float(x + 60), float(y + 8));
+    const int x = 20, y = 28, w = 440, h = 224;  // below the combat HUD's resource row
+    folderFrame(qb, x, y, w, h, "SHIP");
     ShipRow rows[64];
     int n = shipRows(run, rows, 64);
     const int lh = small->lineHeight() + 1;
@@ -381,6 +438,7 @@ void RunUi::drawShip(const game::Run& run, gfx::QuadBatch& qb, const game::Ship&
     int first = sel_ - visible / 2;
     if (first > n - visible) first = n - visible;
     if (first < 0) first = 0;
+    hexPanel(qb, x + 6, y + 30, kListW - 4, h - 52);
     int ry = y + 38;
     const char* action = nullptr;
     ItemCard card;
@@ -416,11 +474,8 @@ void RunUi::drawShip(const game::Run& run, gfx::QuadBatch& qb, const game::Ship&
                 break;
             }
         }
-        if (i == sel_) {
-            qb.rect(x + 6, ry, kListW - 6, lh, rgba(60, 90, 140, 160));
-            qb.flush();
-        }
-        uint32_t col = i == sel_ ? rgba(255, 210, 60) : rgba(230, 230, 235);
+        if (i == sel_) selectBar(qb, x + 8, ry - 1, kListW - 8, lh + 1);
+        uint32_t col = i == sel_ ? rgba(255, 230, 120) : rgba(230, 230, 235);
         {  // keep the label inside the list column
             const int maxW = cap > 0 ? 106 - 16 : kListW - 22 - (right[0] ? small->measure(right) + 8 : 0);
             for (size_t L = strlen(label); L > 2 && small->measure(label) > maxW; --L) label[L - 1] = 0;
@@ -429,10 +484,10 @@ void RunUi::drawShip(const game::Run& run, gfx::QuadBatch& qb, const game::Ship&
         if (cap > 0) {  // level pips
             const int step = cap > 12 ? 3 : 5, pw = step - (cap > 12 ? 1 : 1);
             for (int b = 0; b < cap && b < 25; ++b)
-                qb.rect(x + 106 + b * step, ry + 3, pw, lh - 6, b < level ? rgba(110, 230, 90) : rgba(50, 55, 65));
+                qb.rect(x + 106 + b * step, ry + 3, pw, lh - 6, b < level ? rgba(120, 255, 120) : rgba(90, 92, 96));
             qb.flush();
         }
-        if (right[0]) small->draw(float(x + kListW - 8 - small->measure(right)), float(ry), right, col);
+        if (right[0]) small->draw(float(x + kListW - 2 - small->measure(right)), float(ry), right, col);
         ry += lh;
     }
     {  // the selected row's card
@@ -457,16 +512,31 @@ void RunUi::drawShip(const game::Run& run, gfx::QuadBatch& qb, const game::Ship&
                 char hp[40];
                 snprintf(hp, sizeof hp, "HP %d / %d", int(c.hp + 0.5f), int(c.traits.maxHp + 0.5f));
                 card.stats.insert(card.stats.begin(), hp);
+                // Skills with their XP (wiki "Crew skills"): level 1 at one step of XP, mastery at two.
+                static const char* kIcon[game::SK_COUNT] = {"pilot", "engines", "shields", "weapons", "repair", "combat"};
+                card.skills.clear();
+                for (int k = 0; k < game::SK_COUNT; ++k) {
+                    ItemCard::SkillRow s;
+                    s.icon = std::string("img/people/skill_") + kIcon[k] + "_white.png";
+                    s.name = game::skillName(k);
+                    s.level = c.skillLevel(k);
+                    const int step = game::skillStep(c.race, k);
+                    s.xp = c.skillXp[k] < 2 * step ? c.skillXp[k] : 2 * step;
+                    s.step = step;
+                    card.skills.push_back(s);
+                }
+                card.desc.clear();  // the skills take the description's room
                 action = "Rename";
                 break;
             }
         }
     }
-    drawCard(qb, card, x + kListW + 4, y + 34, w - kListW - 10, h - 54);
+    drawCard(qb, card, x + kListW + 4, y + 30, w - kListW - 10, h - 52);
     char hint[96];
     snprintf(hint, sizeof hint, "{UPDOWN} Choose  %s%s%s  {O} Close", action ? "{X} " : "", action ? action : "", "");
-    drawFooter(x, y + h - 16, w, hint, run.toast);
-    if (renameCrew_ >= 0) drawRename(qb);
+    hexPanel(qb, x + 6, y + h - 20, w - 12, 17);
+    drawFooter(x, y + h - 18, w, hint, run.toast);
+    if (renameCrew_ >= 0 && !oskOpen_) drawRename(qb);
 }
 
 namespace {
@@ -578,6 +648,7 @@ void RunUi::updateMap(game::Run& run, const plat::InputState& in) {
     using P = game::Run::Phase;
     const auto& bs = run.beacons();
     const game::Beacon& cur = bs[size_t(run.current())];
+    if (waitFlash > 0) waitFlash -= 1.0f / 60.0f;
     if (mapSel_ < 0 || mapSel_ >= int(bs.size())) mapSel_ = cur.links.empty() ? run.current() : cur.links[0];
     // Selectable: linked beacons, plus visited ones with FTL_JUMPER.
     if (!run.reachable(mapSel_) && !cur.links.empty()) mapSel_ = cur.links[0];
@@ -626,6 +697,7 @@ void RunUi::updateMap(game::Run& run, const plat::InputState& in) {
     if (altWait && in.pressed & BTN_TRIANGLE && run.fuel <= 0) run.waitForRescue();
     else if (altWait && in.pressed & BTN_TRIANGLE && run.canWait()) {
         run.waitTurn();
+        waitFlash = 1.4f;
         if (run.phase() != P::Map) mapOpen = false;
         return;
     }
@@ -638,7 +710,12 @@ void RunUi::updateMap(game::Run& run, const plat::InputState& in) {
     if (in.pressed & BTN_SQUARE && run.fuel <= 0 && run.phase() == P::Map) run.waitForRescue();
     else if (in.pressed & BTN_SQUARE && run.canWait()) {
         run.waitTurn();
+        waitFlash = 1.4f;
         if (run.phase() != P::Map) mapOpen = false;
+    }
+    if ((in.pressed & BTN_CROSS) && run.pilotMissing() && mapSel_ >= 0 && run.reachable(mapSel_)) {
+        run.toast = "WARNING! NO PILOT: put a crewman on the pilot's seat to jump";
+        return;
     }
     if (in.pressed & BTN_CROSS) {
         int target = mapSel_;
@@ -665,10 +742,6 @@ void RunUi::drawResources(const game::Run& run, const game::Ship& ship, float x,
     cx += float(resBox(1, cx, y, run.fuel, run.fuel <= 3)) + 2;
     cx += float(resBox(2, cx, y, ship.missiles(), ship.missiles() == 0)) + 2;
     cx += float(resBox(3, cx, y, ship.droneParts(), ship.droneParts() == 0)) + 10;
-    char buf[32];
-    snprintf(buf, sizeof buf, "HULL %d/%d", ship.hull(), ship.hullMax());
-    if (cx + float(small->measure(buf)) < float(plat::kScreenW - 4))
-        small->draw(cx, small->inkCenterY(buf, y + 10), buf, rgba(220, 225, 235));
 }
 
 void RunUi::draw(const game::Run& run, gfx::QuadBatch& qb, const game::Ship& ship) const {
@@ -728,6 +801,17 @@ void RunUi::drawMap(const game::Run& run, gfx::QuadBatch& qb, const game::Ship& 
         viewSprite(z, vl, vt, float(kViewW), float(kViewH), 0, v0, sw, v0 + fminf(sh, float(z->h)), 0xFFFFFFFF, true);
     }
     qb.rect(kViewX, kViewY, kViewW, kViewH, rgba(0, 0, 0, 60));  // a little darker: icons and text read better
+    if (run.finalSector()) {  // the Last Stand: the whole map is Rebel territory, a red tint with diagonal bands
+        qb.rect(kViewX, kViewY, kViewW, kViewH, rgba(120, 22, 22, 55));
+        for (int ry = 0; ry < kViewH; ry += 2)
+            for (int b0 = -kViewH; b0 < kViewW; b0 += 70) {
+                int x0 = b0 + ry, x1 = x0 + 26;
+                if (x1 <= 0 || x0 >= kViewW) continue;
+                if (x0 < 0) x0 = 0;
+                if (x1 > kViewW) x1 = kViewW;
+                qb.rect(kViewX + x0, kViewY + ry, x1 - x0, 2, rgba(150, 30, 28, 46));
+            }
+    }
     qb.flush();
 
     // --- nebula clouds: a large cloud on every nebula beacon and a small one between linked ones.
@@ -906,9 +990,18 @@ void RunUi::drawMap(const game::Run& run, gfx::QuadBatch& qb, const game::Ship& 
                                    rgba(150, 235, 255), false);
             else frame(qb, int(x) - 6, int(y) - 6, 13, 13, 0, rgba(90, 220, 255));
         }
-        if (i == run.current()) {
-            if (shipIcon) icon(shipIcon, x + 8, y + 3);
-            else frame(qb, int(x) - 6, int(y) - 6, 13, 13, 0, rgba(255, 210, 60));
+        if (i == run.current()) {  // the ship slowly orbits the beacon it is at
+            const float a = float(plat::timeUs() % 14000000ull) / 14000000.0f * 6.28318531f;  // exactly one lap per 14 s, no jump at the wrap
+            const float R = 13.0f;
+            const float ox = x + R * cosf(a), oy = y + R * sinf(a);
+            // The icon art points up; turn it along the clockwise tangent of the circle.
+            if (shipIcon) {
+                const float w = float(shipIcon->w), h = float(shipIcon->h);
+                plat::Sprite sp{ox - w / 2, oy - h / 2, w, h, 0, 0, w, h, 0xFFFFFFFF};  // sub-pixel position: smooth motion
+                sp.angle = a + 3.14159265f;  // clockwise on screen: a + pi turns an up-pointing nose along the orbit
+                plat::drawSprites(shipIcon->handle, &sp, 1, true);
+            }
+            else frame(qb, int(ox) - 4, int(oy) - 4, 9, 9, 0, rgba(255, 210, 60));
         }
     }
     qb.flush();
@@ -921,7 +1014,7 @@ void RunUi::drawMap(const game::Run& run, gfx::QuadBatch& qb, const game::Ship& 
     std::vector<Box> used;
     for (int i = 0; i < int(bs.size()); ++i) {  // beacons and the ship icon are obstacles too
         used.push_back(Box{mx(bs[size_t(i)].x) - 4, my(bs[size_t(i)].y) - 4, 9, 9});
-        if (i == run.current()) used.push_back(Box{mx(bs[size_t(i)].x) + 4, my(bs[size_t(i)].y) - 3, 9, 12});
+        if (i == run.current()) used.push_back(Box{mx(bs[size_t(i)].x) - 13, my(bs[size_t(i)].y) - 11, 27, 22});  // orbit
     }
     const size_t obstacles = used.size();
     auto hits = [&](const Box& c, size_t from) {
@@ -937,8 +1030,9 @@ void RunUi::drawMap(const game::Run& run, gfx::QuadBatch& qb, const game::Ship& 
     for (int i = 0; i < int(bs.size()); ++i) {
         const game::Beacon& b = bs[size_t(i)];
         const bool k = run.known(i);  // contents hidden until scouted / revealed
-        const char* tag = i == fs ? "FLAGSHIP" : b.base ? "FED BASE" : b.exit ? "EXIT" : b.quest ? "QUEST"
-                          : !k ? nullptr : b.store ? "STORE" : b.distress ? "DISTRESS" : nullptr;
+        const char* tag = i == fs ? "FLAGSHIP" : b.base ? (run.finalSector() ? "BASE" : "FED BASE") : b.exit ? "EXIT"
+                          : b.quest ? "QUEST" : run.repairBeacon(i) ? "REPAIR"
+                          : !k ? nullptr : b.store ? "STORE" : (b.distress && !b.visited) ? "DISTRESS" : nullptr;
         if (!tag) continue;
         const float x = floorf(mx(b.x)), y = floorf(my(b.y));
         const float bw = float(small->measure(tag)) + 6;
@@ -997,15 +1091,28 @@ void RunUi::drawMap(const game::Run& run, gfx::QuadBatch& qb, const game::Ship& 
         qb.flush();
         title->draw(10, 2, "BEACON MAP", teal);
     }
-    // Last Stand status, right of the tab.
+    // Last Stand status (the original's "Jumps until the flagship is in range" box, right of the tab) and
+    // the red warning when the flagship jumps at the end of the next turn.
     if (run.finalSector() && run.flagship() >= 0) {
-        char st[96];
-        if (run.baseTurns() > 0)
-            snprintf(st, sizeof st, "Flagship stage %d/3 - ATTACKING THE BASE (%d/3)", run.bossPhase(), run.baseTurns());
-        else
-            snprintf(st, sizeof st, "Flagship stage %d/3 - %s", run.bossPhase(),
-                     run.flagshipJumpsNext() ? "jumps after your next move" : "jumps in two moves");
-        small->draw(138, 3, st, run.baseTurns() > 0 ? rgba(255, 90, 70) : rgba(255, 150, 130));
+        const bool attack = run.baseTurns() > 0;
+        char st[64], nm[8];
+        if (attack) snprintf(st, sizeof st, "Flagship attacking the base");
+        else snprintf(st, sizeof st, "Jumps until the flagship is in range");
+        snprintf(nm, sizeof nm, "%d", attack ? run.baseTurns() : run.turnsUntilBase());
+        const int tw = small->measure(st), px = 136, pw = tw + 14, nw = 22;
+        const uint32_t ec = attack ? rgba(255, 110, 95) : edge;
+        frame(qb, px, 1, pw, 15, rgba(84, 62, 60, 235), ec);
+        frame(qb, px + pw + 2, 1, nw, 15, rgba(12, 14, 18, 240), ec);
+        qb.flush();
+        small->draw(float(px + 7), small->inkCenterY(st, 8.5f), st, rgba(236, 226, 222));
+        body->draw(float(px + pw + 2 + nw / 2 - body->measure(nm) / 2), body->inkCenterY(nm, 8.5f), nm, rgba(245, 250, 248));
+        if (run.flagshipJumpsNext() && !attack && ((plat::timeUs() / 450000) % 2 == 0)) {
+            const char* w1 = "WARNING!";
+            const char* w2 = "FLAGSHIP JUMPING";
+            const int wx = plat::kScreenW - 6 - small->measure(w2);
+            small->draw(float(wx + (small->measure(w2) - small->measure(w1)) / 2), 0, w1, rgba(255, 90, 76));
+            small->draw(float(wx), 9, w2, rgba(255, 90, 76));
+        }
     }
 
     // --- bottom row: SECTOR [n] [name], what the selected beacon holds, fuel.
@@ -1016,11 +1123,12 @@ void RunUi::drawMap(const game::Run& run, gfx::QuadBatch& qb, const game::Ship& 
     const int numW = 22, nameW = small->measure(name.c_str()) + 16 > 150 ? small->measure(name.c_str()) + 16 : 150;
     int x = kViewX - 2;
     if (ov && ov->w >= 136 && ov->h >= 211) {
-        qb.rect(x, by, 66, 16, edge);
+        // Art x 4..71 holds the whole label (the "R" and the cell wall right of it end at ~70).
+        qb.rect(x, by, 69, 16, edge);
         qb.flush();
-        plat::Sprite sec{float(x + 1), float(by), 63, 16, 4, 194, 67, 210, 0xFFFFFFFF};
+        plat::Sprite sec{float(x + 1), float(by), 67, 16, 4, 194, 71, 210, 0xFFFFFFFF};
         plat::drawSprites(ov->handle, &sec, 1, false);
-        x += 66;
+        x += 69;
     } else {
         qb.rect(x, by, 52, 16, edge);
         qb.flush();
@@ -1052,7 +1160,7 @@ void RunUi::drawMap(const game::Run& run, gfx::QuadBatch& qb, const game::Ship& 
         if (b.exit) add("EXIT");
         if (b.quest) add("QUEST");
         if (run.known(mapSel_) && b.store) add("STORE");
-        if (run.known(mapSel_) && b.distress) add("DISTRESS");
+        if (run.known(mapSel_) && b.distress && !b.visited) add("DISTRESS");
         if (b.nebula) add("NEBULA");
         if (!hz.empty())
             add(hz == "asteroid" ? "ASTEROIDS" : hz == "sun" ? "SUN" : hz == "pulsar" ? "PULSAR" : hz == "storm" ? "ION STORM"
@@ -1065,6 +1173,19 @@ void RunUi::drawMap(const game::Run& run, gfx::QuadBatch& qb, const game::Ship& 
         small->draw(float(infoX), small->inkCenterY(info.c_str(), float(by + 8)), info.c_str(), rgba(210, 225, 230));
     }
     drawResources(run, ship, float(plat::kScreenW - 44), float(by - 1), true);
+
+    // WAIT button at the right edge of the map (the original's), and the red "Waiting..." text after a wait.
+    if (run.canWait() && !run.atExit()) {
+        const int ww = small->measure("WAIT") + 12, wx = kViewX + kViewW - ww + 2, wy = kViewY + kViewH / 2 - 8;
+        frame(qb, wx, wy, ww, 16, rgba(30, 40, 46, 235), edge);
+        qb.flush();
+        small->draw(float(wx + 6), small->inkCenterY("WAIT", float(wy + 8)), "WAIT", rgba(236, 242, 238));
+    }
+    if (waitFlash > 0) {
+        const char* t = "Waiting...";
+        const int a = waitFlash > 0.5f ? 255 : int(waitFlash * 510.0f);
+        title->draw(float(kViewX + kViewW / 2 - title->measure(t) / 2), float(kViewY + kViewH / 2 - 10), t, rgba(255, 100, 90, a));
+    }
 
     // --- hints
     const bool combat = run.phase() == game::Run::Phase::Combat;
@@ -1102,6 +1223,69 @@ void RunUi::windowFrame(gfx::QuadBatch& qb, int x, int y, int w, int h, uint32_t
     qb.rect(x, y + c, 2, h - 2 * c, edge);
     qb.rect(x + w - 2, y + c, 2, h - 2 * c, edge);
     qb.flush();
+}
+
+// Draw a source rect (original-art pixels) of a PAK texture; false-free no-op without the art.
+void RunUi::artSprite(const char* name, float u0, float v0, float u1, float v1, int x, int y, int w, int h,
+                      uint32_t col) const {
+    const gfx::Texture* t = tc ? tc->get(name) : nullptr;
+    if (!t || w <= 0 || h <= 0) return;
+    plat::Sprite sp{float(x), float(y), float(w), float(h), u0 * t->sx(), v0 * t->sy(),
+                    fminf(float(t->w), u1 * t->sx()), fminf(float(t->h), v1 * t->sy()), col};
+    plat::drawSprites(t->handle, &sp, 1, false);
+}
+
+// Pale folder window like store_buy_main / the upgrade screen: tab with the title at top-left,
+// body below with cut corners. Title text dark on the pale tab.
+void RunUi::folderFrame(gfx::QuadBatch& qb, int x, int y, int w, int h, const char* t) const {
+    const int tabH = 22, tabW = title->measure(t) + 30, c = 6;
+    // Dim the whole view behind; main redraws the hull + resource row on top (dimsHud).
+    qb.rect(0, 0, plat::kScreenW, plat::kScreenH, rgba(0, 0, 0, 200));
+    const uint32_t fill = rgba(226, 236, 222, 250), edge = rgba(196, 238, 240);
+    windowFrame(qb, x, y + tabH - 4, w, h - tabH + 4, fill);
+    for (int r = 0; r < tabH; ++r) {  // tab: top-left corner cut, right side slanting out downwards
+        const int l = r < c ? c - r : 0, right = tabW + r;
+        qb.rect(x + l, y + r, right - l, 1, fill);
+        qb.rect(x + l, y + r, 2, 1, edge);
+        qb.rect(x + right - 1, y + r, 1, 1, edge);
+    }
+    qb.rect(x + c, y, tabW - c, 2, edge);
+    qb.rect(x + 2, y + tabH - 4, tabW + tabH - 3, 2, fill);  // open the body's top edge under the tab
+    qb.flush();
+    title->draw(float(x + 14), float(y + 5), t, rgba(40, 44, 48));
+}
+
+// Dark inner panel of store_buy_main: near-black fill, light cyan rim, cut corners.
+void RunUi::hexPanel(gfx::QuadBatch& qb, int x, int y, int w, int h) const {
+    const int c = 4;
+    const uint32_t rim = rgba(150, 215, 222), dark = rgba(28, 26, 28, 250);
+    for (int i = 0; i < c; ++i) {
+        const int in = c - i;
+        qb.rect(x + in, y + i, w - 2 * in, 1, rim);
+        qb.rect(x + in, y + h - 1 - i, w - 2 * in, 1, rim);
+    }
+    qb.rect(x, y + c, w, h - 2 * c, rim);
+    for (int i = 0; i < c; ++i) {
+        const int in = c - i + 1;
+        qb.rect(x + in, y + 1 + i, w - 2 * in, 1, dark);
+        qb.rect(x + in, y + h - 2 - i, w - 2 * in, 1, dark);
+    }
+    qb.rect(x + 1, y + 1 + c, w - 2, h - 2 - 2 * c, dark);
+    qb.flush();
+}
+
+// Highlight bar of the selected row: store_weapons_select2 without its end icon, stretched.
+void RunUi::selectBar(gfx::QuadBatch& qb, int x, int y, int w, int h) const {
+    qb.flush();
+    if (!tc || !tc->get("img/storeUI/store_weapons_select2.png")) {
+        qb.rect(x, y, w, h, rgba(60, 90, 140, 160));
+        qb.flush();
+        return;
+    }
+    // Pieces: left cap (36..44), middle (44..300), right cap (300..308) of the 380x40 bar.
+    artSprite("img/storeUI/store_weapons_select2.png", 36, 2, 44, 38, x, y, 4, h);
+    artSprite("img/storeUI/store_weapons_select2.png", 44, 2, 300, 38, x + 4, y, w - 8, h);
+    artSprite("img/storeUI/store_weapons_select2.png", 304, 2, 312, 38, x + w - 4, y, 4, h);
 }
 
 // Rewards / costs box (original: centred, black, white outline, green icons + white numbers).
@@ -1235,17 +1419,15 @@ void RunUi::drawEvent(const game::Run& run, gfx::QuadBatch& qb) const {
 }
 
 void RunUi::drawStore(const game::Run& run, gfx::QuadBatch& qb, const game::Ship& ship) const {
-    const int x = 20, y = 14, w = 440, h = 236;
-    frame(qb, x, y, w, h, rgba(10, 16, 30, 240), rgba(110, 190, 140));
-    qb.flush();
-    title->draw(float(x + 10), float(y + 10), "STORE", rgba(120, 230, 140));
-    drawResources(run, ship, float(x + 70), float(y + 8));
+    const int x = 20, y = 28, w = 440, h = 224;  // below the combat HUD's resource row
+    folderFrame(qb, x, y, w, h, "STORE");
     const int rows = storeRows(run, ship);
     const int lh = kIconPx + 1;  // rows may carry a 16 px resource icon
     const int visible = (h - 58) / lh;
     int first = sel_ - visible / 2;
     if (first > rows - visible) first = rows - visible;
     if (first < 0) first = 0;
+    hexPanel(qb, x + 6, y + 30, kListW - 4, h - 52);
     int ry = y + 38;
     for (int i = first; i < rows && i < first + visible; ++i) {
         char buf[128];
@@ -1253,6 +1435,7 @@ void RunUi::drawStore(const game::Run& run, gfx::QuadBatch& qb, const game::Ship
         bool dim = false;  // sold out / can't be bought: dim even when selected
         int k;
         const StoreRow kind = storeRow(run, ship, i, k);
+        if (i == sel_) selectBar(qb, x + 8, ry, kListW - 8, lh);
         if (kind == StoreRow::Stock) {
             const game::StoreItem& it = run.store()[size_t(k)];
             snprintf(buf, sizeof buf, "%s", it.label.c_str());
@@ -1284,10 +1467,6 @@ void RunUi::drawStore(const game::Run& run, gfx::QuadBatch& qb, const game::Ship
             char price[24];
             snprintf(price, sizeof price, "+%d", run.sellPrice(*name));
             small->draw(float(x + kListW - 10 - small->measure(price)), float(ry + (lh - small->lineHeight()) / 2), price, col);
-        }
-        if (i == sel_) {
-            qb.rect(x + 6, ry, kListW - 6, lh, rgba(60, 90, 140, 160));
-            qb.flush();
         }
         if (!strchr(buf, '{')) {  // keep plain labels clear of the price column
             for (size_t L = strlen(buf); L > 2 && small->measure(buf) > kListW - 42; --L) buf[L - 1] = 0;
@@ -1338,9 +1517,10 @@ void RunUi::drawStore(const game::Run& run, gfx::QuadBatch& qb, const game::Ship
         } else {
             card = cardByName(is, run.cargo[size_t(k)]);
         }
-        drawCard(qb, card, x + kListW + 4, y + 34, w - kListW - 10, h - 54);
+        drawCard(qb, card, x + kListW + 4, y + 30, w - kListW - 10, h - 52);
     }
-    drawFooter(x, y + h - 16, w, "{UPDOWN} Choose  {X} Buy / sell  {O} Leave store", run.toast);
+    hexPanel(qb, x + 6, y + h - 20, w - 12, 17);
+    drawFooter(x, y + h - 18, w, "{UPDOWN} Choose  {X} Buy / sell  {O} Leave store", run.toast);
 }
 
 namespace {
