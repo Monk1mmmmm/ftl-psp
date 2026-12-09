@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "core/rng.h"
+#include "core/str.h"
 #include "core/xml.h"
 #include "ui/hybrid_input.h"
 
@@ -25,6 +26,29 @@ void testScore();
         if (cond) ++g_pass;                                               \
         else { ++g_fail; fprintf(stderr, "%s:%d: CHECK(%s) failed\n", __FILE__, __LINE__, #cond); } \
     } while (0)
+
+static void testStr() {
+    using core::Str;
+    Str a("RANDOM"), b(std::string("RAN") + "DOM"), e, z("");
+    CHECK(a == b && a.c_str() == b.c_str());  // interned: one copy
+    CHECK(a == "RANDOM" && a != "random" && "RANDOM" == a);
+    CHECK(e.empty() && z.empty() && e == z && e == "");
+    CHECK(Str::find("never interned xyz") == nullptr && Str::find("RANDOM") == a.c_str());
+    std::string s = a;
+    CHECK(s == "RANDOM" && a.size() == 6 && a + "_X" == "RANDOM_X");
+    char big[20000];
+    memset(big, 'q', sizeof big - 1);
+    big[sizeof big - 1] = 0;
+    Str c(big);  // larger than a pool chunk
+    CHECK(c.size() == sizeof big - 1 && Str(big) == c);
+    for (int i = 0; i < 5000; ++i) {  // table growth keeps earlier entries
+        char n[16];
+        snprintf(n, sizeof n, "k%d", i);
+        Str k(n);
+        CHECK(k == n);
+    }
+    CHECK(Str::find("k17") && strcmp(Str::find("k17"), "k17") == 0 && Str("RANDOM") == a);
+}
 
 static void testPcgReference() {
     // Reference values from pcg32-demo with srandom(42, 54).
@@ -342,6 +366,7 @@ int main() {
     testOwner();
     testProgression();
     testScore();
+    testStr();
     testPcgReference();
     testRange();
     printf("%d passed, %d failed\n", g_pass, g_fail);

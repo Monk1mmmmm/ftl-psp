@@ -2,7 +2,7 @@
 
 Fan reimplementation of the FTL: Faster Than Light (v1.6.x, incl. Advanced Edition) engine for Sony PSP.
 Target hardware: PSP-E1000 (Street), ARK CFW, 64 MB RAM (~48 MB heap measured on HW).
-PSP-1000 (32 MB) is not a target. Full plan: `docs/PROJECT_OUTLINE.md`.
+PSP-1000 (32 MB, ~18 MB heap) is supported by the same EBOOT with smaller caches (docs/memory.md), untested on HW. Full plan: `docs/PROJECT_OUTLINE.md`.
 
 ## Hard rules
 
@@ -60,6 +60,7 @@ docs/              outline, mechanics notes, format notes (formats/ftl-dat.md, f
   `FTLPSP_FIRE=room[:count]` (start fires in a player room on the first sim tick),
   `FTLPSP_BOARD=room[:count]` (put our first crew aboard the enemy in that room on the first sim tick),
   `FTLPSP_SENSORS=n` (force the effective sensor level),
+  `FTLPSP_TEXBUDGET_KB=n` (texture cache budget; 1024 under ASan = trim stress test),
   `FTLPSP_HANGAR=1` (boot into the hangar; `FTLPSP_SHIP` = ship shown),
   `FTLPSP_CREDITS=1|2` (menu / victory credits screen, `FTLPSP_CREDITS_AT=px` scrolls ahead; use >= 20 frames),
   `FTLPSP_ENV=PDS[:player|enemy|all]` (sandbox fight with that hazard; needs `FTLPSP_SANDBOX=1`),
@@ -67,6 +68,10 @@ docs/              outline, mechanics notes, format notes (formats/ftl-dat.md, f
   `FTLPSP_STATS=1` (open the stats screen as from the main menu; use `FTLPSP_PROFILE=<scratch file>` for fake records),
   `FTLPSP_STORE=1|crew,systems,weapons,drones,augments` (run mode: open a fresh store at the start beacon, sections in
   that order or random with `1`; `FTLPSP_STORE_SCRAP=n` sets scrap, `FTLPSP_STORE_DAMAGE=n` damages the hull first)
+- RAM profiling (`docs/memory.md`): every build logs `mem:` lines (boot stages, scene changes, peaks, per-scene
+  peaks on exit). On PSP / PPSSPP the same `FTLPSP_*` variables come from `env.txt` next to the EBOOT (KEY=VALUE
+  lines; `FTLPSP_FRAMES` quits after N frames). PSP-1000 in PPSSPP: `--appendconfig=<ini with [SystemParam]
+  PSPModel = 0>`. On a 64 MB PSP: `-DFTLPSP_HEAP_LIMIT_KB=16384` build leaves a PSP-1000-sized heap.
 - PSP emulator: build memstick dir `<scratch>/ms/PSP/GAME/FTLPSP/` with EBOOT + PAK, then
   `PPSSPPHeadless --memstick=<scratch>/ms --timeout-emulated=5 --press=SEC:PSPMASK:DUR,... --screenshot-at=SEC:<scratch>/p.png <scratch>/ms/PSP/GAME/FTLPSP/EBOOT.PBP`
   (PSP masks: 0x10 up, 0x40 down, 0x100 L, 0x200 R, 0x1000 △, 0x2000 ○, 0x4000 ✕, 0x8000 □)

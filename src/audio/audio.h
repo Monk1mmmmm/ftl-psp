@@ -53,6 +53,8 @@ public:
     // Debug overlay
     int voices() const;
     uint32_t cacheBytes() const { return cacheBytes_; }
+    // Decoded sound bytes kept in RAM (LRU beyond that); set from the free heap at start.
+    void setCacheBudget(uint32_t b) { cacheBudget_ = b; }
     float mixLoad() const;  // fraction of real time spent in the mixer (last second)
 
 private:
@@ -89,6 +91,7 @@ private:
     std::set<std::string> pending_;         // asked from the loader
     std::vector<Late> late_;
     uint32_t cacheBytes_ = 0;
+    uint32_t cacheBudget_ = 3u << 20;
     double now_ = 0;
     float logT_ = 0;
     std::string track_;

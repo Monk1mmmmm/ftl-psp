@@ -11,10 +11,10 @@ constexpr int kWeight[3] = {48, 32, 20};
 const char* const kTypeLists[3][2] = {{"CIVILIAN", nullptr}, {"OVERRIDE_HOSTILE", "HOSTILE"}, {"NEBULA", nullptr}};
 constexpr uint64_t kStream = 0x5ec7029a11ULL;  // own RNG stream: the run's RNG is untouched
 
-const std::vector<std::string>* typeList(const data::EventDb& ev, int kind) {
+const std::vector<core::Str>* typeList(const data::EventDb& ev, int kind) {
     for (const char* n : kTypeLists[kind])
         if (n)
-            if (const std::vector<std::string>* l = ev.sectorType(n))
+            if (const std::vector<core::Str>* l = ev.sectorType(n))
                 if (!l->empty()) return l;
     return nullptr;
 }
@@ -114,8 +114,8 @@ SectorNode::Kind SectorTree::kindOf(const data::EventDb& ev, const std::string& 
     for (int k = 0; k < 3; ++k)
         for (const char* n : kTypeLists[k])
             if (n)
-                if (const std::vector<std::string>* l = ev.sectorType(n))
-                    for (const std::string& s : *l)
+                if (const std::vector<core::Str>* l = ev.sectorType(n))
+                    for (const core::Str& s : *l)
                         if (s == name) return SectorNode::Kind(k);
     return SectorNode::Hostile;  // UNKNOWN list (STANDARD_SPACE, ABANDONED...): red, UNVERIFIED
 }
@@ -158,10 +158,10 @@ void SectorTree::generate(const data::EventDb& ev, uint64_t seed) {
                 // The drawn type first; if it has nothing left that may appear this early, the others.
                 for (int t = 0; t < 3 && pick.empty(); ++t) {
                     const int kk = (kind + t) % 3;
-                    const std::vector<std::string>* l = typeList(ev, kk);
+                    const std::vector<core::Str>* l = typeList(ev, kk);
                     if (!l) continue;
-                    std::vector<const std::string*> ok;
-                    for (const std::string& s : *l) {
+                    std::vector<const core::Str*> ok;
+                    for (const core::Str& s : *l) {
                         const data::SectorDesc* d = ev.sector(s.c_str());
                         if (!d || d->minSector > c) continue;  // minSector: 0-based column
                         bool dup = false;

@@ -26,6 +26,8 @@ int gridCount(int total, int frame) { return frame > 0 && total >= frame ? total
 
 bool ShipView::load(const core::Pak& pak, const data::AnimDb& anims, const data::Blueprints& bps,
                     const data::ShipBlueprint& bp, gfx::TextureCache& tc) {
+    releaseTextures();  // the previous ship's art may be trimmed from now on
+    tc_ = &tc;
     bp_ = &bp;
     roomGfx_.clear();
     weapons_.clear();
@@ -34,36 +36,36 @@ bool ShipView::load(const core::Pak& pak, const data::AnimDb& anims, const data:
     char path[128];
     // Hull image: player ships use img/ship/<img>_base.png; enemies img/ships_glow/<img>_base.png.
     snprintf(path, sizeof path, "img/ship/%s_base.png", bp.img.c_str());
-    hull_ = tc.get(path);
+    hull_ = hold(path);
     if (!hull_) {
         snprintf(path, sizeof path, "img/ships_glow/%s_base.png", bp.img.c_str());
-        hull_ = tc.get(path);
+        hull_ = hold(path);
     }
     snprintf(path, sizeof path, "img/ship/%s_floor.png", bp.img.c_str());
-    floor_ = tc.get(path);
+    floor_ = hold(path);
     // Explosion pieces (same folder as the hull).
     for (int i = 0; i < data::kMaxGibs; ++i) gibs_[i] = nullptr;
     for (int i = 0; i < layout_.gibCount; ++i) {
         snprintf(path, sizeof path, "img/ship/%s_gib%d.png", bp.img.c_str(), i + 1);
-        gibs_[i] = tc.get(path);
+        gibs_[i] = hold(path);
         if (!gibs_[i]) {
             snprintf(path, sizeof path, "img/ships_glow/%s_gib%d.png", bp.img.c_str(), i + 1);
-            gibs_[i] = tc.get(path);
+            gibs_[i] = hold(path);
         }
     }
     destroyedT_ = 0;
-    smoke_ = tc.get("img/effects/fire_smoke.png");
-    doorSheet_ = tc.get("img/effects/door_sheet.png");
-    o2Stripes_[0] = tc.get("img/effects/low_o2_stripes_2x2.png");
-    o2Stripes_[1] = tc.get("img/effects/low_o2_stripes_2x1.png");
-    o2Stripes_[2] = tc.get("img/effects/low_o2_stripes_1x2.png");
+    smoke_ = hold("img/effects/fire_smoke.png");
+    doorSheet_ = hold("img/effects/door_sheet.png");
+    o2Stripes_[0] = hold("img/effects/low_o2_stripes_2x2.png");
+    o2Stripes_[1] = hold("img/effects/low_o2_stripes_2x1.png");
+    o2Stripes_[2] = hold("img/effects/low_o2_stripes_1x2.png");
     // Cloak art: <cloakImage> override or the hull image name (all in img/ship/, enemies too).
     snprintf(path, sizeof path, "img/ship/%s_cloak.png", (bp.cloakImage.empty() ? bp.img : bp.cloakImage).c_str());
-    cloak_ = tc.get(path);
+    cloak_ = hold(path);
     cloakT_ = 0;
     snprintf(path, sizeof path, "img/ship/%s_shields1.png", bp.img.c_str());
-    shields_ = tc.get(path);
-    if (!shields_ && bp.name.compare(0, 12, "PLAYER_SHIP_") != 0) shields_ = tc.get("img/ship/enemy_shields.png");
+    shields_ = hold(path);
+    if (!shields_ && bp.name.compare(0, 12, "PLAYER_SHIP_") != 0) shields_ = hold("img/ship/enemy_shields.png");
 
     // Weapons: blueprint weaponList order -> mount index.
     anims_ = &anims;
@@ -97,7 +99,7 @@ void ShipView::setWeapons(const std::vector<const data::WeaponBlueprint*>& ws) {
         const data::WeaponBlueprint* wb = ws[i];
         const data::WeaponAnim* wa = wb ? anims_->weaponAnim(wb->weaponArt.c_str()) : nullptr;
         const data::AnimSheet* sh = wa ? anims_->sheet(wa->sheet.c_str()) : nullptr;
-        const gfx::Texture* t = sh ? tc_->get(sh->path.c_str()) : nullptr;
+        const gfx::Texture* t = sh ? hold(sh->path.c_str()) : nullptr;
         if (!t) continue;
         WeaponGfx g;
         g.tex = t;
@@ -119,10 +121,10 @@ void ShipView::setRoomSystem(const data::ShipSystemDef& s) {
         g.sys = s.id;
         if (!s.img.empty()) {
             snprintf(path, sizeof path, "img/ship/interior/%s.png", s.img.c_str());
-            g.interior = tc_->get(path);
+            g.interior = hold(path);
         }
         snprintf(path, sizeof path, "img/icons/s_%s_overlay.png", data::systemName(s.id));
-        g.icon = tc_->get(path);
+        g.icon = hold(path);
     }
 }
 
@@ -146,6 +148,23 @@ void ShipView::syncWeapons(const Ship& s) {
     }
 }
 
+const gfx::Texture* ShipView::hold(const char* path) const {
+    const gfx::Texture* t = tc_ ? tc_->get(path) : nullptr;
+    if (!t) return nullptr;
+    for (const gfx::Texture* h : held_)
+        if (h == t) return t;  // pinned once per view
+    tc_->acquire(path);
+    held_.push_back(t);
+    return t;
+}
+
+void ShipView::releaseTextures() {
+    if (tc_)
+        for (const gfx::Texture* t : held_) tc_->release(t);
+    held_.clear();
+    races_.clear();  // their sheets were pinned through held_
+}
+
 const ShipView::RaceGfx* ShipView::race(const std::string& name) const {
     for (const RaceGfx& r : races_)
         if (r.name == name) return &r;
@@ -157,9 +176,9 @@ const ShipView::RaceGfx* ShipView::race(const std::string& name) const {
         if (sh && name == "female") {
             std::string p = sh->path;
             size_t k = p.find("human_base");
-            if (k != std::string::npos) t = tc_->get(p.replace(k, 5, "female").c_str());
+            if (k != std::string::npos) t = hold(p.replace(k, 5, "female").c_str());
         }
-        if (!t) t = sh ? tc_->get(sh->path.c_str()) : nullptr;
+        if (!t) t = sh ? hold(sh->path.c_str()) : nullptr;
         return t;
     };
     auto fill = [&](AnimRef& r, const data::Anim* a) {

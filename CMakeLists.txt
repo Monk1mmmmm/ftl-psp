@@ -18,6 +18,8 @@ set(GAME_SRC
   src/core/sha256.cpp
   src/core/owner.cpp
   src/core/xml.cpp
+  src/core/memstat.cpp
+  src/core/str.cpp
   src/gfx/debug_text.cpp
   src/gfx/texture.cpp
   src/gfx/texture_cache.cpp
@@ -57,6 +59,9 @@ set(GAME_SRC
 if(PSP)
   add_executable(ftlpsp ${GAME_SRC} src/platform/psp/platform_psp.cpp)
   target_include_directories(ftlpsp PRIVATE src)
+  # RAM test builds: -DFTLPSP_HEAP_LIMIT_KB=16384 leaves only that much heap (PSP-1000 simulation).
+  set(FTLPSP_HEAP_LIMIT_KB 0 CACHE STRING "Cap the heap to this many KB (0 = all)")
+  target_compile_definitions(ftlpsp PRIVATE FTLPSP_HEAP_LIMIT_KB=${FTLPSP_HEAP_LIMIT_KB})
   target_link_libraries(ftlpsp PRIVATE pspgu pspge pspdisplay pspctrl psprtc pspaudio psputility pspdebug z)
   # XMB art: made locally by tools/pbp_art.py into local/ (gitignored, never committed).
   set(PBP_ART "")
@@ -94,7 +99,7 @@ else()
   endif()
 
   enable_testing()
-  add_executable(unit_tests tests/test_main.cpp tests/test_sim.cpp tests/test_crew.cpp src/core/xml.cpp src/core/pak.cpp src/core/sha256.cpp src/core/owner.cpp tests/test_owner.cpp
+  add_executable(unit_tests tests/test_main.cpp tests/test_sim.cpp tests/test_crew.cpp src/core/xml.cpp src/core/str.cpp src/core/pak.cpp src/core/sha256.cpp src/core/owner.cpp tests/test_owner.cpp
     tests/test_combat.cpp tests/test_run.cpp tests/test_run_fixes.cpp tests/test_ship_screen.cpp tests/test_progression.cpp tests/test_score.cpp tests/test_sector_tree.cpp src/game/ship_state.cpp src/game/battle.cpp src/game/enemy_gen.cpp
     src/game/run.cpp src/game/sector_tree.cpp src/data/events.cpp src/data/text_db.cpp src/data/names.cpp
     src/data/ship_layout.cpp src/data/blueprints.cpp tests/test_platform_stub.cpp

@@ -83,6 +83,9 @@ public:
     void drawCentered(const gfx::Texture* t, const View& v, float wx, float wy, uint32_t tint = 0xFFFFFFFF) const;
 
     const data::ShipLayout& layout() const { return layout_; }
+    // Unpins every texture this view holds (they may be trimmed); load() does this first. The
+    // view must be loaded again before it draws.
+    void releaseTextures();
     const data::ShipBlueprint* blueprint() const { return bp_; }
 
 private:
@@ -139,6 +142,9 @@ private:
     mutable std::vector<RaceGfx> races_;  // lazily filled; vector growth is fine, only used during draw
     const data::AnimDb* anims_ = nullptr;
     gfx::TextureCache* tc_ = nullptr;
+    // Textures kept across frames, pinned in tc_ (TextureCache::acquire) so trims keep them.
+    mutable std::vector<const gfx::Texture*> held_;
+    const gfx::Texture* hold(const char* path) const;
     std::vector<bool> selected_;
     float animClock_ = 0;
     const gfx::Texture* gibs_[data::kMaxGibs] = {};

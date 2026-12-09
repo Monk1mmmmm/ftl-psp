@@ -423,9 +423,9 @@ bool Run::scanShip(int b) const {
 const char* Run::scanHazard(int b) const {
     if (!scanned(b)) return "";
     const Beacon& x = beacons_[size_t(b)];
-    const std::string* env = &x.env;  // set once visited
-    if (!x.visited && x.event >= 0) env = &ev_->event(x.event).environment;
-    return *env == "nebula" ? "" : env->c_str();
+    const char* env = x.env.c_str();  // set once visited
+    if (!x.visited && x.event >= 0) env = ev_->event(x.event).environment.c_str();
+    return strcmp(env, "nebula") == 0 ? "" : env;
 }
 
 void Run::genSector(const std::string& name) {
@@ -957,7 +957,7 @@ void Run::arrive() {
         // The Fleet's anti-ship batteries always fire here, except at a nebula beacon, or at the exit
         // beacon on Easy (wiki "Anti-Ship Battery"). An ion storm is a nebula too: no battery, and the
         // beacon keeps its nebula / storm. UNVERIFIED: the out-of-fuel / nebula special cases.
-        const std::string& evEnv = b.event >= 0 ? ev_->event(b.event).environment : b.env;
+        const std::string evEnv = b.event >= 0 ? ev_->event(b.event).environment.str() : b.env;
         const bool nebula = b.nebula || evEnv == "nebula" || evEnv == "storm" || b.env == "nebula" || b.env == "storm";
         if (!nebula) {
             b.env.clear();
@@ -1405,7 +1405,7 @@ void Run::enterEvent(int idx) {
                 h = hires[size_t(i)];
             } else {
                 std::string race = e.crewClass.empty() || e.crewClass == "random" || e.crewClass == "traitor"
-                                       ? std::string(kRaces[rng_.below(7)]) : e.crewClass;
+                                       ? std::string(kRaces[rng_.below(7)]) : e.crewClass.str();
                 if (race == "ghost") race = "human";  // no ghost art in the game files (UNVERIFIED look)
                 h = rollHire(race, e.crewSkills, e.crewSkill);
                 if (!e.crewNameId.empty() && text_->has(e.crewNameId.c_str())) h.name = text_->get(e.crewNameId.c_str());
@@ -1466,7 +1466,7 @@ void Run::enterEvent(int idx) {
         int nb = rng_.range(e.boardersMin, e.boardersMax);
         for (int i = 0; i < nb; ++i) {
             Crew c;
-            c.race = e.boardersClass.empty() || e.boardersClass == "random" ? std::string(kRaces[rng_.below(7)]) : e.boardersClass;
+            c.race = e.boardersClass.empty() || e.boardersClass == "random" ? std::string(kRaces[rng_.below(7)]) : e.boardersClass.str();
             if (c.race == "ghost") c.race = "human";  // no ghost art in the game files
             c.traits = raceTraits(c.race);
             c.hp = c.traits.maxHp;
@@ -1563,7 +1563,7 @@ void Run::enterEvent(int idx) {
             const data::EventDef& oe = ev_->event(out);
             for (int k = 0; k < oe.crewAmount && k < 8; ++k) {
                 std::string race = oe.crewClass.empty() || oe.crewClass == "random" || oe.crewClass == "traitor"
-                                       ? std::string(kRaces[rng_.below(7)]) : oe.crewClass;
+                                       ? std::string(kRaces[rng_.below(7)]) : oe.crewClass.str();
                 if (race == "ghost") race = "human";  // no ghost art in the game files (UNVERIFIED look)
                 v.hires.push_back(rollHire(race, oe.crewSkills, oe.crewSkill));
                 if (!oe.crewNameId.empty() && text_->has(oe.crewNameId.c_str()))

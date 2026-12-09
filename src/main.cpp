@@ -47,6 +47,7 @@
 #include "ui/power_hud.h"
 #include "ui/settings.h"
 #include "platform/platform.h"
+#include "core/memstat.h"
 
 namespace {
 
@@ -206,6 +207,7 @@ struct ShipViewer {
     int aimRoom1 = -1;   // beam start room
     float beamX0 = 0, beamY0 = 0;  // beam start, enemy grid px (exact cursor point)
     game::ShipView enemyView;
+    uint32_t texBudget = 8u << 20;  // texture cache trims to this at fight / ship changes (set from the heap)
     game::Ship enemy;
     data::ShipBlueprint enemyBp;  // generated instance (ShipView keeps a pointer to it)
     game::View eview;
@@ -602,10 +604,14 @@ struct ShipViewer {
         cancelAim();  // fleeing mid-aim can lead straight into the next fight
         enemyBp = run.enemyBlueprint();
         enemy.setSide(1);
+        // New fight: drop art not used lately (the player ship's stays pinned). Nothing else keeps
+        // texture pointers across frames here (effects are cleared).
+        fx.clear();
+        enemyView.releaseTextures();
+        cache.trim(texBudget);
         enemyOk = enemyView.load(pak, anims, bps, enemyBp, cache) && enemy.init(enemyBp, enemyView.layout(), &bps);
         sim.resetForCombat();
         lastCrewCount = -1;
-        fx.clear();
         floats.clear();
         wasDestroyed[1] = false;
         if (enemyOk) {
@@ -701,10 +707,12 @@ struct ShipViewer {
                     }
                 }
                 // Hurt crew heal first (if there is a working medbay).
-                const game::SystemState* med = sim.system(data::SYS_MEDBAY);
+                // A damaged medbay does not heal: then hurt crew repair it (and the rest) first.
+                const game::SystemState* med0 = sim.system(data::SYS_MEDBAY);
+                const game::SystemState* med = med0 && med0->power > 0 && med0->damage == 0 ? med0 : nullptr;
                 for (int i = 0; i < sim.crewCount(); ++i) {
                     const game::Crew& c = sim.crew(i);
-                    if (med && med->power > 0 && c.alive && !sim.hostile(c) && c.hp < c.traits.maxHp * 0.5f &&
+                    if (med && c.alive && !sim.hostile(c) && c.hp < c.traits.maxHp * 0.5f &&
                         c.room != med->room && !c.moving) {
                         int st0 = c.stationRoom;
                         if (sim.moveCrew(i, med->room)) sim.crewMut(i).stationRoom = st0;
@@ -717,7 +725,7 @@ struct ShipViewer {
                     for (int i = 0; i < sim.crewCount(); ++i) {
                         const game::Crew& c = sim.crew(i);
                         if (!c.alive || sim.hostile(c) || c.moving || c.working) continue;
-                        if (med && med->power > 0 && c.hp < c.traits.maxHp * 0.5f) continue;  // healing
+                        if (med && c.hp < c.traits.maxHp * 0.5f) continue;  // healing
                         int st0 = c.stationRoom;
                         if (sim.moveCrew(i, jobs[j])) sim.crewMut(i).stationRoom = st0;
                         break;
@@ -732,7 +740,7 @@ struct ShipViewer {
                         plat::log("auto: waiting for repairs, rooms%s, intruders %d, crew %d", b, sim.intruderCount(), sim.livingCrew());
                         for (int i = 0; i < sim.crewCount(); ++i) {
                             const game::Crew& c = sim.crew(i);
-                            plat::log("auto:   crew %d r%d alive %d mv %d wk %d hp %.0f hostile %d", i, c.room, c.alive, c.moving, c.working, c.hp, sim.hostile(c));
+                            plat::log("auto:   crew %d r%d alive %d mv %d wk %d hp %.0f hostile %d pos %.0f,%.0f tile %d,%d dest %d,%d owner %d", i, c.room, c.alive, c.moving, c.working, c.hp, sim.hostile(c), c.x, c.y, c.tileX, c.tileY, c.destX, c.destY, int(c.owner));
                         }
                     }
                     break;
@@ -794,6 +802,22 @@ struct ShipViewer {
     // Main menu (title screen) at boot and from Menu > Main menu. Its sub-pages (hangar, stats,
     // options) are the menu pages above, drawn over the title art.
     bool title = true, titleHasSave = false, quitRequested = false;
+    // Scene label for the RAM profile (core::mem).
+    const char* memScene() const {
+        if (credits.running()) return "credits";
+        if (scoreUi.isOpen()) return "stats";
+        if (title) return hangar.isOpen() ? "hangar" : "title";
+        if (!runMode || !run.active()) return "sandbox";
+        switch (run.phase()) {
+        case game::Run::Phase::Map: return runUi.mapOpen ? "map" : "beacon";
+        case game::Run::Phase::Event: return "event";
+        case game::Run::Phase::Combat: return "combat";
+        case game::Run::Phase::Store: return "store";
+        case game::Run::Phase::SectorSelect: return "sectors";
+        case game::Run::Phase::GameOver: return "gameover";
+        }
+        return "run";
+    }
     ui::Credits credits;  // end credits: after the flagship falls, and from the main menu
     ui::ScoreUi scoreUi;  // stats screen: game over / victory STATS, main menu STATS
     // Hangar (new run: choose the ship). Opened from the main menu's NEW GAME, the pause menu's
@@ -1785,7 +1809,8 @@ struct ShipViewer {
             if (in.pressed & plat::BTN_L) cur = (cur + n - 1) % n;
         }
         if (loaded != cur && runMode && events) {
-            cache.trim(8u << 20);
+            ship.releaseTextures();  // reloaded by startRun
+            cache.trim(texBudget);
             uint64_t t0 = plat::timeUs();
             startRun();
             loadUs = plat::timeUs() - t0;
@@ -1793,7 +1818,8 @@ struct ShipViewer {
         }
         if (loaded != cur) {
             // Keep shared art (icons, interiors, crew, doors) across ships; evict LRU above budget.
-            cache.trim(8u << 20);
+            ship.releaseTextures();
+            cache.trim(texBudget);
             uint64_t t0 = plat::timeUs();
             const data::ShipBlueprint* bp = bps.ship(bps.playerShips()[cur].c_str());
             sim.setSide(0);
@@ -4536,6 +4562,7 @@ bool ownerCheck(const core::Pak& pak) {
 
 int main(int, char**) {
     if (!plat::init()) return 1;
+    core::mem::checkpoint("init");
     static core::Pak pak;
     char path[256];
     snprintf(path, sizeof path, "%sFTLPSP.PAK", plat::dataDir());
@@ -4544,6 +4571,7 @@ int main(int, char**) {
         plat::shutdown();
         return 0;
     }
+    core::mem::checkpoint("pak index");
     static gfx::TextureCache loadCache(pak);
     g_loadCache = &loadCache;
     if (!ownerCheck(pak)) {
@@ -4555,15 +4583,21 @@ int main(int, char**) {
     static data::AnimDb anims;
     static data::TextDb text;
     static data::EventDb events;
+    core::mem::checkpoint("owner check");
     bps.load(pak);
+    core::mem::checkpoint("blueprints");
     anims.load(pak);
+    core::mem::checkpoint("animations");
     text.load(pak);
+    core::mem::checkpoint("text");
     events.load(pak);
+    core::mem::checkpoint("events");
     static data::NameDb names;
     names.load(pak);
     data::NameDb::setGlobal(&names);
     static data::AchievementDb achievements;
     achievements.load(pak, text);
+    core::mem::checkpoint("names + achievements");
     plat::log("data load %u ms, free %u KB", unsigned((plat::timeUs() - t0) / 1000), unsigned(plat::freeMemBytes() / 1024));
 
     static Viewer tv(pak);
@@ -4693,6 +4727,22 @@ int main(int, char**) {
         fv.scroll = atoi(e);
     }
     if (!tv.init()) plat::log("texture viewer: no textures");
+    core::mem::checkpoint("ui + audio ready");
+    {  // Cache budgets from the heap left after loading (PSP-1000: ~16 MB heap, 64 MB models ~48 MB).
+        const uint32_t freeB = plat::freeMemBytes();
+        if (freeB && freeB < (32u << 20)) {
+            auto clampU = [](uint32_t v, uint32_t lo, uint32_t hi) { return v < lo ? lo : v > hi ? hi : v; };
+            sv.texBudget = clampU(freeB / 4, 2u << 20, 8u << 20);
+            sound.setCacheBudget(clampU(freeB / 12, 512u << 10, 3u << 20));
+            plat::log("mem: small heap (%u KB free): texture budget %u KB, sound %u KB", unsigned(freeB / 1024),
+                      unsigned(sv.texBudget / 1024), unsigned(clampU(freeB / 12, 512u << 10, 3u << 20) / 1024));
+        }
+        if (const char* e = getenv("FTLPSP_TEXBUDGET_KB")) sv.texBudget = uint32_t(atoi(e)) << 10;
+    }
+    core::mem::addSource("tex", [](const void* c) { return static_cast<const gfx::TextureCache*>(c)->bytes(); }, &sv.cache);
+    core::mem::addSource("loadtex", [](const void* c) { return static_cast<const gfx::TextureCache*>(c)->bytes(); },
+                         &loadCache);
+    core::mem::addSource("snd", [](const void* c) { return static_cast<const audio::Audio*>(c)->cacheBytes(); }, &sound);
 
     uint64_t fpsT0 = plat::timeUs();
     uint32_t frames = 0, fps = 0;
@@ -4720,7 +4770,9 @@ int main(int, char**) {
             sv.fps = fps;
             sv.update();
             sv.draw();
+            core::mem::setScene(sv.memScene());
         }
+        core::mem::tick();
         ++frames;
         uint64_t now = plat::timeUs();
         if (now - fpsT0 >= 1000000) {
@@ -4728,13 +4780,15 @@ int main(int, char**) {
             frames = 0;
             fpsT0 = now;
             static int fpsLog = 0;
-            if (++fpsLog % 10 == 0) plat::log("perf: %u fps, free %u KB", unsigned(fps), unsigned(plat::freeMemBytes() / 1024));
+            if (++fpsLog % 10 == 0) plat::log("perf: %u fps, heap %u KB, free %u KB", unsigned(fps), unsigned(plat::heapUsedBytes() / 1024),
+                                               unsigned(plat::freeMemBytes() / 1024));
         }
     }
     // Write what is still queued (profile changes, the last checkpoint) before quitting.
     if (sv.profile.dirty) sv.saveProfile();
     sv.wantListLoad = sv.wantListSave = false;  // no new dialogs on the way out
     sv.waitSaves();
+    core::mem::report();
     gfx::freeTexture(tv.tex);
     sv.cache.clear();
     sound.shutdown();

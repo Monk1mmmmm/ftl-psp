@@ -16,8 +16,8 @@ PSP data pack (`FTLPSP.PAK`), and the game checks at start-up that you have the 
 
 ## Requirements
 
-- A PSP-2000, 3000, Go or E1000 (Street) with custom firmware such as ARK. The game needs 64 MB of RAM,
-  so the PSP-1000 is not supported.
+- A PSP with custom firmware such as ARK. Developed on an E1000 (Street). The PSP-1000 (32 MB) uses smaller
+  caches and fits in emulation (peak ~8 MB of ~18 MB heap) but is not yet tested on hardware.
 - FTL: Faster Than Light 1.6.x (Steam/GOG/Humble), installed on a PC.
 - Python 3.10 or newer on that PC, to run the converter.
 

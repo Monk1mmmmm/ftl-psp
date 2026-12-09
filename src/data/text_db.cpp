@@ -19,7 +19,7 @@ bool TextDb::load(const core::Pak& pak) {
         if (!doc.load(pak, f)) continue;
         for (const core::XmlNode* n = doc.ftl()->first("text"); n; n = n->nextNamed("text")) {
             const char* id = n->attr("name");
-            if (id) map_[id] = n->text;
+            if (id) map_[core::Str::intern(id)] = core::Str::intern(n->text);
         }
     }
     plat::log("text: %u strings", unsigned(map_.size()));
@@ -27,8 +27,14 @@ bool TextDb::load(const core::Pak& pak) {
 }
 
 const char* TextDb::get(const char* id) const {
-    auto it = map_.find(id);
-    return it == map_.end() ? id : it->second.c_str();
+    const char* k = core::Str::find(id);
+    auto it = k ? map_.find(k) : map_.end();
+    return it == map_.end() ? id : it->second;
+}
+
+bool TextDb::has(const char* id) const {
+    const char* k = core::Str::find(id);
+    return k && map_.count(k) != 0;
 }
 
 }  // namespace data

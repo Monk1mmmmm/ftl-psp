@@ -48,6 +48,7 @@ FILE* g_log = nullptr;
 uint32_t g_prevHeld = 0;
 uint32_t g_tickRes = 1000000;
 uint32_t g_heapCap = 0;  // probed newlib heap capacity in bytes
+uint32_t g_ballast = 0;  // bytes held by the FTLPSP_HEAP_LIMIT_KB ballast
 
 // PSP_HEAP_SIZE_KB(-1024) hands almost all user RAM to newlib up front, so the kernel's
 // free counter is useless for us. Probe the largest malloc once instead.
@@ -69,6 +70,27 @@ void probeHeap() {
         }
     }
     g_heapCap = uint32_t(lo + mallinfo().uordblks);
+}
+
+extern "C" int setenv(const char*, const char*, int);  // newlib; hidden by -std=c++17
+long g_frameLimit = 0, g_frames = 0;  // FTLPSP_FRAMES: quit after N frames (test runs)
+
+// Test runs: env.txt next to the EBOOT (KEY=VALUE per line, # comments) sets the same FTLPSP_*
+// variables the desktop build reads. Absent in normal installs.
+void loadEnvFile() {
+    FILE* f = fopen("env.txt", "r");
+    if (!f) return;
+    char line[256];
+    while (fgets(line, sizeof line, f)) {
+        char* e = line + strcspn(line, "\r\n");
+        *e = 0;
+        char* eq = strchr(line, '=');
+        if (line[0] == '#' || !eq) continue;
+        *eq = 0;
+        setenv(line, eq + 1, 1);
+        log("env: %s=%s", line, eq + 1);
+    }
+    fclose(f);
 }
 
 int exitCallback(int, int, void*) {
@@ -116,6 +138,8 @@ bool init() {
     if (th >= 0) sceKernelStartThread(th, 0, nullptr);
 
     g_log = fopen("log.txt", "w");
+    loadEnvFile();
+    if (const char* fl = getenv("FTLPSP_FRAMES")) g_frameLimit = atol(fl);
     g_tickRes = sceRtcGetTickResolution();
 
     sceCtrlSetSamplingCycle(0);
@@ -146,6 +170,16 @@ bool init() {
     sceGuDisplay(GU_TRUE);
 
     probeHeap();
+#if FTLPSP_HEAP_LIMIT_KB > 0
+    // RAM test build: a ballast block leaves only FTLPSP_HEAP_LIMIT_KB of heap (PSP-1000 simulation).
+    if (g_heapCap > uint32_t(FTLPSP_HEAP_LIMIT_KB) * 1024u) {
+        g_ballast = g_heapCap - uint32_t(FTLPSP_HEAP_LIMIT_KB) * 1024u;
+        g_probe = malloc(g_ballast);
+        if (g_probe) memset(g_probe, 0, 64);  // keep it
+        else g_ballast = 0;
+        log("heap limit %u KB (ballast %u KB)", unsigned(FTLPSP_HEAP_LIMIT_KB), unsigned(g_ballast / 1024));
+    }
+#endif
     log("FTLPSP init ok: heap %u KB, kernel free %u KB", unsigned(g_heapCap / 1024),
         unsigned(sceKernelTotalFreeMemSize() / 1024));
     return true;
@@ -164,7 +198,7 @@ void shutdown() {
     sceKernelExitGame();
 }
 
-bool shouldQuit() { return g_quit; }
+bool shouldQuit() { return g_quit || (g_frameLimit > 0 && g_frames >= g_frameLimit); }
 
 void pollInput(InputState& in) {
     SceCtrlData pad;
@@ -258,6 +292,7 @@ void endFrame() {
     oskPump();
     sceDisplayWaitVblankStart();
     sceGuSwapBuffers();
+    ++g_frames;
 }
 
 TexHandle createTexture(const TexDesc& d) {
@@ -630,6 +665,11 @@ const uint8_t* saveData(uint32_t* size) {
 const char* saveSlot() { return g_sslot; }
 
 bool saveDialogActive() { return g_sactive && (g_sop == SaveOp::ListLoad || g_sop == SaveOp::ListSave); }
+
+uint32_t heapUsedBytes() {
+    uint32_t used = uint32_t(mallinfo().uordblks);
+    return used > g_ballast ? used - g_ballast : 0;
+}
 
 uint32_t freeMemBytes() {
     uint32_t used = uint32_t(mallinfo().uordblks);

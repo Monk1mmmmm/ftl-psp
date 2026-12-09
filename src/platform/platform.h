@@ -126,6 +126,9 @@ bool textInputActive();
 
 // Free user memory in bytes (0 if unknown).
 uint32_t freeMemBytes();
+// Heap bytes the game has allocated now (0 if unknown). PSP: newlib, minus the FTLPSP_HEAP_LIMIT_KB
+// ballast; desktop: the allocator's count (64-bit, so larger than on the PSP).
+uint32_t heapUsedBytes();
 
 // Directory holding EBOOT/PAK/saves, with trailing slash.
 const char* dataDir();

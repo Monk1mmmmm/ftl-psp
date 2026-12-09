@@ -14,11 +14,35 @@ const Texture* TextureCache::get(const char* name) {
     return it->second.tex.valid() ? &it->second.tex : nullptr;
 }
 
+const Texture* TextureCache::acquire(const char* name) {
+    const Texture* t = get(name);
+    if (t) ++map_.find(name)->second.pins;
+    return t;
+}
+
+void TextureCache::release(const Texture* t) {
+    if (!t) return;
+    for (auto& kv : map_)
+        if (&kv.second.tex == t) {
+            if (kv.second.pins) --kv.second.pins;
+            return;
+        }
+}
+
+uint32_t TextureCache::pinnedBytes() const {
+    uint32_t n = 0;
+    for (const auto& kv : map_)
+        if (kv.second.pins) n += kv.second.tex.bytes;
+    return n;
+}
+
 void TextureCache::trim(uint32_t maxBytes) {
     while (bytes_ > maxBytes) {
         auto oldest = map_.end();
         for (auto it = map_.begin(); it != map_.end(); ++it)
-            if (it->second.tex.valid() && (oldest == map_.end() || it->second.lastUse < oldest->second.lastUse)) oldest = it;
+            if (it->second.tex.valid() && !it->second.pins &&
+                (oldest == map_.end() || it->second.lastUse < oldest->second.lastUse))
+                oldest = it;
         if (oldest == map_.end()) break;
         bytes_ -= oldest->second.tex.bytes;
         freeTexture(oldest->second.tex);

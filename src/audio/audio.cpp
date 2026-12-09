@@ -93,7 +93,6 @@ struct Ring {  // SPSC, N power of two
 };
 
 constexpr int kVoices = 24;
-constexpr uint32_t kCacheBudget = 3u << 20;  // decoded sound bytes kept in RAM (LRU beyond that)
 constexpr int kRingBlocks = 48;              // music read-ahead per layer (~4.5 s at 22 kHz)
 
 }  // namespace
@@ -529,7 +528,7 @@ void Audio::request(const std::string& file) {
 
 // Frees least recently used sounds over budget that cannot still be playing.
 void Audio::evict() {
-    while (cacheBytes_ > kCacheBudget) {
+    while (cacheBytes_ > cacheBudget_) {
         auto victim = cache_.end();
         for (auto it = cache_.begin(); it != cache_.end(); ++it) {
             const Cached& c = it->second;

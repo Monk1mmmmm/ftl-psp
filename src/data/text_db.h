@@ -3,6 +3,8 @@
 #include <string>
 #include <unordered_map>
 
+#include "core/str.h"
+
 namespace core { class Pak; }
 
 namespace data {
@@ -12,12 +14,15 @@ public:
     bool load(const core::Pak& pak);
     // Returns text for id, or the id itself if missing (visible in UI = easy to spot).
     const char* get(const char* id) const;
-    bool has(const char* id) const { return map_.count(id) != 0; }
-    void set(const std::string& id, const std::string& v) { map_[id] = v; }  // tests
+    bool has(const char* id) const;
+    void set(const std::string& id, const std::string& v) {  // tests
+        map_[core::Str::intern(id.c_str())] = core::Str::intern(v.c_str());
+    }
     size_t size() const { return map_.size(); }
 
 private:
-    std::unordered_map<std::string, std::string> map_;
+    // Interned id -> interned text (core::Str pool): no per-entry string headers, repeats stored once.
+    std::unordered_map<const char*, const char*, core::PtrHash> map_;
 };
 
 }  // namespace data

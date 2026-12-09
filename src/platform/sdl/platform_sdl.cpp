@@ -9,6 +9,21 @@
 //   FTLPSP_PICKSLOT=slot   what the save / load list "dialog" picks (or `cancel`)
 //   SDL_VIDEODRIVER=dummy  headless (software renderer, straight-alpha fallback)
 #include <SDL.h>
+#if defined(__has_feature)
+#if __has_feature(address_sanitizer)
+#define FTLPSP_HAVE_ASAN 1
+#endif
+#endif
+#if defined(__SANITIZE_ADDRESS__)
+#define FTLPSP_HAVE_ASAN 1
+#endif
+#ifndef FTLPSP_HAVE_ASAN
+#define FTLPSP_HAVE_ASAN 0
+#endif
+#if FTLPSP_HAVE_ASAN
+extern "C" size_t __sanitizer_get_current_allocated_bytes(void);
+#endif
+#include <malloc.h>
 #include <fenv.h>
 #include <sys/stat.h>
 #include <sys/types.h>
@@ -557,6 +572,16 @@ const char* textInputResult() { return ""; }
 bool textInputActive() { return false; }
 
 uint32_t freeMemBytes() { return 0; }
+
+uint32_t heapUsedBytes() {
+#if FTLPSP_HAVE_ASAN
+    return uint32_t(__sanitizer_get_current_allocated_bytes());
+#elif defined(__GLIBC__) && (__GLIBC__ > 2 || __GLIBC_MINOR__ >= 33)
+    return uint32_t(mallinfo2().uordblks);
+#else
+    return 0;
+#endif
+}
 
 const char* dataDir() {
     // FTLPSP_DATA=<dir/> overrides (default: ./out/ where the converter writes).
