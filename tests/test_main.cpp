@@ -14,10 +14,12 @@ void testCrewSlots();
 void testCombat();
 void testRun();
 void testRunFixes();
+void testShipScreen();
 void testSectorTree();
 void testMeta();
 void testOwner();
 void testProgression();
+void testScore();
 #define CHECK(cond)                                                       \
     do {                                                                  \
         if (cond) ++g_pass;                                               \
@@ -334,10 +336,12 @@ int main() {
     testCombat();
     testRun();
     testRunFixes();
+    testShipScreen();
     testSectorTree();
     testMeta();
     testOwner();
     testProgression();
+    testScore();
     testPcgReference();
     testRange();
     printf("%d passed, %d failed\n", g_pass, g_fail);

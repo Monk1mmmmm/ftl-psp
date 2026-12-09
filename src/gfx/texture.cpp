@@ -75,6 +75,52 @@ bool loadTexture(const core::Pak& pak, const char* name, Texture& out) {
     out.origH = hd.origH;
     out.bytes = e->rawSize;
     out.mem = mem;
+    out.bufW = hd.bufW;
+    out.swizzled = d.swizzled;
+    out.clutCount = hd.clutCount;
+    return true;
+}
+
+bool inkRect(const Texture& t, int u0, int v0, int u1, int v1, int& x0, int& y0, int& x1, int& y1) {
+    if (!t.mem || !t.bufW) return false;
+    const uint8_t* base = static_cast<const uint8_t*>(t.mem) + sizeof(TexHeader);
+    const uint8_t* clut = base;
+    const uint8_t* px = base + t.clutCount * 4;
+    const int bpp = t.psm == plat::PSM_8888 ? 4 : t.psm == plat::PSM_T8 ? 1 : 2;
+    const int rowBytes = t.bufW * bpp;
+    auto at = [&](int x, int y) -> const uint8_t* {
+        const int bx = x * bpp;
+        if (!t.swizzled) return px + y * rowBytes + bx;
+        // PSP swizzle: 16-byte x 8-row blocks, row-major.
+        return px + ((y >> 3) * (rowBytes >> 4) + (bx >> 4)) * 128 + (y & 7) * 16 + (bx & 15);
+    };
+    auto alpha = [&](int x, int y) -> int {
+        const uint8_t* p = at(x, y);
+        switch (t.psm) {
+            case plat::PSM_8888: return p[3];
+            case plat::PSM_4444: return (p[1] >> 4) * 17;
+            case plat::PSM_5551: return (p[1] & 0x80) ? 255 : 0;
+            case plat::PSM_T8: return p[0] < t.clutCount ? clut[p[0] * 4 + 3] : 0;
+            default: return 255;
+        }
+    };
+    if (u0 < 0) u0 = 0;
+    if (v0 < 0) v0 = 0;
+    if (u1 > t.w) u1 = t.w;
+    if (v1 > t.h) v1 = t.h;
+    x0 = y0 = 1 << 20;
+    x1 = y1 = -1;
+    for (int y = v0; y < v1; ++y)
+        for (int x = u0; x < u1; ++x)
+            if (alpha(x, y) >= 16) {
+                if (x < x0) x0 = x;
+                if (x > x1) x1 = x;
+                if (y < y0) y0 = y;
+                if (y > y1) y1 = y;
+            }
+    if (x1 < 0) return false;
+    ++x1;
+    ++y1;
     return true;
 }
 

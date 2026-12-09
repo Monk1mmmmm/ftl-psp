@@ -1288,7 +1288,10 @@ void Ship::tickFights(float dt) {
         else if (fabsf(dy) > 0.01f) c.facing = dy > 0 ? Facing::Down : Facing::Up;
         const bool wasUp = t.hp > 0;
         t.hp -= kCrewDps * c.traits.fightMul * c.combatSkillMul() * dt;
-        if (wasUp && t.hp <= 0 && !t.traits.drone) c.addXp(SK_COMBAT);  // wiki: the killing blow
+        if (wasUp && t.hp <= 0 && !t.traits.drone) {
+            c.addXp(SK_COMBAT);  // wiki: the killing blow
+            if (c.trueOwner() == 0) ++c.kills;  // score screen crew record
+        }
     }
 }
 
@@ -1328,6 +1331,7 @@ void Ship::tickIntruders(float dt) {
             }
             continue;
         }
+        if (holdIntruders_ && !c.traits.drone && !c.mind) continue;  // player's boarders: orders only
         // Walk to the nearest room with an intact system (by room-center distance).
         float cx = c.x, cy = c.y, best = 1e9f;
         int bestRoom = -1;
@@ -1895,6 +1899,7 @@ void Ship::tickJobs(float dt) {
                 sys->repairProgress = 0;
                 --sys->damage;
                 c.addXp(SK_REPAIR);  // wiki: the crewman who finishes a system level
+                if (c.trueOwner() == 0) ++c.repairs;  // score screen crew record
             }
         }
     }
@@ -1965,7 +1970,8 @@ bool Ship::addWeapon(const data::WeaponBlueprint* w) {
 }
 
 bool Ship::addDrone(const data::DroneBlueprint* d) {
-    if (!d || int(drones_.size()) >= droneSlots_) return false;
+    // No Drone Control: no drone slots in use (the caller stows the drone in the cargo).
+    if (!d || !system(data::SYS_DRONES) || int(drones_.size()) >= droneSlots_) return false;
     DroneState ds;
     ds.bp = d;
     drones_.push_back(ds);
@@ -2309,7 +2315,8 @@ void Ship::saveState(core::SaveWriter& w) const {
         if (!c.alive || c.traits.drone) continue;  // boarding drones are re-launched, bodies dropped
         w.key("crew").s(c.race).i(c.trueOwner()).f(c.hp).i(c.destX).i(c.destY).i(c.stationRoom).i(c.uid).s(c.name)
             .i(c.female ? 1 : 0).i(c.stationX).i(c.stationY)
-            .i(c.skillXp[0]).i(c.skillXp[1]).i(c.skillXp[2]).i(c.skillXp[3]).i(c.skillXp[4]).i(c.skillXp[5]);
+            .i(c.skillXp[0]).i(c.skillXp[1]).i(c.skillXp[2]).i(c.skillXp[3]).i(c.skillXp[4]).i(c.skillXp[5])
+            .i(c.repairs).i(c.kills).i(c.evasions).i(c.jumps).i(c.masteries);
     }
     for (int y = 0; y < gh_; ++y)
         for (int x = 0; x < gw_; ++x) {
@@ -2319,7 +2326,9 @@ void Ship::saveState(core::SaveWriter& w) const {
     for (size_t i = 0; i < rooms_.size(); ++i)
         if (rooms_[i].oxygen < 100) w.key("o2").i(layout_.rooms[i].id).f(rooms_[i].oxygen);
     // Clone bay queue (saves are taken at jumps, where onJump() then finishes it).
-    for (const Crew& c : clones_) w.key("clone").s(c.race).s(c.name).i(c.female ? 1 : 0).i(c.stationX).i(c.stationY);
+    for (const Crew& c : clones_)
+        w.key("clone").s(c.race).s(c.name).i(c.female ? 1 : 0).i(c.stationX).i(c.stationY)
+            .i(c.repairs).i(c.kills).i(c.evasions).i(c.jumps).i(c.masteries);
     w.key("ship_end");
 }
 
@@ -2400,6 +2409,13 @@ bool Ship::loadState(core::SaveReader& r, const data::Blueprints& bps) {
             c.female = r.i(2) != 0;
             c.stationX = int(r.i(3));
             c.stationY = int(r.i(4));
+            if (r.count() > 9) {  // crew record counters
+                c.repairs = int(r.i(5));
+                c.kills = int(r.i(6));
+                c.evasions = int(r.i(7));
+                c.jumps = int(r.i(8));
+                c.masteries = int(r.i(9));
+            }
             c.alive = false;
             c.hp = 0;
             c.cloneSeen = true;
@@ -2421,6 +2437,13 @@ bool Ship::loadState(core::SaveReader& r, const data::Blueprints& bps) {
             }
             if (r.count() > 16)  // skill XP (saves before crew skills have none)
                 for (int k = 0; k < SK_COUNT; ++k) c.skillXp[k] = int(r.i(11 + k));
+            if (r.count() > 21) {  // crew record counters (older saves: 0)
+                c.repairs = int(r.i(17));
+                c.kills = int(r.i(18));
+                c.evasions = int(r.i(19));
+                c.jumps = int(r.i(20));
+                c.masteries = int(r.i(21));
+            }
             int room = roomAt(tx, ty);
             if (room >= 0 && !tileReserved(tx, ty, -1, c.owner)) {
                 c.tileX = c.destX = tx;

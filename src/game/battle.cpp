@@ -36,7 +36,7 @@ bool ionOnly(const data::WeaponBlueprint& w) { return w.ion > 0 && w.damage <= 0
 
 bool interceptable(const Projectile& p, const std::string& target) {
     if (p.kind == ProjKind::HackDrone || p.kind == ProjKind::BoarderDrone) return true;
-    if (p.kind != ProjKind::Shot || !p.bp) return false;
+    if (p.kind != ProjKind::Shot || !p.bp || p.bypass) return false;  // ASB shots can't be shot down
     if (target == "DRONES") return false;
     if (p.bp->kind == data::WeaponType::Bomb) return false;
     if (p.bp->kind == data::WeaponType::Missile || p.bp->droneTargetable) return true;
@@ -312,7 +312,7 @@ void Battle::setApproach(Projectile& p) {
 }
 
 bool Battle::shieldStops(const Projectile& p) const {
-    if (p.kind != ProjKind::Shot || !p.bp || p.targetRoom < 0) return false;
+    if (p.kind != ProjKind::Shot || !p.bp || p.targetRoom < 0 || p.bypass) return false;
     const Ship* target = side(1 - p.fromSide);
     if (target->superShield() > 0) return true;
     return target->shieldLayers() > 0 && !pierces(*p.bp, target->shieldLayers());
@@ -435,12 +435,15 @@ void Battle::resolve(Projectile& p) {
             target->awardManner(data::SYS_PILOT, SK_PILOT);
             target->awardManner(data::SYS_ENGINES, SK_ENGINES);
         }
+        // Score screen "Piloted Evasions": the pilot at the console when a shot is dodged (UNVERIFIED).
+        if (Crew* pc = target->mannerMut(data::SYS_PILOT))
+            if (pc->trueOwner() == 0 && !pc->traits.drone) ++pc->evasions;
         p.hit = false;
         p.missOffset = 120.0f;
         pushEvent(Event::Miss, ts, p.targetRoom, p.tx, p.ty, &w);
         return;
     }
-    if (target->superShield() > 0 && !p.superPassed && !(bomb && side(p.fromSide)->hasAugment("ZOLTAN_BYPASS"))) {
+    if (target->superShield() > 0 && !p.superPassed && !p.bypass && !(bomb && side(p.fromSide)->hasAugment("ZOLTAN_BYPASS"))) {
         const bool resisted = ionOnly(w) && target->superShieldResistsIon();
         // Game bug (wiki "Zoltan Shield"): a resisted ion shot with no regular shield bubble up
         // goes through the super shield and hits the room.
@@ -459,7 +462,7 @@ void Battle::resolve(Projectile& p) {
             return;
         }
     }
-    if (target->shieldLayers() > 0 && !pierces(w, target->shieldLayers())) {
+    if (target->shieldLayers() > 0 && !p.bypass && !pierces(w, target->shieldLayers())) {
         target->popShield();
         if (w.ion <= 0) target->awardManner(data::SYS_SHIELDS, SK_SHIELDS);  // wiki: +1 per shot the shield takes (ion: none)
         if (w.ion > 0)
@@ -1141,6 +1144,33 @@ void Battle::setEnvironment(const std::string& env, const std::string& target) {
     env_ = env;
     envTarget_ = target;
     envTimer_ = 6.0f;
+    asbLocked_ = asbFakeDone_ = false;
+    if (env == "PDS") {
+        // The shot is the game's own PDS_SHOT (3 damage, breach 100 %, art `pds`); the fallback keeps
+        // hazard-only tests without blueprints working. Its art doubles as the fake pieces.
+        const data::WeaponBlueprint* bp = bps_ ? bps_->weapon("PDS_SHOT") : nullptr;
+        if (bp) {
+            asbBp_ = *bp;
+        } else {
+            asbBp_ = data::WeaponBlueprint();
+            asbBp_.name = "PDS_SHOT";
+            asbBp_.kind = data::WeaponType::Laser;
+            asbBp_.damage = 3;
+            asbBp_.breachChance = 10;
+            asbBp_.image = "pds";
+            asbBp_.launchSounds = {"heavyLaser1", "heavyLaser2", "heavyLaser3"};
+            asbBp_.hitShipSounds = {"hitHull1"};
+            asbBp_.hitShieldSounds = {"hitShield1", "hitShield2", "hitShield3"};
+            asbBp_.missSounds = {"miss"};
+        }
+        asbBp_.sp = 99;
+        asbBp_.fireChance = 0;
+        asbBp_.breachChance = 10;
+        asbBp_.fakeImage = asbBp_.image;
+        asbRng_ = core::Rng(uint64_t(rng_.below(1u << 30)) + 1, 79);
+        asbTimer_ = 15.0f + float(rng_.below(51)) / 10.0f;  // warning 15-20 s after the battle starts (wiki "Anti-Ship Battery")
+        asbAmbient_ = 1.0f + float(asbRng_.below(30)) / 10.0f;
+    }
     bool storm = env == "storm";
     if (player_) player_->setIonStorm(storm);
     if (enemy_) enemy_->setIonStorm(storm);
@@ -1148,8 +1178,10 @@ void Battle::setEnvironment(const std::string& env, const std::string& target) {
 
 // Hazard without a fight (wiki "Environmental Hazards": the hazard stays while you stay at the beacon,
 // enemy or not). Only the player's ship exists; rocks / ASB shots fly at it.
-void Battle::startHazard(Ship* player, uint64_t seed, const std::string& env, const std::string& target) {
+void Battle::startHazard(Ship* player, uint64_t seed, const std::string& env, const std::string& target,
+                         const data::Blueprints* bps) {
     stop();
+    if (bps) bps_ = bps;
     player_ = player;
     enemy_ = nullptr;
     rng_ = core::Rng(seed, 78);
@@ -1165,6 +1197,10 @@ void Battle::tickHazard(float dt) {
 
 void Battle::tickEnvironment(float dt) {
     if (env_.empty() || env_ == "nebula" || env_ == "storm") return;
+    if (env_ == "PDS") {
+        tickAsb(dt);
+        return;
+    }
     envTimer_ -= dt;
     if (envTimer_ > 0) return;
     if (env_ == "asteroid") {
@@ -1224,34 +1260,75 @@ void Battle::tickEnvironment(float dt) {
         pushEvent(Event::Pulsar, -1, -1, 0, 0, nullptr);
         plat::log("battle: pulsar pulse");
         envTimer_ = 18.0f + float(rng_.below(40)) / 10.0f;
-    } else if (env_ == "PDS") {
-        // Anti-ship battery fires a heavy shot at its target side.
-        static data::WeaponBlueprint asb = [] {
-            data::WeaponBlueprint w;
-            w.name = "ASB";
-            w.kind = data::WeaponType::Laser;
-            w.damage = 2;
-            w.fireChance = 2;
-            w.breachChance = 2;
-            w.image = "laser_heavy1";
-            w.launchSounds = {"heavyLaser1", "heavyLaser2", "heavyLaser3"};
-            w.hitShipSounds = {"hitHull1", "hitHull2", "hitHull3"};
-            w.hitShieldSounds = {"hitShield1", "hitShield2", "hitShield3"};
-            w.missSounds = {"miss"};
-            return w;
-        }();
-        int tgt = envTarget_ == "enemy" ? 1 : envTarget_ == "all" ? int(rng_.below(2)) : 0;
-        if (solo_) tgt = 0;  // no enemy to hit: the battery shoots you
-        spawnShot(1 - tgt, &asb, side(tgt)->randomSystemRoom(), -1, -1, -1);
-        pushEvent(Event::Hazard, tgt, -1, 0, 0, &asb);
-        if (!proj_.empty()) {
-            proj_.back().outTime = 0;
-            proj_.back().inTime = 1.0f;
-        }
-        envTimer_ = 9.0f + float(rng_.below(30)) / 10.0f;
     } else {
         envTimer_ = 1e9f;
     }
+}
+
+// Anti-ship battery (wiki "Anti-Ship Battery", docs/mechanics/asb.md). Cycle: idle 15-20 s, lock-on
+// warning, real shot 5-10 s later, repeat. The real shot is 3 damage, always breaches, ignores every
+// shield (Zoltan included) and can be evaded but not shot down. Cosmetic shots (the same art, same
+// path) fly at the target all the time; one always leaves shortly before the real one.
+void Battle::spawnAsb(int target, bool fake) {
+    Ship* t = side(target);
+    if (!t || t->destroyed()) return;
+    const int rc = t->layout().roomCount;
+    if (rc <= 0) return;
+    constexpr float kFlight = 1.0f;
+    if (fake) {
+        Projectile p;
+        p.bp = &asbBp_;
+        p.fromSide = 1 - target;
+        p.targetRoom = t->layout().rooms[asbRng_.below(uint32_t(rc))].id;
+        if (!t->roomCenterPx(p.targetRoom, p.tx, p.ty)) return;
+        p.outTime = 0;
+        p.inTime = kFlight;
+        p.fake = true;
+        p.bypass = true;
+        setApproach(p);
+        fake_.push_back(p);
+    } else {
+        spawnShot(1 - target, &asbBp_, t->randomRoom(), -1, -1, -1);
+        if (proj_.empty()) return;
+        proj_.back().outTime = 0;
+        proj_.back().inTime = kFlight;
+        proj_.back().bypass = true;
+    }
+    pushEvent(Event::Hazard, target, -1, 0, 0, &asbBp_);
+}
+
+void Battle::tickAsb(float dt) {
+    // Who gets shot: the player alone (also when nothing else exists), the enemy, or either.
+    auto pick = [&]() { return solo_ || !enemy_ ? 0 : envTarget_ == "enemy" ? 1 : envTarget_ == "all" ? int(rng_.below(2)) : 0; };
+    if (!asbLocked_) {
+        asbAmbient_ -= dt;
+        if (asbAmbient_ <= 0) {
+            asbAmbient_ = 1.5f + float(asbRng_.below(35)) / 10.0f;
+            spawnAsb(envTarget_ == "all" && enemy_ && !solo_ ? int(asbRng_.below(2)) : pick(), true);
+        }
+        asbTimer_ -= dt;
+        if (asbTimer_ > 0) return;
+        asbLocked_ = true;
+        asbTarget_ = pick();
+        asbTimer_ = 5.0f + float(rng_.below(51)) / 10.0f;
+        // The fake that precedes the real shot leaves 0.1-3 s before it (never before the lock-on).
+        float gap = 0.1f + float(rng_.below(30)) / 10.0f;
+        if (gap > asbTimer_) gap = asbTimer_;
+        asbFakeAt_ = asbTimer_ - gap;
+        asbFakeDone_ = false;
+        pushEvent(Event::AsbLock, asbTarget_, -1, 0, 0, nullptr);
+        plat::log("battle: ASB locked on side %d, fires in %.1f s", asbTarget_, double(asbTimer_));
+        return;
+    }
+    asbTimer_ -= dt;
+    if (!asbFakeDone_ && asbTimer_ <= asbFakeAt_) {
+        asbFakeDone_ = true;
+        spawnAsb(asbTarget_, true);
+    }
+    if (asbTimer_ > 0) return;
+    spawnAsb(asbTarget_, false);
+    asbLocked_ = false;
+    asbTimer_ = 15.0f + float(rng_.below(51)) / 10.0f;
 }
 
 // ---------------------------------------------------------------------------
@@ -1573,7 +1650,7 @@ void Battle::tickProjectiles(float dt) {
         Projectile& p = fake_[i];
         p.t += dt;
         const Ship* tg = side(1 - p.fromSide);
-        const bool shielded = tg->superShield() > 0 || tg->shieldLayers() > 0;
+        const bool shielded = !p.bypass && (tg->superShield() > 0 || tg->shieldLayers() > 0);
         float end = p.outTime + p.inTime;
         if (shielded && p.shieldF < 1.0f) end = p.outTime + p.inTime * p.shieldF;
         else if (p.targetRoom < 0) end += 0.5f;
@@ -1586,6 +1663,9 @@ void Battle::tick(float dt) {
     if (!active_ || result_ != Result::None) return;
     player_->setChargePaused(enemy_->cloaked());
     enemy_->setChargePaused(player_->cloaked());
+    // Boarders of a side a person plays wait for orders (docs/mechanics/crew.md "Boarders").
+    enemy_->setHoldIntruders(!ai_[0]);
+    player_->setHoldIntruders(!ai_[1]);
     for (int s = 0; s < 2; ++s)
         if (ai_[s]) {
             aiCloak(s);

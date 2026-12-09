@@ -55,7 +55,8 @@ UI_DIRS = [
     # (slightly larger than world-proportional; legibility over exact scale).
     "img/people/*", "img/effects/*", "img/weapons/*",
 ]
-SCALE_OVERRIDES: list[tuple[str, float]] = [(p, UI_SCALE) for p in UI_DIRS]
+# Loading screen: full resolution (small art, drawn 1:1 at its original size: crisp).
+SCALE_OVERRIDES: list[tuple[str, float]] = [("img/main_menus/Loading_*", 1.0)] + [(p, UI_SCALE) for p in UI_DIRS]
 
 _worker_dat: FtlDat | None = None
 
@@ -97,13 +98,23 @@ def _init_worker(dat_path: str) -> None:
     _worker_dat = FtlDat(dat_path)
 
 
+# Full-resolution copies of the crew sheets for the menus (crew cards, store, hangar), which draw
+# crew at 1x original size: the 0.5 world copy (img/people/) blown up 2x looks blocky.
+UI_FULL_PREFIX = "img/people_ui/"
+
+
+def _ui_full_source(name: str) -> str | None:
+    """img/people_ui/x_base.png -> img/people/x_base.png (the art it is converted from)."""
+    return "img/people/" + name[len(UI_FULL_PREFIX):] if name.startswith(UI_FULL_PREFIX) else None
+
+
 def _convert_image(job: tuple[str, float, tuple[int, int] | None, str | None]):
     name, scale, grid, preview_dir = job
     try:
         if name in _SYNTHETIC:  # our own art made from the game's (tools/menu_art.py)
             im = menu_art.compose(_worker_dat, name)
         else:
-            im = img.load_rgba(_worker_dat.read(name))
+            im = img.load_rgba(_worker_dat.read(_ui_full_source(name) or name))
         ow, oh = im.size
         if (ow, oh) == (1280, 720) and grid is None and scale == BASE_SCALE:
             # Full-screen art: fill the PSP screen exactly (480x272, y scale 0.3778).
@@ -182,6 +193,8 @@ def main(argv: list[str]) -> int:
         n = e.name
         if n.startswith("img/") and n.endswith(".png"):
             img_jobs.append((n, _scale_for(n), grids.get(n), a.preview))
+            if n.startswith("img/people/") and n.endswith("_base.png"):  # crew sheets: + full-res menu copy
+                img_jobs.append((UI_FULL_PREFIX + n[len("img/people/"):], 1.0, grids.get(n), a.preview))
         elif n.startswith("data/") and (n.endswith(".xml") or n.endswith(".txt")):
             w.add(n, pak.TYPE_DATA, dat.read(e), compress=True)
         elif n.startswith("fonts/") and n.endswith(".font"):

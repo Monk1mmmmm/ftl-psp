@@ -29,7 +29,7 @@ crystal 125 hp, move ×0.8, suffocation damage ×0.5 (verified: wiki "Crystal");
 | sun | every 25–31 s fires break out on both ships: 1–2 fires with a shield up (regular layer or Zoltan, no extra for both), 3–6 without (wiki "Environmental Hazards", "Zoltan Shield"; count not UNVERIFIED). The wiki's flare hull / system damage is not modelled |
 | pulsar | every 18–22 s (both ships): a Zoltan shield with ≥ 1 point takes the whole pulse, −3 or −4 points (Reverse Ion Field may resist), except on ships without a Shields system (game bug) (wiki "Zoltan Shield"); else one shield layer popped + shield ion, else 2 ion on a random system |
 | storm | ion storm: reactor output halved for both ships during the fight |
-| PDS | anti-ship battery: every 9–12 s a 2-damage shot (fire/breach 20 %) at `target` (default player) |
+| PDS | anti-ship battery: lock-on warning every 15–20 s, 3-damage shield-piercing breaching shot 5–10 s later, at `target` (default player), plus cosmetic shots: docs/mechanics/asb.md |
 | nebula | no periodic effect; sensors blind (docs/mechanics/sensors.md), jumping into one slows the Rebel fleet (docs/mechanics/events.md) |
 
 Rendering: rooms tint red as O2 drops; fire `fire_large` (full strength until out, docs/mechanics/fire.md) and breach `breach` anims per tile; crew health bar above

@@ -41,7 +41,14 @@ set(GAME_SRC
   src/ui/settings.cpp
   src/ui/power_hud.cpp
   src/ui/run_ui.cpp
+  src/ui/store_ui.cpp
+  src/ui/ship_screen.cpp
+  src/ui/credits.cpp
   src/ui/item_info.cpp
+  src/ui/skin.cpp
+  src/ui/gameover_ui.cpp
+  src/ui/score_ui.cpp
+  src/ui/hangar.cpp
   src/gfx/button_icons.cpp
   src/audio/audio.cpp
 )
@@ -88,7 +95,7 @@ else()
 
   enable_testing()
   add_executable(unit_tests tests/test_main.cpp tests/test_sim.cpp tests/test_crew.cpp src/core/xml.cpp src/core/pak.cpp src/core/sha256.cpp src/core/owner.cpp tests/test_owner.cpp
-    tests/test_combat.cpp tests/test_run.cpp tests/test_run_fixes.cpp tests/test_progression.cpp tests/test_sector_tree.cpp src/game/ship_state.cpp src/game/battle.cpp src/game/enemy_gen.cpp
+    tests/test_combat.cpp tests/test_run.cpp tests/test_run_fixes.cpp tests/test_ship_screen.cpp tests/test_progression.cpp tests/test_score.cpp tests/test_sector_tree.cpp src/game/ship_state.cpp src/game/battle.cpp src/game/enemy_gen.cpp
     src/game/run.cpp src/game/sector_tree.cpp src/data/events.cpp src/data/text_db.cpp src/data/names.cpp
     src/data/ship_layout.cpp src/data/blueprints.cpp tests/test_platform_stub.cpp
     tests/test_meta.cpp src/game/profile.cpp src/game/achievements.cpp src/data/achievements.cpp

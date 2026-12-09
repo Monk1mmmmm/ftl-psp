@@ -29,7 +29,9 @@ void weaponIcon(const ItemInfoSources& s, const data::WeaponBlueprint& w, ItemCa
     const data::AnimSheet* sh = wa ? s.anims->sheet(wa->sheet.c_str()) : nullptr;
     if (!sh || sh->fw <= 0 || sh->fh <= 0) return;
     c.icon = sh->path;
-    c.srcX = wa->x * sh->fw;
+    // Store / ship screen show the charged frame (lights on), as the original does.
+    const int frames = sh->w / sh->fw, f = wa->x + wa->chargedFrame;
+    c.srcX = (f < frames ? f : wa->x) * sh->fw;
     c.srcY = wa->y * sh->fh;
     c.srcW = sh->fw;
     c.srcH = sh->fh;
@@ -154,6 +156,11 @@ ItemCard droneCard(const ItemInfoSources& s, const data::DroneBlueprint& d) {
         c.icon = "img/ship/drones/" + d.droneImage + "_base.png";
         c.srcW = c.srcH = 0;  // whole image
     }
+    // Boarding drones have no droneImage: show what lands aboard (the ion intruder has its own crew
+    // art; the plain boarding drone fights like an anti-personnel drone).
+    if (d.kind == data::DroneType::Boarder) c.crewRace = d.name == "BOARDER_ION" ? "boarder_ion" : "battle";
+    if (d.kind == data::DroneType::Repair) c.crewRace = "repair";
+    else if (d.kind == data::DroneType::Battle) c.crewRace = "battle";
     return c;
 }
 

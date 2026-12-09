@@ -8,12 +8,13 @@ Implementation: `src/ui/hybrid_input.cpp` → `ui::Cmd` commands (game logic nev
 |---|---|
 | Nub | Free cursor |
 | D-pad | Jump cursor to the next target of the current D-pad mode (Rooms / Doors / Crew) in that direction |
-| L (tap alone) | Cycle D-pad mode: Rooms → Doors (→ Systems when Menu → Select power bars is On; Off by default). The cursor jumps to the nearest target of the new kind on your own ship (also from the enemy panel). While aiming, it goes to your own rooms instead and the mode does not change (see below). Current mode is always shown in a badge top-right; on change a toast appears and every target of the new kind flashes for ~1 s |
+| L (tap alone) | Toggle D-pad mode: Rooms ↔ Doors. The cursor jumps to the nearest target of the new kind on your own ship (also from the enemy panel). While aiming, it goes to your own rooms instead and the mode does not change (see below). Current mode is always shown in a badge top-right; on change a toast appears and every target of the new kind flashes for ~1 s |
 | ✕ | On a room: move selected crew there, or (nothing selected) select crew in that room, repeated ✕ cycles. On crew: select. On door: open/close. On the FTL / JUMP button (bottom, between the power bars and the weapons): star map / jump, same as L + R + ✕. Nothing hovered: deselect |
 | ○ | Cancel / deselect |
+| R (tap alone) | With our crew aboard the enemy (not drones, not mind controlled): select them all and put the cursor and D-pad on enemy rooms. ✕ on an enemy room moves the selected boarders there, or (none selected) selects ours in that room (repeated ✕ cycles); ○ deselects; L brings the D-pad back to your ship. ✕ on an enemy room with the nub (no aim) does the same |
 | △ / □ | Power + / − on the hovered room's system (its power-bar column is highlighted) |
 | Start | Pause |
-| Select (tap) | Menu (resume, controls page, settings) |
+| Select (tap) | Pause menu (CONTINUE, STORE, MAIN MENU, HANGAR, RESTART, OPTIONS, CONTROLS, SAVE GAME, DEVELOPER); → on it moves into the current ship's achievements (tooltip), ← back |
 
 ## L = own ship, R = enemy ship
 Releasing L, after a tap or any combo that did not include R, leaves the cursor on your own ship.
@@ -50,7 +51,7 @@ Holding R shows a drone panel above the weapon slots (key, short name, power pip
 | ✕ | FTL jump / star map |
 | □ / ○ | Open all doors / close all doors |
 | △ (tap) | Return crew to their saved stations (default: starting positions) |
-| △ (hold ~0.75 s) | Save where the crew stand now as their stations (also Menu ▸ Save crew stations) |
+| △ (hold ~0.75 s) | Save where the crew stand now as their stations (hold only) |
 | ↑ | Cloak (when charged) |
 | ↓ | Teleporter: crew in the teleporter room → aim, ✕ on enemy room sends them; nobody in the room → recall boarders |
 | ← | Hacking: no drone yet → aim, ✕ on an enemy system room launches it; drone attached → hack pulse |
@@ -78,17 +79,46 @@ Start + Select = quit (dev builds).
 | Star map (L+R+✕) | D-pad picks a connected beacon (with Adv. FTL Navigation also visited ones), ✕ jump (1 fuel), △ next sector at the exit, □ distress call when out of fuel (Last Stand with fuel: □ wait a turn), ○ close, R shows the sector map (○ / R closes it). At a store beacon □ opens the store, and on a non-exit one △ = distress call (0 fuel) or wait. In a fight it opens only when the FTL drive is charged: ✕ escapes |
 | Store | ↑↓ choose, ✕ buy (or sell from the bottom of the list), ○ leave. While you stay at the beacon, reopen it from the menu (Select ▸ Store) or the star map (□) The same item card shows the selected stock or owned item |
 | Sector select (sector map) | D-pad choose (choices numbered top to bottom), ✕ jump |
-| Ship screen (R+Start) | ↑↓ choose, ✕ upgrade / move weapon or drone to cargo / equip cargo / rename crew, ○ close. A card on the right shows the selected item: icon, the game's description, stats computed from its data (weapons: damage, shots, charge, power, ion / fire / breach / stun, shield piercing, missiles, cost; drones: type, power, cost; systems: level now / next and upgrade cost; augments, crew) |
+| Ship screen (R+Start) | Three tabs like the original; **L / R** switch tabs, **D-pad** moves the yellow selection spatially, ○ closes. See "Ship screen" below |
 | Game over | ✕ new run |
-Menu ▸ Achievements shows the selected achievement's icon on the right (greyed while not earned).
 
-The game is paused while any of these is open. Menu ▸ New run restarts with the current ship (Select+L/R changes ship).
+The game is paused while any of these is open. Menu ▸ RESTART restarts with the current ship; HANGAR chooses another.
+
+## Hangar (main menu NEW GAME, pause menu HANGAR, game over HANGAR)
+`src/ui/hangar.cpp`. The original's customize screen at 480x272: ship with rooms and crew in the middle, SHIP / LAYOUT /
+achievements on the left, difficulty / START / Advanced Edition (always ENABLED) / ship description on the right,
+systems under the ship, CREW / WEAPONS / DRONES / AUGMENTATIONS at the bottom. Every new run starts here
+(RESTART keeps the current ship and skips it).
+
+| Button | Action |
+|---|---|
+| D-pad | Move the yellow selection (spatially). Achievements, trophy, locked layouts, weapons, drones, augments and crew show a tooltip |
+| ✕ | Press the selected button: RENAME (ship name), ◀ / ▶ (previous / next ship), LIST, RANDOM SHIP, A / B / C layout, HIDE / SHOW ROOMS, EASY / NORMAL / HARD, START; on a crew card: rename that crewman (CUSTOMIZE) |
+| L / R | Previous / next ship |
+| △ | CHOOSE YOUR SHIP grid: D-pad ship, L / R TYPE A / B / C, ✕ choose, ○ close |
+| □ | Hide / show rooms |
+| Start | Start the run (refused for a locked ship: the unlock hint is shown over it) |
+| ○ | Back (main menu / pause menu) |
+
+Rename: PSP system keyboard; desktop: built-in keyboard (D-pad key, ✕ type, □ delete, Start done, ○ cancel). The ship
+name is saved with the run and goes on the score lists; the crew names shown become the run's crew names.
+
+## Ship screen (R + Start)
+`src/ui/ship_screen.cpp`. Window = the original's upgrade / crew / equipment art (0.5, 1:1); info card on the right;
+button hints (or the last message) bottom-right. The game is paused.
+
+| Tab | Controls |
+|---|---|
+| UPGRADES | ✕ on a system / subsystem / the reactor: buy one level (**pending**: yellow pips, scrap total shown next to the ship name; scrap is only spent on ACCEPT). □ takes back one pending level of that column. UNDO button (✕): drop all pending levels. ACCEPT button (✕): buy them. **○ closes and accepts** (nothing is lost by closing). Locked during a fight (message). The card shows the system's description and a level table (cost of each level, the game's level text; level 1 at the bottom, green = have, yellow = pending) |
+| CREW | ✕ rename (PSP system keyboard; desktop: built-in keyboard), □ dismiss (confirm: ✕ dismiss, ○ keep). Not the last crew member, not during a fight. The card shows race, abilities, health and the six skills (icon, effect at the current level, XP bar: green to level 1, yellow to mastery) |
+| EQUIPMENT | ✕ on a weapon / drone / cargo item picks it up (yellow frame); move with the D-pad, ✕ on another slot drops it there: same row = swap (reorder; R + face buttons follow the new order), slot ↔ cargo = swap / equip / unequip. Weapons only in weapon slots, drones only in drone slots (cargo holds both). ○ / L / R put it back. Augmentations: info only (sell them at a store). The card shows the item's stats and the game's tip text |
 
 ## Help
 - Context hint bar at the bottom shows the actions available right now with button icons; holding a modifier
   shows that layer. Toggle in Menu → Hint bar.
-- Menu → Controls lists every mapping with icons.
-- Menu → Select power bars (default Off): power-bar columns become targets (cursor + D-pad Systems mode).
+- Menu → CONTROLS lists every mapping with icons.
+- Menu → OPTIONS: CONTROLS panel (cursor speed, select power bars, button layout), INTERFACE (hint bar, debug
+  info), AUDIO sliders (←→ change), CLOSE. ↑↓ choose, ←→ change, ✕ select / step, ○ back.
 - Menu → Cursor speed: slow / normal / fast (1.5 / 2.5 / 4 px per frame at full tilt). Saved to `settings.ini`.
 - Button icons are original pixel art generated in code (`src/gfx/button_icons.cpp`).
 

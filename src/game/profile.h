@@ -27,6 +27,21 @@ struct ShipFamily {
     int winUnlocks;     // family index a flagship win unlocks, -1 none
 };
 
+// One finished run on the score lists (top scores / ship best).
+struct ScoreEntry {
+    std::string bp;        // player ship blueprint (layout included)
+    std::string shipName;  // ship name shown on the list
+    int score = 0, sector = 1, difficulty = 1;  // Run::kEasy..kHard
+    bool victory = false;
+};
+
+// Session / crew record holder.
+struct CrewRecord {
+    std::string name, race;
+    bool female = false;
+    int value = 0;
+};
+
 class Profile {
 public:
     static int familyCount();
@@ -43,6 +58,7 @@ public:
     void setAchievements(const data::AchievementDb* db) { db_ = db; }
     bool unlocked(const std::string& bp) const;
     bool hasAchievement(const std::string& id) const { return ach_.count(id) != 0; }
+    bool won(const std::string& bp) const { return wins_.count(bp) != 0; }  // flagship beaten with this layout
     int achievementCount() const { return int(ach_.size()); }
 
     // Progress events (each may queue notes and set dirty).
@@ -53,6 +69,23 @@ public:
     void addScrap(int n);
     void shipDefeated();
     void unlockAll();  // developer menu
+
+    // ---- Score screen records (docs/mechanics/score.md) ----
+    static constexpr int kTopScores = 5, kShipBest = 4;
+    enum SessionRec { RecShips, RecBeacons, RecScrap, RecCrew, kSessionRecs };
+    enum CrewRec { CrewRepairs, CrewKills, CrewEvasions, CrewJumps, CrewMasteries, kCrewRecs };  // = game::CrewBest::Kind
+    // Adds a finished run: top scores, the ship's best list, session records (values[kSessionRecs]).
+    // Returns its place on the top list (0 = new high score), -1 = not on it. lastTop / lastShip = the
+    // entry's index on the lists (the score screen marks it "New!"), -1 = none.
+    int recordRun(const ScoreEntry& e, const int* sessionValues);
+    void recordCrew(int kind, const CrewRecord& c);  // kept if better than the current record
+    const std::vector<ScoreEntry>& topScores() const { return top_; }
+    std::vector<ScoreEntry> shipBest(const std::string& bp) const;  // best first, at most kShipBest
+    int sessionRecord(int k) const { return k >= 0 && k < kSessionRecs ? rec_[k] : 0; }
+    const CrewRecord& crewRecord(int k) const { return crew_[k >= 0 && k < kCrewRecs ? k : 0]; }
+    int lastTop = -1;                // this session's newest entry on topScores() (not saved)
+    std::string lastShipBp;          // ... and its ship best list
+    int lastShipScore = -1;
 
     long long scrapTotal() const { return scrap_; }
     int shipsDefeated() const { return ships_; }
@@ -71,6 +104,9 @@ private:
     std::set<std::string> layouts_, ach_, wins_;
     long long scrap_ = 0;
     int ships_ = 0;
+    std::vector<ScoreEntry> top_, best_;  // best_: per blueprint, at most kShipBest each
+    int rec_[kSessionRecs] = {0, 0, 0, 0};
+    CrewRecord crew_[kCrewRecs];
 };
 
 }  // namespace game

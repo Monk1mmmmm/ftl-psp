@@ -10,7 +10,7 @@ Source: public FTL wiki, "Sensors" page.
 | 0 (none, damaged, ionized, hacked, nebula) | only rooms with own crew are visible | only rooms with our boarders |
 | 1 | all rooms | only rooms with our boarders |
 | 2 | all rooms | whole interior |
-| 3 | all rooms | + weapon charge bars (panel, above the hull bar) |
+| 3 | all rooms | + weapon charge bars (beside each weapon on the hull) |
 | 4 | all rooms | + system power (pips under each system icon) |
 
 - Effective level = powered bars, +1 if the sensors station is manned (and the system works).
@@ -18,8 +18,14 @@ Source: public FTL wiki, "Sensors" page.
 - Hacked sensors (hack pulse active) count as 0. An attached hacking drone without a pulse only
   removes the manning bonus (UNVERIFIED: from community guides, not the wiki Sensors page).
 - Rebel flagship (`BOSS_*`): sensors are limited to 2.
-- Charge bars: grey = unpowered, yellow = charging, green = ready. Enemy artillery is not shown
-  (UNVERIFIED whether the original shows it).
+- Charge bars: a small bar beside each enemy weapon's art, on the side away from the hull centre
+  (vertical, filling upwards, for barrels pointing up; horizontal for barrels pointing right). Grey =
+  unpowered, yellow = charging, green = ready, purple = enemy weapons hacked (pulse active; the charge
+  drains while it lasts, so the bar runs back). Enemy artillery is not shown (UNVERIFIED whether the
+  original shows it). Placement and size UNVERIFIED (user-reported original look: small, beside the weapons).
+- Hacking (our drone attached to an enemy system) shows that system at any sensor level: its power
+  pips (as at level 4), and for the weapons system the charge bars. Powered pips are purple during a
+  hack pulse. UNVERIFIED (user-reported).
 - Power pips: one per installed bar; green powered, grey unpowered, blue ionized, red damaged.
   Layout and colours are our own (UNVERIFIED against the original).
 - Hidden rooms are drawn dark; crew, fires, breaches, low-O2 tint and internal drones inside
@@ -37,7 +43,6 @@ Source: public FTL wiki, "Sensors" page.
   to sense live crew"): the lifeform part only, no room interiors. Works in nebulas and with sensors
   down or hacked. Neither it nor a Slug sees into a cloaked enemy unless we have crew aboard (wiki
   "Systems", Cloaking).
-- Not implemented: level 4 ion cooldown timers and repair/sabotage progress on the enemy; the
-  level-4 view of a single hacked enemy system; enemy crew name/HP tooltips; the "jammed sensors" event.
+- Not implemented: level 4 ion cooldown timers and repair/sabotage progress on the enemy; enemy crew name/HP tooltips; the "jammed sensors" event.
 - Event `<status target="enemy">` limits (e.g. enemy engines limit 0) are applied when the
   enemy ship loads (`Run::applyEnemyStatus`).

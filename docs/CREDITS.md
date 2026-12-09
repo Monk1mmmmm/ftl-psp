@@ -13,4 +13,11 @@ none of them are in this repository.
   fire-fighting formula). We read the notes and re-derived the behaviour in our own code; **no xftl source code is
   copied into this project**. Copying code would pull in GPL obligations that do not fit the binary-only release
   plan (CLAUDE.md "Decisions"), so it needs an explicit decision first.
+- **Mike's FTL stuff** by Mike Hopley, https://mikehopley.github.io/Mikes-FTL-stuff/: measured numbers and
+- **psp-game-preview-crop** (MIT), https://github.com/robvagin/psp-game-preview-crop: notes on what the PSP XMB
+  plays as SND0.AT3 (ATRAC3 LP2, fact delay, smpl loop, size limit), used by `tools/pbp_art.py`.
+  tools — store statistics (https://mikehopley.github.io/ftl-stores/: store slot counts, category and system
+  frequencies), scrap reward values (https://mikehopley.github.io/ftl-scrap/), crew speed, weapon timing / travel
+  times, enemy ship layouts (https://ftl-layouts.mikehopley.org/), event safety guide. Cited per rule in
+  `docs/mechanics/`. Data only; no code is used.
 - The game's own data files (read from the user's install at conversion time).

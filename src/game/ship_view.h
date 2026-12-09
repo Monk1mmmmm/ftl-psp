@@ -63,6 +63,9 @@ public:
     bool mountWorld(int i, float& wx, float& wy) const;
     // Barrel direction of mount i (unit vector, screen axes): rotated mounts point right, others up.
     bool mountDir(int i, float& dx, float& dy) const;
+    // Screen rect of the art of weapon i (sim weapon order) as drawWeapons places it; false if not drawn.
+    // rotated: the barrel points right (else up).
+    bool weaponRect(const View& v, int i, float& x, float& y, float& w, float& h, bool& rotated) const;
     // Shield ellipse in world px (centre, semi-axes); false if the layout has none.
     void hullCenter(float& cx, float& cy) const;  // hull image centre, grid px
     bool shieldEllipse(float& cx, float& cy, float& a, float& b) const;
@@ -106,7 +109,10 @@ private:
         int cols = 1, rows = 1;
         data::WeaponAnim anim;
         data::Mount mount;
+        int idx = 0;  // weapon index (= mount index)
     };
+    // Screen sprite of weapon art g (shared by drawWeapons and weaponRect).
+    plat::Sprite weaponSprite(const View& v, const WeaponGfx& g, uint32_t tint) const;
     void drawWeapons(const View& v, uint32_t tint = 0xFFFFFFFF) const;
     void drawTileAnims(const View& v, const Ship& ship) const;
 

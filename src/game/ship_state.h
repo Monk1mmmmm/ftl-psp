@@ -91,7 +91,18 @@ struct Crew {
     int trueOwner() const { return mind ? mindOwner : owner; }
     int skillXp[SK_COUNT] = {0, 0, 0, 0, 0, 0};
     int skillLevel(int skill) const;  // 0..2
-    void addXp(int skill, int n = 1) { if (trueOwner() == 0 && !traits.drone) skillXp[skill] += n; }  // enemy crew never train
+    void addXp(int skill, int n = 1) {  // enemy crew never train
+        if (trueOwner() != 0 || traits.drone) return;
+        const int before = skillLevel(skill);
+        skillXp[skill] += n;
+        if (before < 2 && skillLevel(skill) == 2) ++masteries;
+    }
+    // Score-screen crew records (docs/mechanics/score.md), player crew only; saved with the crew.
+    int repairs = 0;    // system damage bars this crewman finished repairing
+    int kills = 0;      // hostile crew killed by this crewman's blow in melee
+    int evasions = 0;   // enemy shots dodged while this crewman sat at the piloting console
+    int jumps = 0;      // FTL jumps survived aboard (beacon jumps and sector jumps)
+    int masteries = 0;  // skills that reached level 2 (mastery) through training
     // Multiplier of repair speed / melee damage by skill (wiki: +10 % per level).
     float repairSkillMul() const { return 1.0f + 0.1f * float(skillLevel(SK_REPAIR)); }
     float combatSkillMul() const { return 1.0f + 0.1f * float(skillLevel(SK_COMBAT)); }
@@ -370,6 +381,7 @@ public:
     bool pilotReady() const;  // pilot on his seat (or autopilot): required to charge the drive and to jump
     // The crewman standing at the console of a system (nullptr: nobody). XP for manning skills goes there.
     const Crew* manner(data::SystemId id) const;
+    Crew* mannerMut(data::SystemId id) { return const_cast<Crew*>(manner(id)); }
     void awardManner(data::SystemId id, int skill);  // +1 XP to whoever mans `id` (player crew only)
     void repairAll();  // hull to max, systems, fires, breaches, O2 (between sectors / repair events)
     void resetForCombat();  // clear shields charge, weapon charge, intruders gone etc.
@@ -391,6 +403,9 @@ public:
     bool lastHitResisted() const { return lastHitResisted_; }  // last takeHit's hull damage negated (Rock Plating)  // the other side is cloaked (Battle::tick)
     bool automated() const { return automated_; }  // crewless AI ship: pilot/stations count as manned
     void setAutomated(bool on) { automated_ = on; }
+    // Boarders (hostile crew, not drones, not mind controlled) whose side is played by a person: they
+    // sabotage the system in their room but never walk on their own (they wait for orders, as in FTL).
+    void setHoldIntruders(bool on) { holdIntruders_ = on; }
     // Flagship: losing all crew doesn't end the fight; the ship turns automated (Battle).
     bool aiTakeover() const { return aiTakeover_; }
     void setAiTakeover(bool on) { aiTakeover_ = on; }
@@ -499,6 +514,7 @@ private:
     bool chargePaused_ = false;
     bool lastHitResisted_ = false;
     bool automated_ = false;
+    bool holdIntruders_ = false;
     bool aiTakeover_ = false;
     int weaponSlots_ = 4, droneSlots_ = 2;
     float ftlCharge_ = 1.0f;

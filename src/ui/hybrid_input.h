@@ -46,12 +46,10 @@ public:
     int hovered() const { return hover_; }  // index into targets, -1 none
     void setCursor(float x, float y) { cx_ = x; cy_ = y; lockKind_ = TargetKind::None; lockId_ = -1; }
     void setCursorSpeed(float pxPerFrame) { speed_ = pxPerFrame; }
-    // What the D-pad jumps between. L tap (press+release alone) cycles Rooms -> Doors (-> Systems if
-    // enabled) and puts the cursor on the nearest target of the new kind (always on the own ship).
+    // What the D-pad jumps between. L tap (press+release alone) toggles Rooms <-> Doors and puts the cursor on the nearest target of the new kind (always on the own ship).
     // L means own ship: releasing L after any use without R brings the cursor back to the own ship
     // (also while aiming, where R then returns the D-pad to the enemy).
-    enum class DpadMode : uint8_t { Rooms, Doors, Systems };
-    // Systems mode (power-bar columns) is only in the cycle when enabled in settings.
+    enum class DpadMode : uint8_t { Rooms, Doors };
     // Weapon targeting: D-pad jumps between enemy rooms, X on an enemy room = TargetRoom.
     void setTargeting(bool on) {
         if ((on && !targeting_) || (!on && ownFocus_)) {
@@ -66,13 +64,14 @@ public:
     void setBeamAim(bool on) { beamAim_ = on; }
     // While aiming: L moved the D-pad to own rooms (R moves it back to enemy rooms).
     bool ownFocus() const { return ownFocus_; }
-    void setSystemsMode(bool on) {
-        systemsMode_ = on;
-        if (!on && dpadMode_ == DpadMode::Systems) dpadMode_ = DpadMode::Rooms;
-    }
     DpadMode dpadMode() const { return dpadMode_; }
+    // Our crew aboard the enemy (not drones, not mind controlled): room of the first one, -1 none.
+    // R tap alone then controls them: D-pad on enemy rooms, X on a room selects / moves them,
+    // L brings the D-pad home.
+    void setBoarderRoom(int room) { boarderRoom_ = room; }
+    bool enemyFocus() const { return enemyFocus_; }
     static const char* dpadModeName(DpadMode m) {
-        return m == DpadMode::Rooms ? "Rooms" : m == DpadMode::Doors ? "Doors" : "Systems";
+        return m == DpadMode::Rooms ? "Rooms" : "Doors";
     }
 
 private:
@@ -80,6 +79,7 @@ private:
     TargetKind dpadKind() const;
     int current(const TargetSet& t) const;          // target the cursor is on now, -1 none
     void focus(const TargetSet& t, TargetKind want);  // cursor to the nearest target of a kind
+    void focusId(const TargetSet& t, TargetKind want, int id);  // that target, else the nearest of the kind
 
     float cx_ = plat::kScreenW / 2, cy_ = plat::kScreenH / 2;
     int hover_ = -1;
@@ -90,8 +90,9 @@ private:
     int lockId_ = -1;
     DpadMode dpadMode_ = DpadMode::Rooms;
     bool lDown_ = false, lChord_ = false, lWithR_ = false;
-    bool rDown_ = false, rWithL_ = false, rOpened_ = false;  // rOpened_: R+Start opened the ship screen
-    bool systemsMode_ = false;
+    bool rDown_ = false, rWithL_ = false, rOpened_ = false, rChord_ = false;
+    int boarderRoom_ = -1;
+    bool enemyFocus_ = false;  // D-pad on enemy rooms to order our boarders (R tap)  // rOpened_: R+Start opened the ship screen
     bool targeting_ = false;
     bool beamAim_ = false;
     bool ownFocus_ = false;

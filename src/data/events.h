@@ -69,7 +69,8 @@ struct EventDef {
     int crewAmount = 0;          // <crewMember amount=> (-1 with class traitor: one of yours turns hostile)
     std::string crewClass;
     std::string crewNameId;      // <crewMember id=name_X>: a named crew member (text id)
-    int crewSkills = 0;          // all_skills (kept; crew skills are not modelled yet)
+    int crewSkills = 0;          // all_skills="N": every skill at level N
+    int crewSkill[6] = {-1, -1, -1, -1, -1, -1};  // pilot= engines= shields= weapons= repair= combat= (-1 unset)
     std::string weapon, drone, augment;  // given items (may be "RANDOM" or a list name)
     std::string removeItem;      // <remove name=>: weapon / drone / augment taken away
     bool removeCrew = false;

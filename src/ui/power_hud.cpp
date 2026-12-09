@@ -112,21 +112,6 @@ void PowerHud::layout(const game::Ship& ship) {
     top_ = kBaseY - kIcon - 12 * (kBarH + kBarGap);
 }
 
-void PowerHud::addTargets(TargetSet& ts) const {
-    for (int i = 0; i < count_; ++i) {
-        Target t;
-        t.kind = TargetKind::System;
-        t.id = cols_[i].id;
-        t.sysId = cols_[i].id;
-        t.x = float(cols_[i].x - 1);
-        t.y = float(top_);
-        t.w = float(kColW - 1);
-        t.h = float(kBaseY - top_);
-        t.priority = 3;
-        ts.add(t);
-    }
-}
-
 void PowerHud::draw(const game::Ship& ship, gfx::TextureCache& tc, gfx::QuadBatch& qb, const gfx::Font* font,
                     int hoverSys) const {
     const uint32_t on = rgba(110, 230, 90), off = rgba(40, 46, 52), dmg = rgba(230, 70, 60), rim = rgba(0, 0, 0, 200),
@@ -145,15 +130,15 @@ void PowerHud::draw(const game::Ship& ship, gfx::TextureCache& tc, gfx::QuadBatc
         if (!s) continue;
         int x = cols_[c].x;
         if (s->id == hoverSys) {
-            int h = kIcon + 4 + s->capacity * (kBarH + kBarGap);
+            int h = kIcon + s->capacity * (kBarH + kBarGap);
             qb.rect(x - 2, kBaseY - h - 2, kIcon + 4, h + 4, rgba(120, 200, 255, 70));
         }
         if (s->hacked > 0 || s->hackAttached) {
-            int h = kIcon + 4 + s->capacity * (kBarH + kBarGap);
+            int h = kIcon + s->capacity * (kBarH + kBarGap);
             qb.rect(x - 2, kBaseY - h - 2, kIcon + 4, h + 4, rgba(200, 80, 255, s->hacked > 0 ? 80 : 45));
         }
         for (int b = 0; b < s->capacity; ++b) {
-            int y = kBaseY - kIcon - 2 - (b + 1) * (kBarH + kBarGap);
+            int y = kBaseY - kIcon + 2 - (b + 1) * (kBarH + kBarGap);
             // top bars: damaged (red), then ionized (blue outline); below: powered / unpowered.
             // Top bars: damaged (red), then ionized and event-limited (cyan, crossed out). A hacked
             // system's powered bars turn the hacking purple during a pulse (UNVERIFIED shade,
@@ -188,8 +173,8 @@ void PowerHud::draw(const game::Ship& ship, gfx::TextureCache& tc, gfx::QuadBatc
         }
         if (s->id == data::SYS_ARTILLERY && !ship.artillery().empty()) {  // gun charge, right of the bars
             const float f = ship.artillery()[0].chargeFrac();
-            const int h = kIcon + 4 + s->capacity * (kBarH + kBarGap) - kIcon - 4;
-            const int bx = x + (kIcon + kBarW) / 2 + 2, by = kBaseY - kIcon - 2 - h;
+            const int h = s->capacity * (kBarH + kBarGap);
+            const int bx = x + (kIcon + kBarW) / 2 + 2, by = kBaseY - kIcon + 2 - h;
             qb.rect(bx - 1, by - 1, 4, h + 2, rim);
             const int fh = int(float(h) * f);
             qb.rect(bx, by + h - fh, 2, fh, f >= 1.0f ? rgba(255, 220, 90) : rgba(230, 160, 60));
@@ -236,7 +221,7 @@ void PowerHud::draw(const game::Ship& ship, gfx::TextureCache& tc, gfx::QuadBatc
                         : lvl == 1 ? "img/systemUI/manning_green.png" : "img/systemUI/manning_white.png";
         const gfx::Texture* t = tc.get(art);
         if (!t) continue;
-        const int top = kBaseY - kIcon - 2 - s->capacity * (kBarH + kBarGap);
+        const int top = kBaseY - kIcon + 2 - s->capacity * (kBarH + kBarGap);
         plat::Sprite sp{float(cols_[c].x + (kIcon - int(t->w)) / 2), float(top - int(t->h) - 1), float(t->w), float(t->h),
                         0, 0, float(t->w), float(t->h), 0xFFFFFFFFu};
         plat::drawSprites(t->handle, &sp, 1, false);
@@ -246,7 +231,7 @@ void PowerHud::draw(const game::Ship& ship, gfx::TextureCache& tc, gfx::QuadBatc
         const game::SystemState* s = ship.system(cols_[c].id);
         if (!s || s->ion <= 0) continue;
         const int cx = cols_[c].x + kIcon / 2;
-        const int cy = kBaseY - kIcon - 2 - s->capacity * (kBarH + kBarGap) - 10;
+        const int cy = kBaseY - kIcon + 2 - s->capacity * (kBarH + kBarGap) - 10;
         drawIonBadge(tc, qb, cx, cy, s->ionTimer / kIonBarTime, true);
         if (!font) continue;
         char secs[8];

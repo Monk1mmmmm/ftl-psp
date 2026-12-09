@@ -178,7 +178,7 @@ Your existing `run.sav` / `profile.sav` are moved over automatically on the firs
 - HULL label (top-left): the whole word is readable; the tab's slanted edge comes after the L.
 - D-pad in Rooms mode: with two rooms side by side under one wide room, Left/Right moves between
   the two bottom rooms (not up to the wide one); Up still reaches the wide room.
-- L tap cycles Rooms -> Doors only (Crew mode removed; Systems too if "Select power bars" is On).
+- L tap toggles Rooms <-> Doors only (Crew and Systems modes removed).
   Each tap puts the cursor on the nearest room / door of your ship, also when the cursor was over
   the enemy panel.
 
@@ -478,8 +478,16 @@ Verified so far only on desktop (ASan) + PPSSPP headless (60 fps emulated). Noth
 - Hacking (Lanius A, Fed B…): L+R+← → aim → ✕ on an enemy system room. Purple drone flies over; HUD line shows
   "HACK nn%*"; when it reads READY, L+R+← again = pulse (enemy column turns purple, e.g. shields drop).
 - Teleporter (Mantis A): move 1–2 crew into the teleporter room, L+R+↓ → ✕ on an enemy room; crew appear
-  green-tinted on the enemy ship and fight / sabotage. L+R+↓ with nobody in the teleporter room recalls them.
-- Enemy boarders on your ship are red-tinted, can't be selected, and your crew in that room fight them.
+  in normal colours on the enemy ship and fight / sabotage, then stay put. R tap alone selects them (cursor on
+  their room); D-pad between enemy rooms, ✕ moves them, ○ deselects, L back home. L+R+↓ with nobody in the
+  teleporter room recalls them. Boarding drones can't be selected.
+- Enemy boarders on your ship are drawn in normal colours, can't be selected, and your crew in that room fight them.
+- Sensors 3 (or hacking drone on enemy weapons): small charge bar beside each enemy weapon; purple and running
+  back during a hack pulse. Hacking drone on any enemy system: its power pips show at any sensor level.
+- Cloaked enemy: rooms and system icons stay visible (dark interior).
+- No Drone Control: a bought drone goes to cargo and sells from the SELL tab's cargo.
+- Ship screen (R+Start): screen behind dimmed; reactor price shows one scrap gear (red when unaffordable);
+  two-line key hints don't touch.
 - Cloak (Stealth A): L+R+↑ when "CLOAK READY" → "CLOAKED" in the status line, evasion +60, enemy weapons pause.
 - Zoltan ship: green pips after the shield boxes absorb the first hits.
 
@@ -493,7 +501,7 @@ Verified so far only on desktop (ASan) + PPSSPP headless (60 fps emulated). Noth
 
 ### 1. Nested settings menu
 - Select tap → Menu: Resume / Settings ▸ / Controls help ▸ / Developer ▸.
-- Settings ▸ Controls ▸: Cursor speed, Hint bar, Select power bars, Button layout ▸.
+- Settings ▸ Controls ▸: Cursor speed, Hint bar, Button layout ▸.
 - ✕ or → opens a section, ○ / Select goes back one level, Start closes the whole menu.
 - Changing values persists across restarts (`settings.ini`).
 - Hovering a system room highlights only its power column (no longer a tall box).

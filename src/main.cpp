@@ -35,6 +35,9 @@
 #include "game/run.h"
 #include "game/ship_view.h"
 #include "ui/run_ui.h"
+#include "ui/credits.h"
+#include "ui/score_ui.h"
+#include "ui/hangar.h"
 #include "gfx/debug_text.h"
 #include "gfx/font.h"
 #include "gfx/texture.h"
@@ -54,6 +57,8 @@ uint32_t rgba(uint8_t r, uint8_t g, uint8_t b, uint8_t a = 255) {
     b = uint8_t(b * a / 255);
     return uint32_t(r) | (uint32_t(g) << 8) | (uint32_t(b) << 16) | (uint32_t(a) << 24);
 }
+// Hacked systems (docs/mechanics/hacking.md): the purple of the game's own hacked art.
+constexpr uint32_t kHackPurple = 0xFFFD46CFu;  // rgba(207, 70, 253)
 
 const core::Pak* g_sortPak;
 int cmpByName(const void* a, const void* b) {
@@ -511,6 +516,15 @@ struct ShipViewer {
         sim.seedNames(runSeed);
         ok = ship.load(pak, anims, bps, *bp, cache) && sim.init(*bp, ship.layout(), &bps);
         if (!ok) return;
+        // The hangar's choices: its crew names (once) and the ship's name (kept for RESTART).
+        if (bp->name == newRunBp) {
+            for (int i = 0; i < sim.crewCount() && i < int(newRunCrew.size()); ++i)
+                if (!newRunCrew[size_t(i)].empty()) sim.crewMut(i).name = newRunCrew[size_t(i)];
+            run.shipDisplayName = newRunShipName;
+        } else {
+            run.shipDisplayName.clear();
+        }
+        newRunCrew.clear();
         power.layout(sim);
         battle.stop();
         enemyOk = false;
@@ -518,16 +532,25 @@ struct ShipViewer {
         targeting = -1;
         runUi.mapOpen = false;
         runUi.wantNewRun = false;
+        runUi.newHighScore = false;
         run.shipName = bp->name;
         run.difficulty = settings ? settings->difficulty : game::Run::kNormal;
         if (const char* e = getenv("FTLPSP_DIFFICULTY")) run.difficulty = atoi(e);  // tests
         run.start(bps, *events, text, &sim, runSeed++);
         if (const char* e = getenv("FTLPSP_LASTSTAND"))  // tests: start in sector 8
             if (atoi(e) != 0) run.devGotoFinal();
+        if (const char* e = getenv("FTLPSP_EVENT")) run.devEvent(e);  // tests / screenshots: e.g. MERCENARY
         ach.reset();
         lastRunPhase = run.phase();
         runMode = runStarted = true;
         lastCrewCount = -1;
+        // Tests / screenshots: FTLPSP_GAMEOVER=1|2 ends the first run at once (defeat / victory); the
+        // end is handled next frame like a real one (records, credits).
+        if (const char* e = getenv("FTLPSP_GAMEOVER")) {
+            static bool done = false;
+            if (!done && atoi(e) != 0) run.devEndRun(atoi(e) == 2);
+            done = true;
+        }
     }
 
     // Drops a pending aim (weapon, beam, hack, teleport, mind control).
@@ -564,7 +587,7 @@ struct ShipViewer {
         const bool want = runMode && !enemyOk && !battle.active() && !run.fighting() && !env.empty() && env != "nebula" &&
                           run.phase() != game::Run::Phase::GameOver && run.phase() != game::Run::Phase::SectorSelect;
         if (want && !(battle.hazardOnly() && hazardJump == run.jumps && battle.environment() == env)) {
-            battle.startHazard(&sim, run.seed() * 131 + uint64_t(run.jumps), env, run.environmentTarget());
+            battle.startHazard(&sim, run.seed() * 131 + uint64_t(run.jumps), env, run.environmentTarget(), &bps);
             hazardJump = run.jumps;
             plat::log("run: hazard %s continues (no enemy)", env.c_str());
         } else if (!want && battle.hazardOnly()) {
@@ -766,15 +789,123 @@ struct ShipViewer {
     char lastCmd[64] = "";
     // Menu overlay
     // Menu: page stack. Main -> Settings -> Controls settings; Controls help page.
-    enum class Page : uint8_t { Main, Settings, SettingsControls, Help, Dev, Hangar, Achievements };
+    enum class Page : uint8_t { Main, Settings, SettingsControls, Help, Dev, Achievements };
     bool menuOpen = false, controlsOpen = false;
     // Main menu (title screen) at boot and from Menu > Main menu. Its sub-pages (hangar, stats,
     // options) are the menu pages above, drawn over the title art.
     bool title = true, titleHasSave = false, quitRequested = false;
+    ui::Credits credits;  // end credits: after the flagship falls, and from the main menu
+    ui::ScoreUi scoreUi;  // stats screen: game over / victory STATS, main menu STATS
+    // Hangar (new run: choose the ship). Opened from the main menu's NEW GAME, the pause menu's
+    // HANGAR and the game over HANGAR button; START begins the run with its choices.
+    ui::Hangar hangar;
+    std::string newRunBp, newRunShipName;  // the hangar's ship name, kept for RESTART with that ship
+    std::vector<std::string> newRunCrew;   // the hangar's crew names, used by the next startRun()
+    void openHangar() {
+        const int n = int(bps.playerShips().size());
+        std::string bp = runMode && run.active() ? run.shipName : !newRunBp.empty() ? newRunBp
+                         : n > 0 && cur >= 0 && cur < n ? bps.playerShips()[size_t(cur)] : std::string();
+        hangar.open(bp);
+    }
+    // Every frame while the hangar is open (it has the whole screen).
+    void updateHangar() {
+        const ui::Hangar::Result r = hangar.update(in);
+        if (hangar.sound) {
+            sfx(hangar.sound);
+            hangar.sound = nullptr;
+        }
+        if (r == ui::Hangar::Result::Back) {
+            hangar.close();  // back to the main menu / pause menu underneath
+        } else if (r == ui::Hangar::Result::Start) {
+            const int idx = shipIndex(hangar.chosen());
+            if (idx < 0) return;
+            newRunBp = hangar.chosen();
+            newRunShipName = hangar.shipName();
+            newRunCrew = hangar.crewNames();
+            hangar.close();
+            cur = idx;
+            runMode = true;
+            loaded = -1;
+            menuOpen = false;
+            pageDepth = 0;
+            title = false;          // from the main menu: New Game
+            allowContinue = false;  // a new run replaces the saved one
+            runStarted = true;      // startRun() via loaded != cur, no continue attempt
+        }
+    }
+    // The run just ended: score lists, session and crew records (docs/mechanics/score.md).
+    void recordRunEnd() {
+        runUi.newHighScore = false;
+        if (run.devSkipped) return;  // developer skips leave no records
+        run.updateCrewBest();
+        game::ScoreEntry e;
+        e.bp = run.shipName;
+        const data::ShipBlueprint* sb = bps.ship(run.shipName.c_str());
+        e.shipName = sb && !sb->nameId.empty() ? text.get(sb->nameId.c_str()) : sb ? sb->nameText : run.shipName;
+        if (!run.shipDisplayName.empty()) e.shipName = run.shipDisplayName;  // named in the hangar
+        e.score = run.score();
+        e.sector = run.sector;
+        e.difficulty = run.difficulty;
+        e.victory = run.won();
+        const game::RunStats& st = run.stats;
+        const int session[game::Profile::kSessionRecs] = {st.shipsDefeated, st.beaconsExplored, st.scrapCollected, st.crewHired};
+        runUi.newHighScore = profile.recordRun(e, session) == 0;
+        for (int k = 0; k < game::CrewBest::kCount; ++k) {
+            const game::CrewBest& b = run.crewBest[k];
+            if (b.value > 0) profile.recordCrew(k, game::CrewRecord{b.name, b.race, b.female, b.value});
+        }
+        saveProfile();
+    }
+    void openScores(bool fromRun) {
+        ui::ScoreUi::Session s;
+        if (fromRun) {
+            s.valid = true;
+            s.ships = run.stats.shipsDefeated;
+            s.beacons = run.stats.beaconsExplored;
+            s.scrap = run.stats.scrapCollected;
+            s.crew = run.stats.crewHired;
+            s.score = run.score();
+        }
+        scoreUi.open(fromRun ? run.shipName : std::string(), s);
+    }
+    // Game over / victory dialog buttons (RunUi::endAction); RESTART goes through wantNewRun.
+    void handleEndAction() {
+        const int a = runUi.endAction;
+        runUi.endAction = ui::RunUi::kEndNone;
+        switch (a) {
+            case ui::RunUi::kEndStats: openScores(true); break;
+            case ui::RunUi::kEndHangar:
+                enterTitle();
+                openHangar();
+                break;
+            case ui::RunUi::kEndMainMenu: enterTitle(); break;
+            case ui::RunUi::kEndQuit: quitRequested = true; break;
+            default: break;
+        }
+    }
+    void openCredits(bool victory) {
+        std::vector<std::string> crew;
+        if (victory)
+            for (int i = 0; i < sim.crewCount(); ++i) {
+                const game::Crew& c = sim.crew(i);
+                if (c.alive && c.trueOwner() == 0 && !c.traits.drone && !c.name.empty()) crew.push_back(c.name);
+            }
+        credits.start(pak, text, victory, victory ? shipClassName(run.shipName) : "", crew);
+    }
     int titleSel = 1;
     Page pageStack[6] = {};
     int pageSel[6] = {};
     int pageDepth = 0;
+    int pauseFocus = 0, pauseAch = 0;  // pause menu: 0 buttons, 1 the ship achievement icons (pauseAch)
+    // The current (or chosen) ship's three achievements, for the pause menu.
+    std::vector<const data::AchievementDef*> pauseShipAch() const {
+        if (!achDb) return {};
+        const std::string bp = runMode && run.active() ? run.shipName
+                             : cur >= 0 && cur < int(bps.playerShips().size()) ? bps.playerShips()[size_t(cur)] : "";
+        const int fam = game::Profile::familyOf(bp);
+        if (fam < 0) return {};
+        return achDb->forShip(game::Profile::family(fam).base);
+    }
     int controlsScroll = 0;
     int wantMode = 0;  // dev: 1 textures, 2 fonts
     // D-pad mode cue: flash all targets of the new mode + toast for a moment after switching.
@@ -828,6 +959,8 @@ struct ShipViewer {
     // Manning adds one level (so 4 needs a manned level 3). Nebulas and hacking blind (0); the
     // flagship limits sensors to 2.
     int sensorLevel() const {
+        static const char* force = getenv("FTLPSP_SENSORS");  // tests / screenshots: force the level
+        if (force) return atoi(force);
         if (runMode && run.active() && run.inNebula()) return 0;
         const game::SystemState* s = sim.system(data::SYS_SENSORS);
         if (!s || s->hacked > 0) return 0;
@@ -897,21 +1030,24 @@ struct ShipViewer {
     }
 
     // Sensors 4: power pips under each enemy system icon, one per installed bar (green = powered,
-    // grey = unpowered, blue = ionized, red = damaged).
-    void drawEnemyPower() {
+    // grey = unpowered, blue = ionized, red = damaged; powered bars purple during our hack pulse).
+    // onlyHacked: just the system our hacking drone sits on (shown at any sensor level).
+    void drawEnemyPower(bool onlyHacked) {
         for (const game::SystemState& s : enemy.systems()) {
             float wx, wy;
+            if (onlyHacked && !s.hackAttached) continue;
             if (s.capacity <= 0 || !enemyView.roomCenter(s.room, wx, wy)) continue;
             const int usable = s.usable();
             const int on = s.subsystem ? usable : s.power < usable ? s.power : usable;
             const int pitch = s.capacity > 5 ? 2 : 3;  // long bars stay inside a 2-tile room
             const int w = s.capacity * pitch - 1;
             const int x = int(eview.sx(wx)) - w / 2, y = int(eview.sy(wy)) + 5;
+            const uint32_t onCol = s.hacked > 0 ? kHackPurple : rgba(110, 230, 90);
             batch.rect(x - 1, y - 1, w + 2, 5, rgba(0, 0, 0, 220));
             for (int i = 0; i < s.capacity; ++i) {
                 const uint32_t col = i >= s.capacity - s.damage ? rgba(240, 60, 50)
                                      : i >= s.capacity - s.damage - s.ion ? rgba(90, 150, 255)
-                                     : i < on ? rgba(110, 230, 90) : rgba(110, 110, 120);
+                                     : i < on ? onCol : rgba(110, 110, 120);
                 batch.rect(x + i * pitch, y, pitch - 1, 3, col);
                 // Repair progress: the first damaged pip fills bottom-up.
                 if (s.damage > 0 && i == s.capacity - s.damage && s.repairProgress > 0) {
@@ -934,18 +1070,40 @@ struct ShipViewer {
         }
     }
 
-    // Sensors 3: enemy weapon charge, one bar per weapon (top = first), above the hull bar.
+    // Enemy weapon charge (sensors 3, or our hacking drone on the enemy weapons at any level): a small
+    // bar beside each weapon's art on the hull, on the side away from the hull centre; vertical (fills
+    // upwards) for barrels pointing up, horizontal (fills rightwards) for barrels pointing right.
+    // Grey = unpowered, yellow = charging, green = ready, purple = hacked (the pulse drains the charge).
     void drawEnemyCharge() {
         const auto& ws = enemy.weapons();
-        const int n = int(ws.size());
-        if (n <= 0) return;
-        const int x = kEnemyPanelX + 4, y = kEnemyPanelY + kEnemyPanelH - 22 - n * 6;
-        batch.rect(x - 1, y - 1, 36, n * 6 + 1, rgba(0, 0, 0, 200));
-        for (int i = 0; i < n; ++i) {
-            const game::WeaponState& w = ws[size_t(i)];
-            const uint32_t col = !w.powered ? rgba(110, 110, 120) : w.charged() ? rgba(90, 230, 90) : rgba(240, 200, 60);
-            batch.rect(x, y + i * 6, 34, 4, rgba(50, 55, 60));
-            batch.rect(x, y + i * 6, int(34 * w.chargeFrac()), 4, col);
+        const game::SystemState* wsys = enemy.system(data::SYS_WEAPONS);
+        const bool hacked = wsys && wsys->hacked > 0;
+        float hcx, hcy;
+        enemyView.hullCenter(hcx, hcy);
+        const float cx = eview.sx(hcx), cy = eview.sy(hcy);
+        for (int i = 0; i < int(ws.size()); ++i) {
+            float x, y, w, h;
+            bool rot;
+            if (!enemyView.weaponRect(eview, i, x, y, w, h, rot)) continue;
+            const game::WeaponState& wp = ws[size_t(i)];
+            const uint32_t col = hacked ? kHackPurple : !wp.powered ? rgba(110, 110, 120)
+                                 : wp.charged() ? rgba(90, 230, 90) : rgba(240, 200, 60);
+            const float f = fmaxf(0.0f, fminf(1.0f, wp.chargeFrac()));
+            const int len = int(fmaxf(8.0f, fminf(14.0f, rot ? w : h)));
+            if (!rot) {  // barrel up: vertical bar left or right of the art
+                const int bx = x + w / 2 < cx ? int(x) - 5 : int(x + w) + 1;
+                const int by = int(y + h / 2) - len / 2 - 1;
+                const int fh = int(float(len) * f + 0.5f);
+                batch.rect(bx, by, 4, len + 2, rgba(0, 0, 0, 220));
+                batch.rect(bx + 1, by + 1, 2, len, rgba(50, 55, 60));
+                batch.rect(bx + 1, by + 1 + len - fh, 2, fh, col);
+            } else {  // barrel right: horizontal bar above or below the art
+                const int by = y + h / 2 < cy ? int(y) - 5 : int(y + h) + 1;
+                const int bx = int(x + w / 2) - len / 2 - 1;
+                batch.rect(bx, by, len + 2, 4, rgba(0, 0, 0, 220));
+                batch.rect(bx + 1, by + 1, len, 2, rgba(50, 55, 60));
+                batch.rect(bx + 1, by + 1, int(float(len) * f + 0.5f), 2, col);
+            }
         }
         batch.flush();
     }
@@ -1025,7 +1183,8 @@ struct ShipViewer {
             // Sounds: weapon launch at the shooter, hits / misses at the target (player left, enemy right).
             if (!audio) continue;
             const float pan = e.side == 0 ? -0.4f : 0.5f;
-            if (e.kind == E::SolarFlare) sfx("solarFlare");
+            if (e.kind == E::AsbLock) sfx("environWarning");
+            else if (e.kind == E::SolarFlare) sfx("solarFlare");
             else if (e.kind == E::Pulsar) sfx("pulsar");
             else if (e.kind == E::Boarded && e.side == 0) {  // intruders arrive on our ship: teleport + alarm
                 sfx("teleport", pan);
@@ -1239,6 +1398,40 @@ struct ShipViewer {
     }
 
     // Our Crystal boarder in an enemy room (a ready one if any), -1 none. Boarders can't be selected.
+    // Our crew aboard the enemy that take orders (boarding drones and mind-controlled crew don't).
+    bool boardOrderable(int i) const {
+        if (!enemyOk || i < 0 || i >= enemy.crewCount()) return false;
+        const game::Crew& c = enemy.crew(i);
+        return c.alive && c.owner == 0 && !c.mind && !c.traits.drone;
+    }
+    int boarderRoom() const {
+        for (int i = 0; enemyOk && i < enemy.crewCount(); ++i)
+            if (boardOrderable(i)) return enemy.crew(i).room;
+        return -1;
+    }
+    // X on an enemy room (no aim): move the selected boarders there, else select (cycle) ours in it.
+    void boardRoomAction(int room) {
+        bool any = false;
+        for (int i = 0; i < enemy.crewCount(); ++i) any |= enemyView.selected(i) && boardOrderable(i);
+        if (any) {
+            for (int i = 0; i < enemy.crewCount(); ++i)
+                if (enemyView.selected(i) && boardOrderable(i)) enemy.moveCrew(i, room);
+            enemyView.clearSelection();
+            return;
+        }
+        static int lastPick = -1;
+        const int n = enemy.crewCount();
+        int pick = -1;
+        for (int k = 1; k <= n && pick < 0; ++k) {
+            const int i = (lastPick + k + n) % n;
+            if (boardOrderable(i) && enemy.crew(i).room == room) pick = i;
+        }
+        if (pick < 0) return;
+        ship.clearSelection();
+        enemyView.setSelected(pick, true);
+        lastPick = pick;
+    }
+
     int crystalBoarder(int room) const {
         int pick = -1;
         for (int i = 0; enemyOk && i < enemy.crewCount(); ++i) {
@@ -1297,17 +1490,25 @@ struct ShipViewer {
                     runUi.openShip();
                 }
                 break;
+            case ui::Cmd::BoardFocus:
+                dropWeaponAim();
+                ship.clearSelection();
+                for (int i = 0; i < enemy.crewCount(); ++i) enemyView.setSelected(i, boardOrderable(i));
+                say("Boarders selected: X on an enemy room moves them, L: back to your ship");
+                break;
             case ui::Cmd::SelectCrew: {
                 // b: 0 = k-th own crew (shortcut), 1 = add k-th own crew, 2 = direct crew index (cursor)
                 int i = c.b == 2 ? c.a : ownCrew(c.a);
                 if (i < 0 || i >= sim.crewCount() || !orderable(i)) break;
                 dropWeaponAim();  // moving on to crew: the weapon is deselected
+                enemyView.clearSelection();
                 if (c.b != 1) ship.clearSelection();
                 ship.setSelected(i, true);
                 break;
             }
             case ui::Cmd::SelectAllCrew:
                 dropWeaponAim();
+                enemyView.clearSelection();
                 for (int i = 0; i < sim.crewCount(); ++i) ship.setSelected(i, orderable(i));
                 break;
             case ui::Cmd::Deselect:
@@ -1316,6 +1517,7 @@ struct ShipViewer {
                     break;
                 }
                 ship.clearSelection();
+                enemyView.clearSelection();
                 targeting = -1;
                 aim = Aim::None;
                 break;
@@ -1393,7 +1595,7 @@ struct ShipViewer {
                         say(m);
                         break;
                     }
-                    case Aim::None: break;
+                    case Aim::None: boardRoomAction(c.a); return;
                 }
                 aim = Aim::None;
                 targeting = -1;
@@ -1506,6 +1708,7 @@ struct ShipViewer {
                         if (orderable(i) && sim.crew(i).room == c.a) pick = i;
                     }
                     if (pick >= 0) {
+                        enemyView.clearSelection();
                         ship.setSelected(pick, true);
                         lastPick = pick;
                     }
@@ -1552,6 +1755,24 @@ struct ShipViewer {
         tickAudio(1.0f / 60.0f);
         pumpSaves();
         if (saveDialogPending()) return;  // the system save dialog is up: everything waits
+        if (scoreUi.isOpen()) {  // stats screen (O closes)
+            scoreUi.update(in);
+            return;
+        }
+        if (runUi.endAction != ui::RunUi::kEndNone) {
+            handleEndAction();
+            return;
+        }
+        if (credits.running()) {  // X held = fast forward, O / Start = skip
+            const bool skip = in.pressed & (plat::BTN_CIRCLE | plat::BTN_START);
+            if (skip) credits.finish();
+            else credits.update(1.0f / 60.0f, in.held & plat::BTN_CROSS);
+            return;
+        }
+        if (hangar.isOpen()) {
+            updateHangar();
+            return;
+        }
         if (title) {
             if (menuOpen) updateMenu();
             else updateTitle();
@@ -1590,7 +1811,6 @@ struct ShipViewer {
             return;
         }
         input.setCursorSpeed(settings ? settings->cursorPxPerFrame() : 2.5f);
-        input.setSystemsMode(settings && settings->selectPowerBars);
         if (runMode && events) {
             if (!runStarted || runUi.wantNewRun) startRun();
             {  // checkpoints: back on the map, ship-screen changes, jumps (Run::snapshot)
@@ -1600,6 +1820,7 @@ struct ShipViewer {
                     run.saveReady = false;
                     if (lastRunPhase != P::GameOver) {
                         deleteSave();
+                        recordRunEnd();
                         if (run.won() && !run.devSkipped) {  // flagship destroyed: unlock chain, Crystal, achievements
                             profile.victory(run.shipName);
                             // "Beat the boss on Easy / Normal". A win on a harder difficulty also
@@ -1607,6 +1828,7 @@ struct ShipViewer {
                             profile.award("ACH_WIN_EASY");
                             if (run.difficulty >= game::Run::kNormal) profile.award("ACH_WIN_NORMAL");
                             plat::log("run: victory with %s", run.shipName.c_str());
+                            openCredits(true);  // the credits roll before the victory panel
                         }
                     }
                 }
@@ -1653,6 +1875,26 @@ struct ShipViewer {
                 sim.setIonStorm(false);
                 aim = Aim::None;
                 targeting = -1;
+            }
+            // FTLPSP_STORE=1 or a section list ("crew,systems,weapons,drones"; also "augments") (dev, desktop
+            // screenshots): open a fresh store at the start beacon. FTLPSP_STORE_SCRAP=n sets scrap,
+            // FTLPSP_STORE_DAMAGE=n damages the hull first.
+            if (static const char* devStore = getenv("FTLPSP_STORE"); devStore && run.jumps == 0 &&
+                run.phase() != game::Run::Phase::Store && run.phase() != game::Run::Phase::Combat) {
+                static bool done = false;
+                if (!done) {
+                    done = true;
+                    run.forceStoreSlots.clear();
+                    static const char* const kCat[][2] = {{"weapons", "4"}, {"drones", "5"}, {"augments", "6"}, {"crew", "7"}, {"systems", "8"}};
+                    for (const auto& c : kCat)
+                        if (const char* at = strstr(devStore, c[0])) run.forceStoreSlots.push_back(int(at - devStore) * 16 + atoi(c[1]));
+                    std::sort(run.forceStoreSlots.begin(), run.forceStoreSlots.end());  // in the order given
+                    for (int& k : run.forceStoreSlots) k %= 16;
+                    if (const char* e = getenv("FTLPSP_STORE_SCRAP")) run.scrap = atoi(e);
+                    if (const char* e = getenv("FTLPSP_STORE_DAMAGE")) sim.damageHull(atoi(e));
+                    run.devStore();
+                    run.forceStoreSlots.clear();
+                }
             }
             if (runUi.active(run)) {
                 // FTLPSP_HOLDSTORE=1 (screenshots): autoplay stops at the first store, the pad drives it.
@@ -1707,6 +1949,10 @@ struct ShipViewer {
                 battle.setDifficulty(sandboxDifficulty());
                 battle.setAi(0, autoplay);
                 battle.setPowerSurge(game::Battle::surgeForShip(enemyBp.name));
+                if (const char* ev = getenv("FTLPSP_ENV")) {  // sandbox hazard, tests only: type[:target], e.g. PDS:enemy
+                    const char* c = strchr(ev, ':');
+                    battle.setEnvironment(c ? std::string(ev, size_t(c - ev)) : std::string(ev), c ? c + 1 : "player");
+                }
                 preloadFightSounds();
             } else {
                 battle.stop();
@@ -1725,11 +1971,14 @@ struct ShipViewer {
                             sim.weapons()[size_t(targeting)].bp->support();
         input.setTargeting(aim != Aim::None && !ownAim);
         input.setBeamAim(aim == Aim::Beam2);
+        input.setBoarderRoom(boarderRoom());
+        // Boarder selection: only our own crew aboard (recalled / dead ones drop out).
+        for (int i = 0; i < enemy.crewCount(); ++i)
+            if (enemyView.selected(i) && !boardOrderable(i)) enemyView.setSelected(i, false);
         computeView();
         targets.clear();
         if (ok) {
             ship.addTargets(view, sim, targets);
-            if (settings && settings->selectPowerBars) power.addTargets(targets);
             if (enemyOk) enemyView.addEnemyTargets(eview, targets);
             if (runMode && run.active()) {  // FTL jump button (cursor + X)
                 ui::Target b;
@@ -1776,6 +2025,14 @@ struct ShipViewer {
                     const char* c = strchr(e, ':');
                     for (int k = 0, n = c ? atoi(c + 1) : 1; k < n; ++k) sim.startFire(atoi(e));
                 }
+                // FTLPSP_BOARD=room[:count]: put the first `count` (1) of our crew aboard the enemy in that
+                // room (tests / screenshots only).
+                if (const char* e = getenv("FTLPSP_BOARD"); e && enemyOk) {
+                    const char* c = strchr(e, ':');
+                    for (int k = 0, n = c ? atoi(c + 1) : 1; k < n && sim.crewCount() > 0; ++k)
+                        enemy.addCrew(sim.removeCrew(0), atoi(e));
+                    ship.clearSelection();
+                }
             }
             game::Battle::Result before = battle.result();
             if (enemyOk) battle.tick(1.0f / 60.0f);
@@ -1808,10 +2065,10 @@ struct ShipViewer {
     };
     enum : int {
         kResume, kOpenSettings, kOpenHelp, kOpenDev, kOpenSettingsControls,
-        kCursorSpeed, kHintBar, kPowerBars, kControlsHelp, kDevTextures, kDevFonts,
+        kCursorSpeed, kHintBar, kControlsHelp, kDevTextures, kDevFonts,
         kDevFire, kDevBreach, kDevDamage, kDevReset, kDevNextEnemy, kDevPrevEnemy,
         kDevSector, kDevAutoplay, kDevRestart, kDevLastStand, kNewRun, kSandbox, kOpenHangar, kDevOverlay, kSaveStations, kDevKillEnemy,
-        kOpenAchievements, kDevUnlockAll, kDevResetProfile, kMusicVolume, kSoundVolume, kMainMenu, kDifficulty, kSaveGame, kOpenStore,
+        kOpenAchievements, kDevUnlockAll, kDevResetProfile, kMusicVolume, kSoundVolume, kMainMenu, kDifficulty, kSaveGame, kOpenStore, kCloseOptions,
         kHangarShip0 = 100,  // + player ship index
         kAchievement0 = 300, // + achievement index (info only)
     };
@@ -1830,13 +2087,13 @@ struct ShipViewer {
         if (settings) audio->setVolumes(settings->musicVolume, settings->soundVolume);
         // Music: a random track of the sector's <trackList> (sandbox: the first civilian one).
         char key[96];
-        if (title) snprintf(key, sizeof key, "title");
+        if (title || credits.running()) snprintf(key, sizeof key, "title");  // credits music: UNVERIFIED
         else if (runMode && run.active()) snprintf(key, sizeof key, "%s#%d", run.sectorName().c_str(), run.sector);
         else snprintf(key, sizeof key, "sandbox");
         if (musicKey != key) {
             musicKey = key;
-            std::string tr = title ? "title" : "civilian";
-            if (!title && runMode && run.active() && events)
+            std::string tr = title || credits.running() ? "title" : "civilian";
+            if (!title && !credits.running() && runMode && run.active() && events)
                 if (const data::SectorDesc* d = events->sector(run.sectorName().c_str()))
                     if (!d->tracks.empty()) tr = d->tracks[size_t(fxRand(int(d->tracks.size())))];
             audio->playTrack(tr);
@@ -2031,55 +2288,7 @@ struct ShipViewer {
     }
     // How to unlock a hangar ship (the game's own hint texts).
     std::string unlockHint(int fam, int layout) const {
-        const game::ShipFamily& f = game::Profile::family(fam);
-        char id[96];
-        if (layout == 0) snprintf(id, sizeof id, "ship_%s_unlock", f.base);
-        else snprintf(id, sizeof id, "ship_PLAYER_SHIP_%s_%d_unlock", f.alias, layout + 1);
-        std::string h = text.has(id) ? text.get(id) : "";
-        if (layout == 0 && f.quest >= 0 && h.empty()) h = "Complete this ship's quest.";
-        // Flagship win with the previous ship of the chain (alt unlock, the game's "Alt Unlock: \1" line).
-        for (int i = 0; i < game::Profile::familyCount() && layout == 0; ++i)
-            if (game::Profile::family(i).winUnlocks == fam) {
-                std::string alt = std::string("Defeat the Flagship with any layout of the ") +
-                                  shipClassName(game::Profile::family(i).base) + ".";
-                std::string pre = text.has("alt_unlock") ? text.get("alt_unlock") : "Alt Unlock: \\1";
-                const size_t k = pre.find("\\1");
-                if (k != std::string::npos) pre.replace(k, 2, alt);
-                else pre += " " + alt;
-                h += (h.empty() ? "" : " ") + pre;
-            }
-        // Progress, so the player sees how far along the unlock is.
-        if (layout == 1 && achDb) {  // Type B: 2 of the ship's 3 achievements
-            int got = 0, total = 0;
-            std::string missing;
-            for (const data::AchievementDef& d : achDb->all()) {
-                if (d.ship.empty() || game::Profile::familyOf(d.ship) != fam) continue;
-                ++total;
-                if (profile.hasAchievement(d.id)) {
-                    ++got;
-                } else {
-                    missing += (missing.empty() ? "" : ", ") + d.name;
-                }
-            }
-            if (total > 0) {
-                char p[48];
-                snprintf(p, sizeof p, " (%d/%d done)", got, total);
-                h += p;
-                if (!missing.empty()) h += " To do: " + missing + ".";
-            }
-        } else if (layout == 2) {  // Type C needs Type B first
-            if (!profile.unlocked(game::Profile::blueprint(fam, 1))) h += " (Type B is still locked.)";
-        } else if (layout == 0 && std::string(f.base) == "PLAYER_SHIP_ANAEROBIC") {  // Lanius: 4 other ships
-            int n = 0;
-            for (int i = 1; i < game::Profile::familyCount(); ++i)
-                if (std::string(game::Profile::family(i).base) != "PLAYER_SHIP_ANAEROBIC" &&
-                    profile.unlocked(game::Profile::blueprint(i, 0)))
-                    ++n;
-            char p[48];
-            snprintf(p, sizeof p, " (%d/4 unlocked)", n > 4 ? 4 : n);
-            h += p;
-        }
-        return h;
+        return ui::shipUnlockHint(text, bps, profile, achDb, fam, layout);
     }
     // Every frame of a run: achievements, unlocks, their toasts, profile writes.
     void metaTick(float dt) {
@@ -2131,44 +2340,31 @@ struct ShipViewer {
         };
         switch (p) {
             case Page::Main:
-                add(Item::Action, kResume, "Resume");
-                if (runMode && run.active() && run.canOpenStore()) {
-                    add(Item::Action, kOpenStore, "Store");
-                    snprintf(out[n - 1].note, sizeof out[n - 1].note, "%s",
-                             "Reopen this beacon's store (also: star map, SQUARE).");
-                }
-                if (runMode && run.active() && !runBlob.empty() && saveEnabled) {
-                    add(Item::Action, kSaveGame, "Save game");
-                    snprintf(out[n - 1].note, sizeof out[n - 1].note, "%s",
-                             "Saves the last checkpoint (your arrival at this beacon) to a save slot. "
-                             "LOAD on the main menu brings it back.");
-                }
-                add(Item::Action, kSaveStations, "Save crew stations (here)");
-                add(Item::Sub, kOpenHangar, "New run: choose ship");
-                add(Item::Action, kNewRun, "New run (same ship)");
-                {
-                    char s[24];
-                    snprintf(s, sizeof s, "%d/%d", profile.achievementCount(), achDb ? int(achDb->all().size()) : 0);
-                    add(Item::Sub, kOpenAchievements, "Achievements (%s)", s);
-                }
-                add(Item::Sub, kOpenSettings, "Settings");
-                add(Item::Sub, kOpenHelp, "Controls help");
-                add(Item::Sub, kOpenDev, "Developer");
-                add(Item::Action, kMainMenu, "Main menu");
+                // Pause menu (the original's: CONTINUE, MAIN MENU, HANGAR, RESTART, OPTIONS, CONTROLS,
+                // SAVE+QUIT), plus STORE when one is here and the developer page. Drawn as buttons.
+                add(Item::Action, kResume, "CONTINUE");
+                if (runMode && run.active() && run.canOpenStore()) add(Item::Action, kOpenStore, "STORE");
+                add(Item::Action, kMainMenu, "MAIN MENU");
+                add(Item::Sub, kOpenHangar, "HANGAR");
+                add(Item::Action, kNewRun, "RESTART");
+                add(Item::Sub, kOpenSettings, "OPTIONS");
+                add(Item::Sub, kOpenHelp, "CONTROLS");
+                if (runMode && run.active() && !runBlob.empty() && saveEnabled) add(Item::Action, kSaveGame, "SAVE GAME");
+                add(Item::Sub, kOpenDev, "DEVELOPER");
                 break;
             case Page::Settings: {
-                add(Item::Sub, kOpenSettingsControls, "Controls");
-                char v[8];
-                snprintf(v, sizeof v, "%d", settings->musicVolume);
-                add(Item::Choice, kMusicVolume, "Music volume: %s", v);
-                snprintf(v, sizeof v, "%d", settings->soundVolume);
-                add(Item::Choice, kSoundVolume, "Sound volume: %s", v);
+                // Options window (drawOptions): CONTROLS panel, INTERFACE panel, AUDIO sliders, CLOSE.
+                add(Item::Choice, kCursorSpeed, "Cursor speed: %s", kSpeed[settings->cursorSpeed]);
+                add(Item::Sub, kControlsHelp, "Button layout");
+                add(Item::Toggle, kHintBar, "Hint bar: %s", settings->showHints ? "On" : "Off");
+                add(Item::Toggle, kDevOverlay, "Debug info: %s", settings->debugOverlay ? "On" : "Off");
+                add(Item::Choice, kSoundVolume, "Sound Volume");
+                add(Item::Choice, kMusicVolume, "Music Volume");
                 break;
             }
             case Page::SettingsControls:
                 add(Item::Choice, kCursorSpeed, "Cursor speed: %s", kSpeed[settings->cursorSpeed]);
                 add(Item::Toggle, kHintBar, "Hint bar: %s", settings->showHints ? "On" : "Off");
-                add(Item::Toggle, kPowerBars, "Select power bars: %s", settings->selectPowerBars ? "On" : "Off");
                 add(Item::Sub, kControlsHelp, "Button layout");
                 break;
             case Page::Dev:
@@ -2193,31 +2389,6 @@ struct ShipViewer {
                 add(Item::Action, kDevFonts, "Font viewer");
                 add(Item::Action, kDevUnlockAll, "Unlock all ships and layouts");
                 add(Item::Action, kDevResetProfile, "Reset unlocks and achievements");
-                break;
-            case Page::Hangar:
-                add(Item::Choice, kDifficulty, "Difficulty: %s", game::Run::difficultyName(settings->difficulty));
-                {
-                    static const char* const kDiffNote[3] = {
-                        "Easy: 30 starting scrap, more scrap from rewards, weaker enemies (one sector behind).",
-                        "Normal: 10 starting scrap. The standard game.",
-                        "Hard: no starting scrap, less scrap from rewards, enemies get extra upgrades and aim "
-                        "at your key systems."};
-                    snprintf(out[n - 1].note, sizeof out[n - 1].note, "%s", kDiffNote[settings->difficulty]);
-                }
-                // By family in unlock-chain order, layouts A/B/C; locked ones dimmed with the hint.
-                for (int f = 0; f < game::Profile::familyCount(); ++f)
-                    for (int l = 0; l < game::Profile::family(f).layouts && n < kMaxItems; ++l) {
-                        const std::string bpn = game::Profile::blueprint(f, l);
-                        const int idx = shipIndex(bpn);
-                        if (idx < 0) continue;
-                        const bool open = profile.unlocked(bpn);
-                        char lbl[48];
-                        snprintf(lbl, sizeof lbl, "%.26s  Type %c%s", shipClassName(bpn), char('A' + l), open ? "" : "  (locked)");
-                        add(Item::Action, kHangarShip0 + idx, "%s", lbl);
-                        Item& it = out[n - 1];
-                        it.dim = !open;
-                        if (!open) snprintf(it.note, sizeof it.note, "%s", unlockHint(f, l).c_str());
-                    }
                 break;
             case Page::Achievements:
                 if (achDb)
@@ -2245,7 +2416,6 @@ struct ShipViewer {
             case Page::Settings: return "SETTINGS";
             case Page::SettingsControls: return "SETTINGS > CONTROLS";
             case Page::Dev: return "DEVELOPER";
-            case Page::Hangar: return "NEW RUN: CHOOSE SHIP";
             case Page::Achievements: return "ACHIEVEMENTS";
             case Page::Help: return "CONTROLS";
         }
@@ -2282,6 +2452,23 @@ struct ShipViewer {
             menuOpen = false;
             return;
         }
+        if (pageStack[pageDepth - 1] == Page::Main) {  // pause menu: RIGHT moves into the ship achievements
+            const int na = int(pauseShipAch().size());
+            if (pauseFocus == 1) {
+                if (in.pressed & BTN_RIGHT && pauseAch + 1 < na) ++pauseAch;
+                if (in.pressed & BTN_LEFT) {
+                    if (pauseAch > 0) --pauseAch;
+                    else pauseFocus = 0;
+                }
+                if (in.pressed & (BTN_UP | BTN_DOWN | BTN_CIRCLE | BTN_SELECT) || na == 0) pauseFocus = 0;
+                return;
+            }
+            if (in.pressed & BTN_RIGHT && na > 0) {
+                pauseFocus = 1;
+                pauseAch = 0;
+                return;
+            }
+        }
         if (in.pressed & (BTN_CIRCLE | BTN_SELECT)) {
             popPage();
             return;
@@ -2297,10 +2484,11 @@ struct ShipViewer {
         bool act = in.pressed & BTN_CROSS;
         const Item& it = items[sel];
         bool valueKey = dir && (it.kind == Item::Toggle || it.kind == Item::Choice);
-        bool enterKey = dir > 0 && it.kind == Item::Sub;
+        bool enterKey = dir > 0 && it.kind == Item::Sub && page != Page::Main;
         if (!act && !valueKey && !enterKey) return;
         switch (it.id) {
             case kResume: menuOpen = false; break;
+            case kCloseOptions: popPage(); break;
             case kOpenStore:
                 menuOpen = false;
                 run.toast.clear();
@@ -2323,15 +2511,12 @@ struct ShipViewer {
             case kMusicVolume:
             case kSoundVolume: {
                 int& v = it.id == kMusicVolume ? settings->musicVolume : settings->soundVolume;
-                v = (v + (dir ? dir : 1) + 11) % 11;  // 0..10, wraps
+                if (dir) v = v + dir < 0 ? 0 : v + dir > 10 ? 10 : v + dir;  // slider
+                else v = (v + 1) % 11;                                     // X steps up and wraps
                 settings->save();
                 if (it.id == kSoundVolume) sfx("powerUpSystem");  // sample at the new volume
                 break;
             }
-            case kPowerBars:
-                settings->selectPowerBars = !settings->selectPowerBars;
-                settings->save();
-                break;
             case kDifficulty:
                 settings->difficulty = (settings->difficulty + (dir ? dir : 1) + 3) % 3;
                 settings->save();
@@ -2367,7 +2552,7 @@ struct ShipViewer {
                 loaded = -1;
                 menuOpen = false;
                 break;
-            case kOpenHangar: pushPage(Page::Hangar); break;
+            case kOpenHangar: openHangar(); break;
             case kOpenAchievements: pushPage(Page::Achievements); break;
             case kDevUnlockAll:
                 profile.unlockAll();
@@ -2381,19 +2566,6 @@ struct ShipViewer {
                 say("Unlocks and achievements reset");
                 break;
             default:
-                if (it.id >= kHangarShip0 && it.id < kHangarShip0 + int(bps.playerShips().size())) {
-                    if (it.dim) {
-                        say("Locked: see the hint below");
-                        break;
-                    }
-                    cur = it.id - kHangarShip0;
-                    runMode = true;
-                    loaded = -1;
-                    menuOpen = false;
-                    title = false;           // from the main menu: New Game
-                    allowContinue = false;   // a new run replaces the saved one
-                    runStarted = true;       // startRun() via loaded != cur, no continue attempt
-                }
                 break;
             case kSandbox:
                 runMode = false;
@@ -2521,11 +2693,22 @@ struct ShipViewer {
                     snprintf(out, n, "{X} Star map / jump%s", tail);
                 return;
             case ui::TargetKind::EnemyRoom: {
+                // Our boarders: same orders as crew at home (select in room / move selected).
+                bool boardSel = false, boardHere = false;
+                for (int i = 0; i < enemy.crewCount(); ++i) {
+                    boardSel |= enemyView.selected(i) && boardOrderable(i);
+                    boardHere |= boardOrderable(i) && enemy.crew(i).room == t.id;
+                }
+                const char* back = input.enemyFocus() ? "  {L} Own ship" : "";
                 const int b = crystalBoarder(t.id);
-                if (b < 0) break;
-                char lk[48];
-                lockdownText(enemy.crew(b), lk, sizeof lk);
-                snprintf(out, n, "{L}+{SELECT} %s%s", lk, tail);
+                char lk[48] = "";
+                if (b >= 0) lockdownText(enemy.crew(b), lk, sizeof lk);
+                if (boardSel) snprintf(out, n, "{X} Move boarders here  {O} Deselect%s%s", back, tail);
+                else if (boardHere)
+                    snprintf(out, n, "{X} Select boarder%s%s%s%s", lk[0] ? "  {L}+{SELECT} " : "", lk, back, tail);
+                else if (lk[0]) snprintf(out, n, "{L}+{SELECT} %s%s", lk, tail);
+                else if (input.enemyFocus()) snprintf(out, n, "{DPAD} Enemy rooms%s%s", back, tail);
+                else break;
                 return;
             }
             default: break;
@@ -2545,6 +2728,14 @@ struct ShipViewer {
         int sel = pageSel[pageDepth - 1];
         static Item items[kMaxItems];  // static: large rows, keep them off the stack
         int n = menuItems(page, items);
+        if (page == Page::Main) {
+            drawPause(items, n, sel);
+            return;
+        }
+        if (page == Page::Settings) {
+            drawOptions(items, n, sel);
+            return;
+        }
         font->draw(120, 30, pageTitle(page), hi);
         // Scrolling window: rows between y=56 and the help line at 236 (or the note box).
         bool notes = false;
@@ -2561,7 +2752,7 @@ struct ShipViewer {
             if (first < 0) first = 0;
             if (first > n - rows) first = n - rows;
         }
-        int y = 56;
+        int y = 30;
         for (int i = first; i < n && i < first + rows; ++i) {
             lf->draw(float(x0), float(y), items[i].label, i == sel ? hi : items[i].dim ? dim : white);
             if (items[i].kind == Item::Sub)
@@ -2604,13 +2795,154 @@ struct ShipViewer {
         icons->drawRich(*small, 70, 240, "{UPDOWN} Choose  {X} Open/change  {LEFTRIGHT} Change  {O} Back  {START} Close", dim);
     }
 
+    // Pause menu like the original's: a column of buttons on the left; difficulty, AE content and the
+    // current ship's achievements (RIGHT moves into them, tooltip below) on the right.
+    void drawPause(const Item* items, int n, int sel) {
+        ui::Skin sk = runUi.skin;
+        sk.qb = &batch;
+        if (!sk.ok()) return;
+        using namespace ui::col;
+        const int bx = 12, bw = 118, bh = 20, gap = 3;
+        const int h = 10 + n * (bh + gap) + 6;
+        sk.window(bx - 6, 12, bw + 12, h);
+        int y = 18;
+        for (int i = 0; i < n; ++i) {
+            sk.button(bx, y, bw, bh, items[i].label, i == sel && pauseFocus == 0 ? 1 : 0);
+            y += bh + gap + (i == 0 ? 6 : 0);  // CONTINUE stands apart, like the original
+        }
+        // Difficulty / AE content boxes and the ship's achievements (the original's info_difficulty,
+        // info_dlc, info_achievements look, drawn larger so the labels fit at 480x272).
+        const int rx = 152, ry = 14;
+        const int diff = runMode && run.active() ? run.difficulty : settings->difficulty;
+        auto labelBar = [&](int x, int y, int w, const char* label) {
+            sk.box(x + 4, y + 4, w - 8, 15);
+            sk.body->draw(float(x + (w - sk.body->measure(label)) / 2), sk.body->inkCenterY(label, float(y) + 11.5f), label, kText);
+        };
+        auto infoBox = [&](int x, const char* label, const char* value) {
+            sk.window(x, ry, 104, 42);
+            labelBar(x, ry, 104, label);
+            sk.head->draw(float(x + (104 - sk.head->measure(value)) / 2), sk.head->inkCenterY(value, float(ry + 30)), value,
+                          kHeadText);
+        };
+        static const char* const kDiffUp[3] = {"EASY", "NORMAL", "HARD"};
+        infoBox(rx, "Difficulty", kDiffUp[diff < 0 ? 0 : diff > 2 ? 2 : diff]);
+        infoBox(rx + 110, "AE Content", "ENABLED");
+        const int ay = ry + 48, aw = 214, ah = 66;
+        sk.window(rx, ay, aw, ah);
+        labelBar(rx, ay, aw, "Current Ship Achievements");
+        sk.panel(rx + 4, ay + 20, 150, 42);
+        sk.panel(rx + 158, ay + 20, 52, 42);
+        const std::vector<const data::AchievementDef*> ach = pauseShipAch();
+        for (int i = 0; i < int(ach.size()) && i < 3; ++i) {
+            const int ix = rx + 12 + i * 47, iy = ay + 25;
+            const bool got = profile.hasAchievement(ach[size_t(i)]->id);
+            if (const gfx::Texture* t = cache.get(ach[size_t(i)]->img.c_str())) {
+                batch.flush();
+                plat::Sprite sp{float(ix), float(iy), 32, 32, 0, 0, float(t->w), float(t->h), got ? 0xFFFFFFFFu : 0xFF707070u};
+                plat::drawSprites(t->handle, &sp, 1, false);
+            }
+            const bool on = pauseFocus == 1 && pauseAch == i;
+            const uint32_t e = on ? kSel : got ? kText : rgba(120, 120, 120);
+            for (int r = 1; r <= (on ? 2 : 1); ++r) {
+                batch.rect(ix - r, iy - r, 32 + 2 * r, 1, e);
+                batch.rect(ix - r, iy + 31 + r, 32 + 2 * r, 1, e);
+                batch.rect(ix - r, iy - r, 1, 32 + 2 * r, e);
+                batch.rect(ix + 31 + r, iy - r, 1, 32 + 2 * r, e);
+            }
+            batch.flush();
+        }
+        {  // trophy: a flagship victory with this ship
+            const std::string bp = runMode && run.active() ? run.shipName : "";
+            const int fam = game::Profile::familyOf(bp);
+            bool won = false;
+            for (int l = 0; fam >= 0 && l < game::Profile::family(fam).layouts; ++l) won |= profile.won(game::Profile::blueprint(fam, l));
+            const uint32_t c = won ? rgba(255, 210, 60) : rgba(110, 110, 110);
+            const int tx = rx + 178, ty = ay + 30;  // cup: bowl, handles, stem, base
+            batch.rect(tx, ty, 13, 8, c);
+            batch.rect(tx + 2, ty + 8, 9, 2, c);
+            batch.rect(tx + 5, ty + 10, 3, 5, c);
+            batch.rect(tx + 2, ty + 15, 9, 3, c);
+            batch.rect(tx - 3, ty + 1, 3, 2, c);
+            batch.rect(tx - 3, ty + 1, 2, 5, c);
+            batch.rect(tx + 13, ty + 1, 3, 2, c);
+            batch.rect(tx + 14, ty + 1, 2, 5, c);
+            batch.flush();
+        }
+        if (pauseFocus == 1 && pauseAch < int(ach.size())) {
+            const data::AchievementDef& d = *ach[size_t(pauseAch)];
+            std::string t = d.desc + (profile.hasAchievement(d.id) ? "\n\nUnlocked" : "\n\nNot unlocked yet");
+            sk.tooltip(rx, ay + ah + 4, 214, d.name.c_str(), t.c_str());
+        }
+        // PAUSED, faint, like the original's background text.
+        const char* pz = "PAUSED";
+        sk.head->draw(float(240 - sk.head->measure(pz) / 2 + 60), 236, pz, rgba(110, 116, 116));
+        icons->drawRich(*small, 8, 256,
+                        pauseFocus ? "{LEFTRIGHT} Achievements  {O} Back  {START} Close"
+                                   : "{UPDOWN} Choose  {X} Select  {RIGHT} Ship achievements  {START} Close",
+                        rgba(190, 195, 205));
+    }
+
+    // Options window like the original's: tab "OPTIONS", panels CONTROLS / INTERFACE, AUDIO sliders, CLOSE.
+    void drawOptions(const Item* items, int n, int sel) {
+        ui::Skin sk = runUi.skin;
+        sk.qb = &batch;
+        if (!sk.ok()) return;
+        using namespace ui::col;
+        const int x = 10, y = 8, w = 460, h = 222;
+        // Title tab + window.
+        sk.window(x, y + 18, w, h - 18);
+        const int tw = sk.head->measure("OPTIONS") + 34;
+        for (int r = 0; r < 22; ++r) {
+            const int l = r < 5 ? 5 - r : 0;
+            batch.rect(x + 14 + l, y + r, tw + r - l, 1, kPale);
+        }
+        batch.flush();
+        sk.heading(x + 28, y + 6, "OPTIONS");
+        // Panels: left CONTROLS (items 0..1), right INTERFACE (2..3), bottom AUDIO (4..5). No CLOSE button: O.
+        const int pw = (w - 18) / 2, ph = 92, py = y + 44;
+        sk.heading(x + 8, y + 28, "CONTROLS");
+        sk.heading(x + 12 + pw, y + 28, "INTERFACE");
+        auto brownPanel = [&](int px, int pyy, int pww, int phh) {
+            batch.rect(px, pyy, pww, phh, rgba(150, 215, 222));
+            batch.rect(px + 1, pyy + 1, pww - 2, phh - 2, rgba(104, 92, 92, 250));
+            batch.flush();
+        };
+        brownPanel(x + 6, py, pw, ph);
+        brownPanel(x + 12 + pw, py, pw, ph);
+        auto row = [&](int i, int rx, int ry) {
+            if (i >= n) return;
+            const bool on = i == sel;
+            if (on) {
+                batch.rect(rx - 4, ry - 1, pw - 8, 15, rgba(255, 216, 70, 60));
+                batch.flush();
+            }
+            std::string l = items[i].label;
+            if (items[i].kind == Item::Sub) l += "  >";
+            sk.body->draw(float(rx), float(ry), l.c_str(), on ? kSel : kText);
+        };
+        for (int i = 0; i < 2; ++i) row(i, x + 16, py + 8 + i * 18);
+        for (int i = 2; i < 4; ++i) row(i, x + 22 + pw, py + 8 + (i - 2) * 18);
+        // Audio.
+        const int ax = x + 110, ay = py + ph + 22, aw = 250, ah = 50;
+        sk.heading(ax, ay - 16, "AUDIO");
+        brownPanel(ax, ay, aw, ah);
+        for (int i = 4; i < 6 && i < n; ++i) {
+            const int ry = ay + 8 + (i - 4) * 20;
+            const bool on = i == sel;
+            sk.body->draw(float(ax + 10), float(ry), items[i].label, on ? kSel : kText);
+            const int v = items[i].id == kMusicVolume ? settings->musicVolume : settings->soundVolume;
+            sk.slider(ax + 110, ry + 3, 120, v, 10, on);
+        }
+        if (sel >= 0 && sel < n && items[sel].note[0]) small->draw(16, 236, items[sel].note, rgba(200, 205, 215));
+        icons->drawRich(*small, 16, 248, "{UPDOWN} Choose  {LEFTRIGHT} Change  {X} Select  {O} Close", rgba(190, 195, 205));
+    }
+
     void drawControls() {
         static const char* kLines[] = {
             "#BASIC",
             "{NUB} Move cursor",
-            "{DPAD} Jump cursor between rooms / doors / crew",
-            "{L} (tap) Switch D-pad between rooms, doors, crew",
-            "    (+ power bars if Menu > Select power bars is on)",
+            "{DPAD} Jump cursor between rooms / doors",
+            "{L} (tap) Switch D-pad between rooms and doors",
             "{X} Select crew / move crew to room / open-close door",
             "{X} on the FTL button (bottom) Star map / jump",
             "{O} Cancel, deselect",
@@ -2684,7 +3016,8 @@ struct ShipViewer {
     void drawStatusHud() {
         drawHullRow();
         const game::Ship& s = sim;
-        drawStatusHudRest(s);
+        // Store / ship screen up: their windows reach into the shields row; only the top row stays.
+        if (!(runMode && runUi.dimsHud(run))) drawStatusHudRest(s);
     }
 
     // Top row: hull bar, scrap / fuel / missiles / drone parts. Also redrawn above the store and
@@ -3075,7 +3408,7 @@ struct ShipViewer {
                            : e == "nebula" ? "NEBULA" : e.c_str();
             // Original warning triangle (img/warnings/danger_*) before the name.
             const char* ic = e == "asteroid" ? "danger_asteroids" : e == "sun" ? "danger_star" : e == "pulsar" ? "danger_pulsar"
-                           : e == "storm" ? "danger_storm" : e == "PDS" ? "danger_pds" : e == "nebula" ? "danger_nebula" : nullptr;
+                           : e == "storm" ? "danger_storm" : e == "PDS" ? (battle.asbFriendly() ? "danger_pds_green" : "danger_pds") : e == "nebula" ? "danger_nebula" : nullptr;
             int tx = kEnemyPanelX + 4;
             if (ic) {
                 char ip[64];
@@ -3083,6 +3416,25 @@ struct ShipViewer {
                 if (const gfx::Texture* it = uiTex(ip, tx, kEnemyPanelY + 12 - 2)) tx += int(it->w) + 3;
             }
             small->draw(float(tx), float(kEnemyPanelY + 12), nm, rgba(255, 150, 90));
+            if (battle.asbFriendly())  // friendly batteries: green note under the icon (text_misc warning_pds_allies)
+                small->draw(float(tx), float(kEnemyPanelY + 24), text.get("warning_pds_allies"), rgba(120, 255, 140));
+        }
+        if (small && battle.asbLocked() && battle.asbTarget() == 0) {  // lock-on signal: a real shot is coming
+            std::string m = text.get("warning_pds_locked");
+            const bool on = (plat::timeUs() / 250000) & 1;
+            int y = 30;
+            for (size_t pos = 0; pos <= m.size();) {  // text has a literal "\n" (or newline) between the lines
+                size_t e2 = m.find("\\n", pos), skip = 2;
+                const size_t nl = m.find('\n', pos);
+                if (nl != std::string::npos && (e2 == std::string::npos || nl < e2)) e2 = nl, skip = 1;
+                if (e2 == std::string::npos) e2 = m.size(), skip = 0;
+                const std::string line = m.substr(pos, e2 - pos);
+                small->draw(float(plat::kScreenW / 2 - small->measure(line.c_str()) / 2), float(y), line.c_str(),
+                            on ? rgba(255, 70, 50) : rgba(255, 190, 90));
+                y += 11;
+                pos = e2 + skip;
+                if (!skip) break;
+            }
         }
         const char* msg = nullptr;
         uint32_t col = rgba(120, 255, 140);
@@ -3643,7 +3995,7 @@ struct ShipViewer {
     // Always-visible badge showing what the D-pad jumps between, plus a flash of every
     // target of that kind and a short toast right after the mode changes (L tap).
     void drawDpadCue() {
-        const ui::TargetKind kinds[] = {ui::TargetKind::Room, ui::TargetKind::Door, ui::TargetKind::System};
+        const ui::TargetKind kinds[] = {ui::TargetKind::Room, ui::TargetKind::Door};
         const ui::TargetKind want = kinds[int(input.dpadMode())];
         const char* name = ui::HybridInput::dpadModeName(input.dpadMode());
         if (modeFlash > 0) {
@@ -3762,7 +4114,7 @@ struct ShipViewer {
     }
     bool titleEnabled(int b) const {
         if (b == kTContinue) return titleHasSave;
-        return b != kTTutorial && b != kTCredits;  // not implemented yet (M10)
+        return b != kTTutorial;  // not implemented yet (M10)
     }
     void enterTitle() {
         titleHasSave = !game::Run::savedShip(runBlob).empty();
@@ -3804,8 +4156,9 @@ struct ShipViewer {
                 loaded = -1;
                 break;
             case kTLoad: wantListLoad = true; break;  // the system save list (pumpSaves)
-            case kTNewGame: openTitlePage(Page::Hangar); break;
-            case kTStats: openTitlePage(Page::Achievements); break;
+            case kTNewGame: openHangar(); break;
+            case kTStats: openScores(false); break;
+            case kTCredits: openCredits(false); break;
             case kTOptions: openTitlePage(Page::Settings); break;
             case kTQuit: quitRequested = true; break;
             default: break;
@@ -3855,7 +4208,36 @@ struct ShipViewer {
         plat::endFrame();
     }
 
+    void drawCredits() {
+        plat::beginFrame(rgba(0, 0, 0));
+        credits.draw(batch, cache);
+        if (small && icons) {
+            const char* h = "{X} Hold: fast  {O} Skip";
+            batch.clear();
+            batch.rect(0, plat::kScreenH - 16, icons->measureRich(*small, h) + 8, 16, rgba(0, 0, 0, 170));
+            batch.flush();
+            icons->drawRich(*small, 4, plat::kScreenH - 17, h, rgba(225, 225, 230));
+        }
+        plat::endFrame();
+    }
+
     void draw() {
+        if (scoreUi.isOpen()) {
+            plat::beginFrame(rgba(0, 0, 0));
+            scoreUi.draw();
+            plat::endFrame();
+            return;
+        }
+        if (credits.running()) {
+            drawCredits();
+            return;
+        }
+        if (hangar.isOpen()) {
+            plat::beginFrame(rgba(0, 0, 0));
+            hangar.draw();
+            plat::endFrame();
+            return;
+        }
         if (title) {
             drawTitle();
             return;
@@ -3895,8 +4277,10 @@ struct ShipViewer {
                 if (!enemy.destroyed()) {
                     const int lvl = sensorLevel();
                     drawEnemyIon();
-                    if (lvl >= 4) drawEnemyPower();
-                    if (lvl >= 3) drawEnemyCharge();
+                    // Our hacking drone shows the hacked system's power (and the weapons' charge) at any level.
+                    drawEnemyPower(lvl < 4);
+                    const game::SystemState* ew = enemy.system(data::SYS_WEAPONS);
+                    if (lvl >= 3 || (ew && ew->hackAttached)) drawEnemyCharge();
                 }
                 drawHullAndShields(kEnemyPanelX + 4, kEnemyPanelY + kEnemyPanelH - 18, enemy, true);
                 if (enemy.ftlCharge() < 1.0f && small) {  // enemy charging its FTL drive to escape
@@ -4059,15 +4443,40 @@ void fatalScreen(const char* msg) {
     }
 }
 
-// "Verifying game files..." with a progress bar (the exe hash takes a moment on the PSP).
+// Loading screen like the original (img/main_menus/Loading_main + Loading_bar ticks clipped to the
+// progress). Art is stored at 0.5 and drawn 1:1 (crisp). Falls back to text if art is missing.
+gfx::TextureCache* g_loadCache = nullptr;
+
 void verifyProgress(uint64_t done, uint64_t total, void*) {
     gfx::QuadBatch& b = g_fatalBatch;
     plat::beginFrame(rgba(0, 0, 0));
     b.clear();
-    gfx::debugText(b, 16, 110, "Verifying game files...", rgba(255, 255, 255), 2);
-    const int w = 448;
-    b.rect(16, 140, w, 8, rgba(50, 50, 60));
-    b.rect(16, 140, total ? int(uint64_t(w) * done / total) : 0, 8, rgba(240, 200, 60));
+    const float frac = total ? float(double(done) / double(total)) : 0.f;
+    const gfx::Texture* main = g_loadCache ? g_loadCache->get("img/main_menus/Loading_main.png") : nullptr;
+    const gfx::Texture* bar = g_loadCache ? g_loadCache->get("img/main_menus/Loading_bar.png") : nullptr;
+    if (main) {
+        // Drawn at the art's original size (1280x720-space px, the old 2x-of-half size) from the
+        // full-resolution copy: crisp. Integer screen scale k = sx/sy of the stored copy.
+        const float k = main->sx() > 0 ? 1.0f / main->sx() : 1.0f;  // 1 (full-res PAK) or 2 (old 0.5 PAK)
+        const float x = floorf((plat::kScreenW - main->w * k) / 2), y = floorf((plat::kScreenH - main->h * k) / 2);
+        plat::Sprite sp{x, y, main->w * k, main->h * k, 0, 0, float(main->w), float(main->h), 0xFFFFFFFF};
+        plat::drawSprites(main->handle, &sp, 1, false);
+        if (bar) {
+            // ticks span x 16..190, y 51..59 of the 256x128 sheet (original px), which overlays Loading_main at its origin
+            const float bs = bar->sx() > 0 ? bar->sx() : 1.0f;  // original -> stored px
+            const float tx0 = 16 * bs, tx1 = 190 * bs, ty0 = 51 * bs, ty1 = 59 * bs;
+            const float cw = floorf((tx1 - tx0) * frac);
+            const float kb = 1.0f / bs;  // stored -> screen (original size)
+            if (cw >= 1) {
+                // trough inside Loading_main: x 11..188, y 46..57 -> 174x8 ticks centred at (13, 48)
+                plat::Sprite t{x + 13, y + 48, cw * kb, (ty1 - ty0) * kb, tx0, ty0, tx0 + cw, ty1, 0xFFFFFFFF};
+                plat::drawSprites(bar->handle, &t, 1, false);
+            }
+        }
+    } else {
+        gfx::debugText(b, 16, 110, "Loading...", rgba(255, 255, 255), 2);
+        b.rect(16, 140, int(448 * frac), 8, rgba(240, 200, 60));
+    }
     b.flush();
     plat::endFrame();
 }
@@ -4135,6 +4544,8 @@ int main(int, char**) {
         plat::shutdown();
         return 0;
     }
+    static gfx::TextureCache loadCache(pak);
+    g_loadCache = &loadCache;
     if (!ownerCheck(pak)) {
         plat::shutdown();
         return 0;
@@ -4172,12 +4583,20 @@ int main(int, char**) {
     sv.icons = &icons;
     sv.settings = &settings;
     sv.events = &events;
+    sv.credits.label = &smallFont;
+    sv.credits.name = bodyFont.valid() ? &bodyFont : &smallFont;
+    sv.credits.big = &uiFont;
     sv.runUi.title = &uiFont;
     sv.runUi.body = bodyFont.valid() ? &bodyFont : &smallFont;
     sv.runUi.small = &smallFont;
     sv.runUi.icons = &icons;
     sv.runUi.tc = &sv.cache;
     sv.runUi.info = ui::ItemInfoSources{&bps, &text, &anims};
+    sv.runUi.skin = ui::Skin{&sv.cache, sv.outlined ? sv.outlined : &uiFont, &uiFont, sv.runUi.body, &smallFont, &icons,
+                             &sv.batch};
+    sv.runUi.skin.anims = &anims;
+    static gfx::Font wideFont;
+    if (wideFont.load(pak, "fonts/c&cnew.font") && wideFont.valid()) sv.runUi.skin.wide = &wideFont;
     if (const char* e = getenv("FTLPSP_SANDBOX")) sv.runMode = atoi(e) == 0;
     if (const char* e = getenv("FTLPSP_SEED")) {
         sv.runSeed = uint64_t(atoll(e));
@@ -4187,6 +4606,19 @@ int main(int, char**) {
     }
     if (const char* e = getenv("FTLPSP_NOSAVE")) sv.saveEnabled = atoi(e) == 0;
     sv.achDb = &achievements;
+    sv.scoreUi.skin = sv.runUi.skin;
+    sv.scoreUi.profile = &sv.profile;
+    sv.scoreUi.achievements = &achievements;
+    sv.scoreUi.text = &text;
+    sv.scoreUi.bps = &bps;
+    sv.hangar.skin = sv.runUi.skin;
+    sv.hangar.pak = &pak;
+    sv.hangar.bps = &bps;
+    sv.hangar.anims = &anims;
+    sv.hangar.text = &text;
+    sv.hangar.profile = &sv.profile;
+    sv.hangar.achievements = &achievements;
+    sv.hangar.settings = &settings;
     sv.loadProfile();
     sv.bootSaves();
     static audio::Audio sound;
@@ -4239,6 +4671,20 @@ int main(int, char**) {
         if (const char* e = getenv("FTLPSP_TITLE")) showTitle = atoi(e) != 0;
         if (showTitle) sv.enterTitle();
         else sv.title = false;
+        // Dev: FTLPSP_HANGAR=1 boots into the hangar (over the main menu; FTLPSP_SHIP picks the ship shown).
+        if (const char* e = getenv("FTLPSP_HANGAR"))
+            if (atoi(e) != 0) {
+                sv.enterTitle();
+                sv.openHangar();
+            }
+        // Dev: FTLPSP_CREDITS=1 starts the menu credits, =2 the victory credits (fake ship + crew); FTLPSP_CREDITS_AT=px skips ahead.
+        // Dev: FTLPSP_STATS=1 opens the stats screen (as from the main menu).
+        if (const char* e = getenv("FTLPSP_STATS"))
+            if (atoi(e) != 0) sv.openScores(false);
+        if (const char* e = getenv("FTLPSP_CREDITS")) {
+            sv.credits.start(pak, text, atoi(e) == 2, "Kestrel Cruiser", {"Aisha", "Breckon", "Magne"});
+            if (const char* at = getenv("FTLPSP_CREDITS_AT")) sv.credits.update(float(atoi(at)) / ui::Credits::kSpeed, false);
+        }
     }
     static FontViewer fv;
     int mode = 0;  // 0 ship, 1 textures, 2 fonts

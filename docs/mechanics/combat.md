@@ -161,9 +161,10 @@ crew `amount` + up to sector/2 extra (≤ `max`). Real FTL scaling also depends 
   Packed by the converter at 0.375 like other world art (T8, 15-40 KB each).
 - Player cloaked: the hull fades out completely, the outline art (grey/white lines, faint teal fill) is
   drawn tinted cyan; rooms, crew and the shield bubble stay visible.
-- Enemy cloaked: the hull stays ~55 % visible under the untinted outline art; the interior is not drawn
-  at all unless our crew is aboard (wiki "Cloaking": no view of a cloaked ship's interior; sensors
-  don't help) - then those rooms show as usual.
+- Enemy cloaked: the hull stays ~55 % visible under the untinted outline art; rooms, walls, doors and
+  system icons stay drawn (user-reported original look), but the rooms are dark (no crew, fires etc.)
+  unless our crew is aboard (wiki "Cloaking": no view of a cloaked ship's interior; sensors don't help) -
+  then those rooms show as usual.
 - Fade in / out over 0.5 s (UNVERIFIED). Weapon art fades with the hull.
 
 ### Floating text (img/numbers)

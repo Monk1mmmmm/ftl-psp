@@ -28,7 +28,21 @@ namespace plat {
 namespace {
 
 constexpr int kBufW = 512;
-alignas(16) unsigned int g_list[256 * 1024 / 4];
+// One frame's GE display list. The hangar with its ship list overlay needs > 256 KB (PSP crash
+// 2026-12-08: sceGuGetMemory returned null); endFrame logs new peaks above 64 KB.
+alignas(16) unsigned int g_list[512 * 1024 / 4];
+// sceGuGetMemory that never hands out null: out of list space the batch is dropped (logged once).
+void* guMem(int bytes) {
+    if (sceGuCheckList() + bytes + 1024 > int(sizeof g_list)) {
+        static bool warned = false;
+        if (!warned) {
+            warned = true;
+            plat::log("gu list full: dropping draws (%d KB used)", sceGuCheckList() / 1024);
+        }
+        return nullptr;
+    }
+    return sceGuGetMemory(bytes);
+}
 volatile bool g_quit = false;
 FILE* g_log = nullptr;
 uint32_t g_prevHeld = 0;
@@ -215,7 +229,8 @@ void drawQuads(const Quad* q, int n) {
         sceGuDisable(GU_TEXTURE_2D);
         g_texturing = false;
     }
-    Vtx* v = static_cast<Vtx*>(sceGuGetMemory(n * 2 * sizeof(Vtx)));
+    Vtx* v = static_cast<Vtx*>(guMem(int(n * 2 * sizeof(Vtx))));
+    if (!v) return;
     for (int i = 0; i < n; ++i) {
         v[i * 2 + 0] = {q[i].abgr, q[i].x, q[i].y, 0, 0};
         v[i * 2 + 1] = {q[i].abgr, int16_t(q[i].x + q[i].w), int16_t(q[i].y + q[i].h), 0, 0};
@@ -229,6 +244,14 @@ void oskPump();
 }
 
 void endFrame() {
+    {  // display-list use: log new peaks above 64 KB (the list is sizeof g_list)
+        static int peak = 0;
+        const int used = sceGuCheckList();
+        if (used > peak && used > 64 * 1024) {
+            peak = used;
+            log("gu list peak %d KB of %d KB", used / 1024, int(sizeof g_list / 1024));
+        }
+    }
     sceGuFinish();
     sceGuSync(0, 0);
     savePump();  // the system utilities draw their dialogs over the finished frame
@@ -280,7 +303,8 @@ void drawSprites(TexHandle t, const Sprite* s, int n, bool linear) {
     }
     const int fmt = GU_TEXTURE_32BITF | GU_COLOR_8888 | GU_VERTEX_32BITF | GU_TRANSFORM_2D;
     if (plain) {
-        TVtx* v = static_cast<TVtx*>(sceGuGetMemory(plain * sizeof(TVtx)));
+        TVtx* v = static_cast<TVtx*>(guMem(int(plain * sizeof(TVtx))));
+        if (!v) return;
         int k = 0;
         for (int i = 0; i < n; ++i) {
             const Sprite& sp = s[i];
@@ -305,7 +329,8 @@ void drawSprites(TexHandle t, const Sprite* s, int n, bool linear) {
         if (k) sceGuDrawArray(GU_SPRITES, fmt, k, nullptr, v);
     }
     if (fancy) {
-        TVtx* v = static_cast<TVtx*>(sceGuGetMemory(fancy * 6 * sizeof(TVtx)));
+        TVtx* v = static_cast<TVtx*>(guMem(int(fancy * 6 * sizeof(TVtx))));
+        if (!v) return;
         int k = 0;
         for (int i = 0; i < n; ++i) {
             const Sprite& sp = s[i];

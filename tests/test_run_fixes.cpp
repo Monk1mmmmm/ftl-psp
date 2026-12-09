@@ -140,6 +140,7 @@ void testStore() {
 
     auto open = [&](game::Run& run, game::Ship& ship) {
         run.shipName = "TEST";
+        run.forceStoreSlots = {game::StoreItem::System};
         run.start(bps, db, text, &ship, 11);
         run.choose(0);
         FCHECK(run.phase() == game::Run::Phase::Store);
@@ -274,6 +275,230 @@ void testStore() {
         FCHECK(!run.sellDrone(0) && !run.sellAugment(0) && !run.sellCargo(0));  // not at a store
         FCHECK(ship.drones().size() == 1 && ship.augments().size() == 1 && run.cargo.size() == 1);
         FCHECK(run.scrap == 147);
+    }
+    {  // no Drone Control: drones can't take a slot, they go to the cargo and sell from there
+        data::ShipBlueprint noDrones = bp;
+        noDrones.systems = {system(data::SYS_ENGINES, 1, true)};
+        game::Ship ship;
+        ship.init(noDrones, L, &bps);
+        FCHECK(!ship.system(data::SYS_DRONES) && ship.droneSlots() == 2);
+        FCHECK(!ship.addDrone(bps.drone("D_S")) && ship.drones().empty());
+        game::Run run;
+        open(run, ship);
+        run.cargo.clear();
+        FCHECK(!run.equipCargo(0));
+        run.cargo = {"D_S"};
+        FCHECK(!run.equipCargo(0) && run.cargo.size() == 1);  // no slot without the system
+        run.scrap = 0;
+        FCHECK(run.sellCargo(0) && run.cargo.empty() && run.scrap == 30);
+    }
+}
+
+// Store generation rules (docs/mechanics/store.md): sections, stock limits, repair, Drone Control.
+void testStoreGen() {
+    using SI = game::StoreItem;
+    static data::EventDb db;
+    loadEvents(db,
+               "<FTL><event name=\"START_BEACON\"><text>A store.</text><store/></event>"
+               "<sectorDescription name=\"CIVILIAN_SECTOR\"><startEvent>START_BEACON</startEvent></sectorDescription></FTL>");
+    static data::TextDb text;
+    static data::Blueprints bps;
+    loadBlueprints(bps,
+                   "<FTL>"
+                   "<weaponBlueprint name=\"W_1\"><cost>30</cost><rarity>1</rarity></weaponBlueprint>"
+                   "<weaponBlueprint name=\"W_2\"><cost>40</cost><rarity>2</rarity></weaponBlueprint>"
+                   "<weaponBlueprint name=\"W_3\"><cost>50</cost><rarity>1</rarity></weaponBlueprint>"
+                   "<weaponBlueprint name=\"W_4\"><cost>60</cost><rarity>3</rarity></weaponBlueprint>"
+                   "<droneBlueprint name=\"COMBAT_1\"><cost>50</cost><rarity>2</rarity></droneBlueprint>"
+                   "<droneBlueprint name=\"DEFENSE_1\"><cost>50</cost><rarity>1</rarity></droneBlueprint>"
+                   "<droneBlueprint name=\"REPAIR\"><cost>30</cost><rarity>1</rarity></droneBlueprint>"
+                   "<droneBlueprint name=\"D_4\"><cost>70</cost><rarity>2</rarity></droneBlueprint>"
+                   "<augBlueprint name=\"A_1\"><cost>50</cost><rarity>1</rarity></augBlueprint>"
+                   "<augBlueprint name=\"A_2\"><cost>60</cost><rarity>2</rarity></augBlueprint>"
+                   "<augBlueprint name=\"A_3\"><cost>70</cost><rarity>1</rarity></augBlueprint>"
+                   "<crewBlueprint name=\"human\"><cost>45</cost></crewBlueprint>"
+                   "<systemBlueprint name=\"shields\"><cost>125</cost></systemBlueprint>"
+                   "<systemBlueprint name=\"medbay\"><cost>50</cost></systemBlueprint>"
+                   "<systemBlueprint name=\"clonebay\"><cost>50</cost></systemBlueprint>"
+                   "<systemBlueprint name=\"drones\"><cost>60</cost></systemBlueprint>"
+                   "<systemBlueprint name=\"teleporter\"><cost>90</cost></systemBlueprint>"
+                   "<systemBlueprint name=\"sensors\"><cost>40</cost></systemBlueprint>"
+                   "<systemBlueprint name=\"doors\"><cost>60</cost></systemBlueprint></FTL>");
+    FCHECK(bps.lootWeapons().size() == 4 && bps.lootDrones().size() == 4 && bps.lootAugments().size() == 3);
+
+    data::ShipLayout L;
+    for (int r = 0; r < 8; ++r) L.rooms[L.roomCount++] = data::Room{r, 2 * r, 0, 2, 2};
+    data::ShipBlueprint bp;
+    bp.name = "TEST";
+    bp.health = 30;
+    bp.maxPower = 8;
+    bp.droneSlots = 2;
+    bp.crewClasses = {"human"};
+    bp.crewCount = 1;
+    auto system = [](data::SystemId id, int room, bool start) {
+        data::ShipSystemDef d;
+        d.id = id;
+        d.room = room;
+        d.power = 1;
+        d.start = start;
+        return d;
+    };
+    bp.systems = {system(data::SYS_PILOT, 0, true),     system(data::SYS_SHIELDS, 1, false),
+                  system(data::SYS_MEDBAY, 2, false),   system(data::SYS_CLONEBAY, 2, false),
+                  system(data::SYS_DRONES, 3, false),   system(data::SYS_TELEPORTER, 4, false),
+                  system(data::SYS_SENSORS, 5, false),  system(data::SYS_DOORS, 6, false)};
+
+    auto open = [&](game::Run& run, game::Ship& ship, uint64_t seed, int sector, std::vector<int> force) {
+        ship.init(bp, L, &bps);
+        run.shipName = "TEST";
+        run.forceStoreSlots = force;
+        run.start(bps, db, text, &ship, seed);
+        run.sector = sector;
+        run.choose(0);
+        FCHECK(run.phase() == game::Run::Phase::Store);
+    };
+
+    int slotsHist[5] = {}, withSystems = 0;
+    const int kStores = 400;
+    for (int seed = 1; seed <= kStores; ++seed) {
+        game::Ship ship;
+        game::Run run;
+        open(run, ship, uint64_t(seed) * 7919, 1, {});
+        const auto& st = run.store();
+        const int ns = run.storeSlots();
+        FCHECK(ns >= 2 && ns <= 4);
+        if (ns >= 0 && ns <= 4) ++slotsHist[ns];
+        int kindOf[4] = {-1, -1, -1, -1}, perSlot[4] = {};
+        bool sys = false, drones = false, droneCtl = false, shields = false, medical = false;
+        for (size_t i = 0; i < st.size(); ++i) {
+            const SI& it = st[i];
+            if (i < 5) {  // resources + repair first, in this order
+                FCHECK(it.slot == -1 && it.kind == SI::Kind(i < 3 ? i : i == 3 ? SI::Repair : SI::RepairAll));
+                continue;
+            }
+            FCHECK(it.slot >= 0 && it.slot < ns);
+            if (it.slot < 0 || it.slot > 3) continue;
+            if (kindOf[it.slot] < 0) kindOf[it.slot] = it.kind;
+            FCHECK(kindOf[it.slot] == it.kind);
+            ++perSlot[it.slot];
+            if (it.kind != SI::Crew)  // no duplicate weapons / drones / augments / systems
+                for (size_t j = 5; j < i; ++j) FCHECK(st[j].name != it.name);
+            sys |= it.kind == SI::System;
+            drones |= it.kind == SI::Drone;
+            droneCtl |= it.kind == SI::System && it.name == "drones";
+            shields |= it.kind == SI::System && it.name == "shields";
+            medical |= it.kind == SI::System && (it.name == "medbay" || it.name == "clonebay");
+            if (it.kind == SI::Crew) FCHECK(it.hire.race == it.name && it.price == 45);
+        }
+        for (int a = 0; a < ns; ++a) {
+            FCHECK(perSlot[a] == 3);
+            for (int b = 0; b < a; ++b) FCHECK(kindOf[a] != kindOf[b]);  // no duplicate categories
+        }
+        if (sys) {  // guaranteed systems
+            ++withSystems;
+            FCHECK(shields && medical);
+            if (drones) FCHECK(droneCtl);
+        }
+        FCHECK(st[0].count >= 3 && st[0].count <= 7 && st[0].price == 3);
+        FCHECK(st[1].count >= 2 && st[1].count <= 6 && st[1].price == 6);
+        FCHECK(st[2].count >= 2 && st[2].count <= 4 && st[2].price == 8);
+        FCHECK(st[3].price == 2 && st[4].price == 2);
+    }
+    // Mike Hopley's store statistics: 2 / 3 / 4 sections ~35 / 28 / 37 %, systems in ~80 %.
+    FCHECK(slotsHist[2] > kStores * 27 / 100 && slotsHist[2] < kStores * 43 / 100);
+    FCHECK(slotsHist[3] > kStores * 20 / 100 && slotsHist[3] < kStores * 36 / 100);
+    FCHECK(slotsHist[4] > kStores * 29 / 100 && slotsHist[4] < kStores * 45 / 100);
+    FCHECK(withSystems > kStores * 72 / 100 && withSystems < kStores * 88 / 100);
+
+    {  // limited resource stock: one unit per purchase
+        game::Ship ship;
+        game::Run run;
+        open(run, ship, 5, 1, {SI::Crew, SI::Weapon});
+        run.scrap = 1000;
+        const int fuel0 = run.fuel, n = run.store()[0].count, m0 = ship.missiles(), nm = run.store()[1].count;
+        for (int k = 0; k < n; ++k) FCHECK(run.buy(0));
+        FCHECK(run.fuel == fuel0 + n && run.store()[0].count == 0 && run.store()[0].soldOut);
+        FCHECK(!run.buy(0) && run.fuel == fuel0 + n && run.scrap == 1000 - 3 * n);
+        for (int k = 0; k < nm; ++k) FCHECK(run.buy(1));
+        FCHECK(!run.buy(1) && ship.missiles() == m0 + nm);
+        FCHECK(run.storeSlots() == 2 && run.store()[5].kind == SI::Crew && run.store()[8].kind == SI::Weapon);
+
+        // crew offers are hired with their rolled skills
+        const int crew0 = ship.crewCount();
+        game::StoreItem& offer = const_cast<game::StoreItem&>(run.store()[5]);
+        offer.hire.skill[game::SK_PILOT] = 2;
+        FCHECK(run.buy(5) && ship.crewCount() == crew0 + 1 && run.store()[5].soldOut);
+        FCHECK(ship.crew(crew0).skillXp[game::SK_PILOT] == 2 * game::skillStep(ship.crew(crew0).race, game::SK_PILOT));
+
+        // stock, sections and crew offers survive a save
+        run.leaveStore();
+        run.snapshot();
+        game::Ship ship2;
+        ship2.init(bp, L, &bps);
+        game::Run run2;
+        FCHECK(run2.restore(run.saveBlob, bps, db, text, &ship2));
+        run2.openStore();
+        FCHECK(run2.store().size() == run.store().size());
+        for (size_t i = 0; i < run2.store().size() && i < run.store().size(); ++i) {
+            const SI &a = run.store()[i], &b = run2.store()[i];
+            FCHECK(a.kind == b.kind && a.name == b.name && a.price == b.price && a.soldOut == b.soldOut);
+            FCHECK(a.slot == b.slot && a.count == b.count && a.bonus == b.bonus && a.hire.name == b.hire.name);
+            for (int k = 0; k < game::SK_COUNT; ++k) FCHECK(a.hire.skill[k] == b.hire.skill[k]);
+        }
+
+        // stock saved before the store rework (5 fields) is dropped and generated again
+        std::string blob = run.saveBlob;
+        size_t at = 0;
+        int lines = 0;
+        while ((at = blob.find("\nstock ", at)) != std::string::npos) {
+            blob.erase(at + 1, blob.find('\n', at + 1) - at);
+            ++lines;
+        }
+        FCHECK(lines == int(run.store().size()));
+        at = blob.find("\nlinks");
+        blob.insert(blob.find('\n', at + 1), "\nstock 0 fuel Fuel 3 0");
+        game::Run run3;
+        game::Ship ship3;
+        ship3.init(bp, L, &bps);
+        FCHECK(run3.restore(blob, bps, db, text, &ship3));
+        for (const game::Beacon& b : run3.beacons()) FCHECK(b.stock.empty());
+    }
+    for (int sector = 1; sector <= 8; ++sector) {  // repair 2 / 3 / 4 scrap per point; FIX ALL
+        game::Ship ship;
+        game::Run run;
+        open(run, ship, 9, sector, {SI::Crew, SI::Augment});
+        const int per = sector <= 3 ? 2 : sector <= 6 ? 3 : 4;
+        FCHECK(run.store()[3].price == per && run.store()[4].price == per);
+        FCHECK(run.repairAllPrice() == 0);
+        run.scrap = 100;
+        FCHECK(!run.buy(4) && !run.buy(3) && run.scrap == 100);  // hull full
+        ship.damageHull(10);
+        FCHECK(run.repairAllPrice() == 10 * per);
+        FCHECK(run.buy(3) && ship.hull() == 21 && run.scrap == 100 - per);
+        FCHECK(run.buy(4) && ship.hull() == 30 && run.scrap == 100 - 10 * per && !run.store()[4].soldOut);
+        ship.damageHull(10);
+        run.scrap = 2 * per + 1;  // FIX ALL short of scrap: as much as it can pay for
+        FCHECK(run.buy(4) && ship.hull() == 22 && run.scrap == 1);
+        FCHECK(!run.buy(4) && ship.hull() == 22);
+    }
+    {  // Drone Control comes with a drone; its price is 60 + half the drone's cost
+        game::Ship ship;
+        game::Run run;
+        open(run, ship, 3, 1, {SI::System, SI::Drone});
+        int at = -1;
+        for (int i = 0; i < int(run.store().size()); ++i)
+            if (run.store()[size_t(i)].name == "drones") at = i;
+        FCHECK(at >= 0);
+        if (at < 0) return;
+        const SI& it = run.store()[size_t(at)];
+        const data::DroneBlueprint* d = bps.drone(it.bonus.c_str());
+        FCHECK(d && (it.bonus == "REPAIR" || it.bonus == "COMBAT_1" || it.bonus == "DEFENSE_1"));
+        FCHECK(d && it.price == 60 + d->cost / 2);
+        run.scrap = 200;
+        FCHECK(run.systemBlocked(it).empty());
+        FCHECK(run.buy(at) && ship.system(data::SYS_DRONES) && ship.drones().size() == 1);
+        FCHECK(!ship.drones().empty() && ship.drones()[0].bp->name == run.store()[size_t(at)].bonus);
+        FCHECK(run.systemBlocked(run.store()[size_t(at)]) == "Already installed");
     }
 }
 
@@ -454,7 +679,7 @@ void testDuplicateAugments() {
     run.snapshot();  // add augment stock (kind 6) through the save: there is no loot table here
     std::string blob = run.saveBlob;
     for (size_t at = blob.find("\nlinks"); at != std::string::npos; at = blob.find("\nlinks", at + 1))
-        blob.insert(blob.find('\n', at + 1), "\nstock 6 A_ONE one 10 0\nstock 6 A_MANY many 10 0");
+        blob.insert(blob.find('\n', at + 1), "\nstock 6 A_ONE one 10 0 0 1\nstock 6 A_MANY many 10 0 0 1");
     FCHECK(run.restore(blob, bps, db, text, &ship));
     ship.augments() = {"A_ONE", "A_MANY"};
     run.scrap = 100;
@@ -670,6 +895,7 @@ void testRunFixes() {
     testDiscardAugment();
     testDuplicateAugments();
     testStore();
+    testStoreGen();
     testRunAugments();
     static data::EventDb db;
     {
@@ -730,7 +956,7 @@ void testRunFixes() {
     run.snapshot();
     std::string blob = run.saveBlob;
     for (size_t at = blob.find("\nlinks"); at != std::string::npos; at = blob.find("\nlinks", at + 1))
-        blob.insert(blob.find('\n', at + 1), "\nstock 4 W_T Gun 10 0");  // kind 4 = Weapon
+        blob.insert(blob.find('\n', at + 1), "\nstock 4 W_T Gun 10 0 0 1");  // kind 4 = Weapon
     FCHECK(run.restore(blob, bps, db, text, &ship));  // ship state is reloaded from the blob
     FCHECK(run.cargo.size() == size_t(game::Run::kCargoMax));  // pending quest etc. round-trips
     bool refused = false;

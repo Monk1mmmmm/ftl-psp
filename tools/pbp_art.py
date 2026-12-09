@@ -19,6 +19,7 @@ from __future__ import annotations
 import argparse
 import os
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -26,9 +27,11 @@ import tempfile
 from PIL import Image
 
 TITLE_TRACK = "audio/music/bp_MUS_TitleScreen.ogg"
-# The XMB loads SND0 into a small buffer: keep the clip under ~500 KB. ATRAC3 LP2 is
-# 132 kbit/s = 16.5 KB/s, so ~28 s.
-MUSIC_SECONDS = 28.0
+# The XMB loads SND0 into a small buffer. Reported limits (psp-game-preview-crop, MIT): a 25 s /
+# ~414 KB clip did not play, 16 s / ~265 KB did; keep it under ~400 KB. ATRAC3 LP2 is
+# 132 kbit/s = 16.5 KB/s, so 20 s ~ 330 KB.
+MUSIC_SECONDS = 20.0
+MAX_KB = 400
 FADE_SECONDS = 3.0
 
 
@@ -55,6 +58,46 @@ def find_atracdenc(given: str | None) -> str:
     raise SystemExit("atracdenc not found (build https://github.com/dcherednik/atracdenc, or pass --atracdenc)")
 
 
+def _riff_chunks(b: bytes) -> dict[bytes, tuple[int, int]]:
+    """RIFF/WAVE chunk id -> (payload offset, size)."""
+    if len(b) < 12 or b[:4] != b"RIFF" or b[8:12] != b"WAVE":
+        raise SystemExit("encoder output is not RIFF/WAVE")
+    out, o = {}, 12
+    while o + 8 <= len(b):
+        key, n = bytes(b[o:o + 4]), struct.unpack_from("<I", b, o + 4)[0]
+        out[key] = (o + 8, n)
+        o += 8 + n + (n & 1)
+    return out
+
+
+def finish_snd0(data: bytes) -> bytes:
+    """Make atracdenc's RIFF look like what the XMB plays: fact = (samples, encoder delay >= 2048)
+    and a standard WAV 'smpl' chunk with one loop over the whole clip (the XMB stays silent
+    without it). Layout per the psp-game-preview-crop notes (MIT), smpl fields per the WAV spec."""
+    b = bytearray(data)
+    c = _riff_chunks(b)
+    if not {b"fmt ", b"fact", b"data"} <= c.keys():
+        raise SystemExit("ATRAC3 RIFF lacks fmt/fact/data")
+    fo, fl = c[b"fact"]
+    fmt = c[b"fmt "][0]
+    tag, ch, rate = struct.unpack_from("<HHI", b, fmt)
+    align = struct.unpack_from("<H", b, fmt + 12)[0]
+    if (tag, ch, rate, align) != (0x270, 2, 44100, 384) or fl < 8:
+        raise SystemExit(f"expected ATRAC3 LP2 stereo 44.1 kHz, got tag {tag:#x} ch {ch} {rate} Hz align {align}")
+    if b"smpl" in c:
+        return bytes(b)
+    delay = max(2048, struct.unpack_from("<I", b, fo + 4)[0])
+    total = c[b"data"][1] // align * 1024 - delay - 69  # 1024 samples per LP2 frame
+    struct.pack_into("<II", b, fo, total, delay)
+    # smpl: manufacturer, product, sample period (ns), MIDI note, pitch fraction, SMPTE format,
+    # SMPTE offset, loop count, sampler data; loop: id, type (forward), start, end, fraction, play count (inf)
+    body = struct.pack("<15I", 0, 0, 22676, 60, 0, 0, 0, 1, 24, 0, 0, delay, total + delay - 1, 0, 0)
+    at = fo + fl + (fl & 1)
+    b[at:at] = b"smpl" + struct.pack("<I", len(body)) + body
+    struct.pack_into("<I", b, 4, len(b) - 8)
+    return bytes(b)
+
+
 def make_snd0(src_path: str, out_path: str, encoder: str, start: float, seconds: float) -> None:
     """Any audio -> 44.1 kHz stereo WAV clip with a fade-out -> ATRAC3 (LP2) in a RIFF container."""
     if not shutil.which("ffmpeg"):
@@ -67,6 +110,10 @@ def make_snd0(src_path: str, out_path: str, encoder: str, start: float, seconds:
                         "-ar", "44100", "-ac", "2", "-c:a", "pcm_s16le", wav], check=True)
         subprocess.run([encoder, "-e", "atrac3", "--container", "riff", "-i", wav, "-o", out_path], check=True,
                        stdout=subprocess.DEVNULL)
+    with open(out_path, "rb") as f:
+        data = finish_snd0(f.read())
+    with open(out_path, "wb") as f:
+        f.write(data)
 
 
 def main(argv: list[str]) -> int:
@@ -106,8 +153,8 @@ def main(argv: list[str]) -> int:
                 make_snd0(src, out, enc, a.music_start, a.music_seconds)
         size = os.path.getsize(out)
         print(f"wrote {out} ({size // 1024} KB)")
-        if size > 500 * 1024:
-            print("warning: over 500 KB, the XMB may not play it; use a shorter --music-seconds")
+        if size > MAX_KB * 1024:
+            print(f"warning: over {MAX_KB} KB, the XMB may not play it; use a shorter --music-seconds")
     return 0
 
 

@@ -1471,7 +1471,7 @@ void testCombat() {
             game::Battle bt;
             bt.startHazard(&a, 5, "PDS", "enemy");
             int ev = 0;
-            for (int i = 0; i < 60 * 30; ++i) {
+            for (int i = 0; i < 60 * 45; ++i) {
                 bt.tickHazard(1.0f / 60);
                 for (const game::Battle::Event& e : bt.events()) {
                     CCHECK(e.side == 0);
@@ -1480,6 +1480,55 @@ void testCombat() {
                 bt.events().clear();
             }
             CCHECK(ev > 0);
+        }
+        {  // anti-ship battery cycle: lock-on 15-20 s in, real shot 5-10 s later (+1 s flight): 3 damage, always a
+           // breach, passes a Zoltan shield and shield layers without touching them (docs/mechanics/asb.md)
+            for (int seed = 1; seed <= 6; ++seed) {
+                game::Ship a;
+                soloShip(a);
+                a.setSuperShield(5, 5);
+                game::Battle bt;
+                bt.startHazard(&a, uint64_t(seed), "PDS", "player");
+                const int hull0 = a.hull();
+                float lockAt = -1, hitAt = -1;
+                for (int i = 0; i < 60 * 40 && hitAt < 0; ++i) {
+                    const float t = float(i) / 60.0f;
+                    bt.tickHazard(1.0f / 60);
+                    for (const game::Battle::Event& e : bt.events())
+                        if (e.kind == game::Battle::Event::AsbLock && lockAt < 0) lockAt = t;
+                    bt.events().clear();
+                    if (a.hull() < hull0) hitAt = t;
+                    CCHECK(lockAt >= 0 || a.hull() == hull0);  // no real shot before the warning
+                }
+                CCHECK(lockAt >= 14.9f && lockAt <= 20.1f);
+                CCHECK(hitAt - lockAt >= 5.9f && hitAt - lockAt <= 11.1f);
+                CCHECK(hull0 - a.hull() == 3);
+                CCHECK(a.breachCount() >= 1);
+                CCHECK(a.superShield() == 5);
+            }
+        }
+        {  // friendly battery (target "enemy") with a real enemy: the shot goes to the enemy ship, never the player
+            data::ShipBlueprint bp2;
+            data::ShipLayout L2;
+            makeShip(bp2, L2, 0, 0);
+            game::Ship a, b;
+            a.setSide(0);
+            a.init(bp2, L2);
+            b.setSide(1);
+            b.init(bp2, L2);
+            game::Battle bt;
+            bt.start(&a, &b, 3);
+            bt.setAi(1, false);
+            bt.setEnvironment("PDS", "enemy");
+            CCHECK(bt.asbFriendly());
+            const int ah = a.hull(), bh = b.hull();
+            for (int i = 0; i < 60 * 40; ++i) {
+                bt.tick(1.0f / 60);
+                for (const game::Battle::Event& e : bt.events()) CCHECK(e.kind != game::Battle::Event::AsbLock || e.side == 1);
+                bt.events().clear();
+            }
+            CCHECK(a.hull() == ah);
+            CCHECK(b.hull() < bh);
         }
         {  // fires and breaches are not cleared by a new fight setup or by the end of a fight
             game::Ship a;

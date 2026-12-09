@@ -48,6 +48,7 @@ struct Projectile {
     int bioKills = 0;  // Anti-Bio beam: crew this shot has killed (achievements)
     bool fake = false; // cosmetic flak piece (Battle::fakeShots): never touches the sim
     bool sure = false; // can't be dodged (Crystal Vengeance shard)
+    bool bypass = false;  // anti-ship battery shot: ignores every shield (Zoltan too), can't be shot down
     int layersAtContact = -1;  // beam: shield layers when it first touched the hull (fixed for the sweep)
 };
 
@@ -86,11 +87,16 @@ public:
     // Beacon hazard: "", nebula, asteroid, sun, pulsar, storm, PDS (target: player/enemy/all).
     void setEnvironment(const std::string& env, const std::string& target);
     // Hazard with no enemy (after a fight, or a beacon without a ship): only the player is hit.
-    void startHazard(Ship* player, uint64_t seed, const std::string& env, const std::string& target);
+    void startHazard(Ship* player, uint64_t seed, const std::string& env, const std::string& target,
+                     const data::Blueprints* bps = nullptr);
     void tickHazard(float dt);
     bool hazardOnly() const { return solo_; }
     const std::string& environment() const { return env_; }
     float hazardTimer() const { return envTimer_; }
+    // Anti-ship battery (PDS, docs/mechanics/asb.md): lock-on warning, then the real shot 5-10 s later.
+    bool asbLocked() const { return env_ == "PDS" && asbLocked_; }       // lock-on signal showing: a real shot is coming
+    int asbTarget() const { return asbTarget_; }        // side the locked shot goes to (0 player, 1 enemy)
+    bool asbFriendly() const { return env_ == "PDS" && envTarget_ == "enemy"; }  // fires only at the enemy
 
     // Rebel flagship power surge (docs/mechanics/flagship.md), fired by the enemy side every 20-30 s
     // regardless of its systems: Drones = 4/6/7 (by difficulty) combat / beam drones that fire 2 shots each
@@ -160,8 +166,9 @@ public:
     // Events since the last clear (HUD flashes / sounds later).
     struct Event {
         // Hazard: an asteroid / anti-ship battery shot leaves (bp = its pseudo weapon, side = target);
-        // SolarFlare / Pulsar: the pulse hits both ships (side -1). Sounds only.
-        enum Kind { ShieldHit, HullHit, Miss, ShotDown, Boarded, Fired, PowerSurge, Hazard, SolarFlare, Pulsar } kind;
+        // SolarFlare / Pulsar: the pulse hits both ships (side -1). Sounds only. AsbLock: the battery
+        // locked on (side = target), warning sound.
+        enum Kind { ShieldHit, HullHit, Miss, ShotDown, Boarded, Fired, PowerSurge, Hazard, SolarFlare, Pulsar, AsbLock } kind;
         int side;  // ship that was targeted (Fired: the shooter)
         int room;
         float gx = 0, gy = 0;  // impact point in the target ship's grid px
@@ -224,6 +231,16 @@ private:
     void aiCloak(int side);
     std::string env_, envTarget_;
     float envTimer_ = 0;
+    // Anti-ship battery cycle state.
+    data::WeaponBlueprint asbBp_;
+    bool asbLocked_ = false, asbFakeDone_ = false;
+    int asbTarget_ = 0;
+    float asbTimer_ = 0;     // s to the lock-on (idle) / to the real shot (locked)
+    float asbFakeAt_ = 0;    // locked: the fake shot before the real one leaves when asbTimer_ drops to this
+    float asbAmbient_ = 0;   // s to the next cosmetic shot
+    core::Rng asbRng_;       // cosmetic timings / rooms; the real shot uses rng_
+    void tickAsb(float dt);
+    void spawnAsb(int target, bool fake);
     void tickEnvironment(float dt);
     void tickSurge(float dt);
     void tickMind();

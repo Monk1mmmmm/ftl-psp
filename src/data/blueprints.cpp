@@ -141,6 +141,7 @@ void Blueprints::parseWeapon(const core::XmlNode* n) {
         w.tooltipId = str(t->attr("id"));
         w.tooltip = str(t->text);
     }
+    w.tipId = str(n->childText("tip"));
     w.image = str(n->childText("image"));
     w.explosion = str(n->childText("explosion"));
     w.damage = n->childInt("damage");
@@ -221,6 +222,7 @@ void Blueprints::parseDrone(const core::XmlNode* n) {
         d.descId = str(x->attr("id"));
         d.desc = str(x->text);
     }
+    d.tipId = str(n->childText("tip"));
     d.droneImage = str(n->childText("droneImage"));
     d.weapon = str(n->childText("weaponBlueprint"));
     d.target = str(n->childText("target", "MISSILES"));

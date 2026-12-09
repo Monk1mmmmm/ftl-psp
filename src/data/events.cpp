@@ -104,6 +104,9 @@ int EventDb::parseEvent(const core::XmlNode* n) {
             e.crewClass = str(c->attr("class"));
             e.crewNameId = str(c->attr("id"));
             e.crewSkills = c->attrInt("all_skills");
+            static const char* const kSk[6] = {"pilot", "engines", "shields", "weapons", "repair", "combat"};
+            for (int k = 0; k < 6; ++k)
+                if (c->attr(kSk[k])) e.crewSkill[k] = c->attrInt(kSk[k]);
         } else if (is(c, "weapon")) e.weapon = str(c->attr("name"));
         else if (is(c, "drone")) e.drone = str(c->attr("name"));
         else if (is(c, "augment")) e.augment = str(c->attr("name"));

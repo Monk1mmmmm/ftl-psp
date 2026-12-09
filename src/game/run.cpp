@@ -5,6 +5,9 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <algorithm>
+
+#include "data/names.h"
 #include "data/text_db.h"
 #include "game/enemy_gen.h"
 #include "platform/platform.h"
@@ -87,6 +90,8 @@ void Run::start(const data::Blueprints& bps, const data::EventDb& ev, const data
     sector = 1;
     jumps = 0;
     stats = RunStats{};
+    stats.beaconsExplored = 1;  // the first beacon counts (wiki "Score")
+    for (CrewBest& b : crewBest) b = CrewBest{};
     questUnlocks.clear();
     cargo.clear();
     usedSectors_.clear();
@@ -128,10 +133,12 @@ constexpr int kSaveVersion = 1;
 
 void Run::snapshot(Pending p) {
     if (!player_) return;
+    updateCrewBest();
     core::SaveWriter w;
     w.key("ftlpsp_save").i(kSaveVersion);
     w.key("data").i(ev_->eventCount());
     w.key("ship_bp").s(shipName);
+    if (!shipDisplayName.empty()) w.key("ship_name").s(shipDisplayName);
     w.key("difficulty").i(difficulty);
     w.key("run").u64(seed_).i(scrap).i(fuel).i(sector).i(jumps).i(cur_).f(fleetX_).i(int(p));
     w.key("rng").u64(rng_.state()).u64(rng_.increment());
@@ -149,13 +156,21 @@ void Run::snapshot(Pending p) {
     w.key("stats").i(st.upgradedSystem).i(st.upgradedReactor).i(st.upgradedWeapons).i(st.fired).i(st.offensiveDrone)
         .i(st.teleported).i(st.storeRepair).i(st.storeBought).i(st.usedMissiles).i(st.usedDrones).i(st.crewLost)
         .i(st.hazardJump).i(st.oxygenHigh).i(st.hullAtOne).i(st.nebulaJumps).i(st.blueChoices).i(st.crewKilledShips)
-        .i(st.rockShipsDestroyed);
+        .i(st.rockShipsDestroyed).i(st.scrapCollected).i(st.beaconsExplored).i(st.shipsDefeated).i(st.crewHired);
+    for (int k = 0; k < CrewBest::kCount; ++k)
+        if (crewBest[k].value > 0)
+            w.key("crew_best").i(k).i(crewBest[k].value).i(crewBest[k].female).s(crewBest[k].name).s(crewBest[k].race);
     for (const Beacon& b : beacons_) {
         w.key("beacon").f(b.x).f(b.y).i(b.event).i(b.visited).i(b.exit).i(b.store).i(b.nebula).i(b.distress).i(b.quest)
             .s(b.env).s(b.envTarget).i(b.base).i(b.rebel).i(b.warn);
         w.key("links");
         for (int l : b.links) w.i(l);
-        for (const StoreItem& it : b.stock) w.key("stock").i(int(it.kind)).s(it.name).s(it.label).i(it.price).i(it.soldOut);
+        // stock: kind name label price soldOut slot count bonus hireName female skills[6]
+        for (const StoreItem& it : b.stock) {
+            w.key("stock").i(int(it.kind)).s(it.name).s(it.label).i(it.price).i(it.soldOut).i(it.slot).i(it.count)
+                .s(it.bonus).s(it.hire.name).i(it.hire.female);
+            for (int k = 0; k < SK_COUNT; ++k) w.i(it.hire.skill[k]);
+        }
     }
     w.key("ship_begin");
     player_->saveState(w);
@@ -194,6 +209,7 @@ bool Run::restore(const std::string& blob, const data::Blueprints& bps, const da
     discarding_ = false;
     store_.clear();
     stats = RunStats{};
+    for (CrewBest& b : crewBest) b = CrewBest{};
     questUnlocks.clear();
     flagship_ = flagNext_ = -1;
     flagTimer_ = kFlagshipEvery;
@@ -203,9 +219,11 @@ bool Run::restore(const std::string& blob, const data::Blueprints& bps, const da
     bossFight_ = bossAuto_ = won_ = false;
     devSkipped = false;
     difficulty = kNormal;  // saves from before difficulty select
+    shipDisplayName.clear();  // saves without a hangar name use the blueprint's
     tree_.clear();
     Pending pend = Pending::None;
     bool ended = false, shipOk = false, dataOk = false;
+    std::vector<int> legacyStock;  // beacons with old-format store stock
     while (r.next()) {
         if (tree_.load(r)) {
             continue;
@@ -213,6 +231,8 @@ bool Run::restore(const std::string& blob, const data::Blueprints& bps, const da
             dataOk = r.i(0) == ev.eventCount();
         } else if (r.is("ship_bp")) {
             shipName = r.s(0);
+        } else if (r.is("ship_name")) {
+            shipDisplayName = r.s(0);
         } else if (r.is("difficulty")) {
             difficulty = int(r.i(0));
             if (difficulty < kEasy || difficulty > kHard) difficulty = kNormal;
@@ -249,6 +269,19 @@ bool Run::restore(const std::string& blob, const data::Blueprints& bps, const da
             st.blueChoices = int(r.i(nf + 1));
             st.crewKilledShips = int(r.i(nf + 2));
             st.rockShipsDestroyed = int(r.i(nf + 3));
+            st.scrapCollected = int(r.i(nf + 4));  // score counters (older saves: 0)
+            st.beaconsExplored = int(r.i(nf + 5));
+            st.shipsDefeated = int(r.i(nf + 6));
+            st.crewHired = int(r.i(nf + 7));
+        } else if (r.is("crew_best")) {
+            const int k = int(r.i(0));
+            if (k >= 0 && k < CrewBest::kCount) {
+                CrewBest& b = crewBest[k];
+                b.value = int(r.i(1));
+                b.female = r.i(2) != 0;
+                b.name = r.s(3);
+                b.race = r.s(4);
+            }
         } else if (r.is("beacon")) {
             Beacon b;
             b.x = r.f(0);
@@ -284,12 +317,33 @@ bool Run::restore(const std::string& blob, const data::Blueprints& bps, const da
         } else if (r.is("links") && !beacons_.empty()) {
             for (int k = 0; k < r.count(); ++k) beacons_.back().links.push_back(int(r.i(k)));
         } else if (r.is("stock") && !beacons_.empty()) {
+            // Stock from before the store rework (5 fields: no sections / stock counts) is dropped;
+            // the store is generated again on the next visit.
+            if (r.count() < 7) {
+                legacyStock.push_back(int(beacons_.size()) - 1);
+                continue;
+            }
+            const int kind = int(r.i(0));
+            if (kind < 0 || kind > int(StoreItem::RepairAll)) continue;
             StoreItem it;
-            it.kind = StoreItem::Kind(r.i(0));
+            it.kind = StoreItem::Kind(kind);
             it.name = r.s(1);
             it.label = r.s(2);
             it.price = int(r.i(3));
             it.soldOut = r.i(4) != 0;
+            it.slot = int(r.i(5));
+            if (it.slot < -1 || it.slot > 3) it.slot = -1;
+            it.count = int(r.i(6));
+            it.bonus = r.s(7);
+            if (it.kind == StoreItem::Crew) {
+                it.hire.race = it.name;
+                it.hire.name = r.s(8);
+                it.hire.female = r.i(9) != 0;
+                for (int k = 0; k < SK_COUNT; ++k) {
+                    const int lv = int(r.i(10 + k));
+                    it.hire.skill[k] = lv < 0 ? 0 : lv > 2 ? 2 : lv;
+                }
+            }
             beacons_.back().stock.push_back(it);
         } else if (r.is("ship_begin")) {
             shipOk = player->loadState(r, bps);
@@ -298,6 +352,7 @@ bool Run::restore(const std::string& blob, const data::Blueprints& bps, const da
             break;
         }
     }
+    for (int b : legacyStock) beacons_[size_t(b)].stock.clear();
     const int n = int(beacons_.size());
     bool linksOk = n > 0;
     for (const Beacon& b : beacons_)
@@ -476,7 +531,7 @@ void Run::genSector(const std::string& name) {
         const data::EventDef& e = ev_->event(b.event);
         b.store = e.store;
         b.distress = e.distress;  // marked within 1 jump like stores (FTL wiki "Beacons")
-        b.nebula = e.environment == "nebula";
+        b.nebula = e.environment == "nebula" || e.environment == "storm";  // an ion storm sits in a nebula
     }
     cur_ = start;
     beacons_[size_t(start)].visited = true;
@@ -580,6 +635,9 @@ bool Run::jump(int b) {
         finalTurn();
         if (phase_ == Phase::GameOver) return true;
     }
+    // Score: a beacon the Rebels hold (or overrun as you arrive) does not count (wiki "Score").
+    if (!overtaken(b)) ++stats.beaconsExplored;
+    crewJumped();
     snapshot(Pending::Arrive);
     arrive();
     return true;
@@ -720,7 +778,7 @@ void Run::finalTurn() {
     evSummary_.clear();
     choices_.clear();
     inCombatDialog_ = false;
-    evText_ = "The Rebel flagship has destroyed the Federation base. The war is lost.";  // our own text
+    evText_ = uiText("gameover_fedbase", "The Rebel Flagship has destroyed the Federation Base. All is lost.");
     plat::log("run: the flagship destroyed the base");
 }
 
@@ -728,6 +786,11 @@ void Run::waitTurn() {
     if (!canWait()) return;
     finalTurn();
     if (phase_ == Phase::GameOver) return;
+    // Score: waiting in the Last Stand counts as a beacon, except with the flagship arriving here
+    // or attacking the base you wait at (wiki "Score").
+    const int base = baseBeacon();
+    const bool flagHere = cur_ == flagship_ || (cur_ == base && (flagNext_ == base || flagship_ == base));
+    if (!flagHere && !overtaken(cur_)) ++stats.beaconsExplored;
     toast = "You hold position for a turn.";
     if (cur_ == flagship_ || overtaken(cur_)) {
         snapshot(Pending::Arrive);
@@ -735,6 +798,41 @@ void Run::waitTurn() {
     } else {
         snapshot();
     }
+}
+
+void Run::devEvent(const char* name) {
+    const data::EventRef r = ev_->find(name);
+    const int idx = ev_->resolve(r, rng_);
+    if (idx >= 0) enterEvent(idx);
+}
+
+void Run::devEndRun(bool victory) {
+    if (!player_) return;
+    if (victory) {
+        won_ = true;
+        bossPhase_ = 4;
+        flagship_ = flagNext_ = -1;
+        phase_ = Phase::Event;  // endDialog() turns a won run into the victory screen
+        inCombatDialog_ = false;
+        encounter_ = nullptr;
+        hostile_ = bossFight_ = false;
+        pendingAugs_.clear();
+        discarding_ = false;
+        endDialog();
+    } else {
+        shipDestroyed();
+    }
+}
+
+void Run::devStore() {
+    if (!player_ || cur_ < 0 || phase_ == Phase::Combat || phase_ == Phase::GameOver) return;
+    inCombatDialog_ = false;
+    pendingStore_ = false;
+    Beacon& b = beacons_[size_t(cur_)];
+    b.store = true;
+    b.stock.clear();
+    phase_ = Phase::Map;
+    openStore();
 }
 
 void Run::devGotoFinal() {
@@ -856,6 +954,19 @@ void Run::arrive() {
         evIdx_ = -1;
         evText_ = "The Rebel fleet has caught up with you. An elite warship moves to intercept!";
         setupEncounter("LONG_FLEET", true);
+        // The Fleet's anti-ship batteries always fire here, except at a nebula beacon, or at the exit
+        // beacon on Easy (wiki "Anti-Ship Battery"). An ion storm is a nebula too: no battery, and the
+        // beacon keeps its nebula / storm. UNVERIFIED: the out-of-fuel / nebula special cases.
+        const std::string& evEnv = b.event >= 0 ? ev_->event(b.event).environment : b.env;
+        const bool nebula = b.nebula || evEnv == "nebula" || evEnv == "storm" || b.env == "nebula" || b.env == "storm";
+        if (!nebula) {
+            b.env.clear();
+            b.envTarget.clear();
+            if (!(b.exit && difficulty == kEasy)) {
+                b.env = "PDS";
+                b.envTarget = "player";
+            }
+        }
         choices_.push_back(plainChoice("Battle stations!"));
         phase_ = Phase::Event;
         b.visited = true;
@@ -928,6 +1039,8 @@ void Run::pickSector(int i) {
     player_->clearPowerLimits();  // event <status> limits end with the beacon, also at a sector exit
     enemyStatus_.clear();
     genSector(name);
+    ++stats.beaconsExplored;  // the new sector's start beacon (UNVERIFIED: counted like any beacon)
+    crewJumped();
     snapshot(Pending::SectorStart);
     enterSectorStart();
 }
@@ -1099,6 +1212,7 @@ bool Run::ownsUnique(const std::string& n) const {
 
 int Run::collectScrap(int amount, std::string& note) {
     if (amount <= 0) return 0;
+    stats.scrapCollected += amount;  // score: the base amount, before Recovery / Repair Arm (wiki "Score")
     // Percentages add up and the result is rounded down (FTL wiki). Recovery arms stack. Repair
     // Arm neither repairs nor takes its cut at full hull (wiki).
     auto percent = [&](const char* aug, float fallback) { return int(player_->augValue(aug, fallback) * 100.0f + 0.5f); };
@@ -1117,6 +1231,31 @@ int Run::collectScrap(int amount, std::string& note) {
         note += buf;
     }
     return got;
+}
+
+int Run::scoreOf(int scrap, int beacons, int ships, int difficulty) {
+    // floor((s + 10 b + 20 k) x D), D = 1, 1.25, 1.5 (FTL wiki "Score"): exact in quarters.
+    const int d = difficulty < kEasy ? kEasy : difficulty > kHard ? kHard : difficulty;
+    const long long sum = (long long)scrap + 10LL * beacons + 20LL * ships;
+    return int(sum * (4 + d) / 4);
+}
+
+void Run::crewJumped() {
+    for (int i = 0; i < player_->crewCount(); ++i) {
+        Crew& c = player_->crewMut(i);
+        if (c.alive && c.trueOwner() == 0 && !c.traits.drone) ++c.jumps;
+    }
+}
+
+void Run::updateCrewBest() {
+    if (!player_) return;
+    for (int i = 0; i < player_->crewCount(); ++i) {
+        const Crew& c = player_->crew(i);
+        if (c.trueOwner() != 0 || c.traits.drone || c.owner != 0) continue;  // own crew aboard (alive or just died)
+        const int v[CrewBest::kCount] = {c.repairs, c.kills, c.evasions, c.jumps, c.masteries};
+        for (int k = 0; k < CrewBest::kCount; ++k)
+            if (v[k] > crewBest[k].value) crewBest[k] = CrewBest{c.name, c.race, c.female, v[k]};
+    }
 }
 
 void Run::reward(const std::string& level0, const std::string& type, std::string& summary) {
@@ -1201,6 +1340,8 @@ void Run::enterEvent(int idx) {
     // Amounts rolled when the choice leading here was offered (shown in its preview), else now.
     const std::vector<int> rolls = std::move(pendingRolls_);
     pendingRolls_.clear();
+    std::vector<CrewHire> hires = std::move(pendingHires_);
+    pendingHires_.clear();
     const bool preRolled = rolls.size() == e.items.size();
     std::string armNote;
     for (size_t k = 0; k < e.items.size(); ++k) {
@@ -1258,21 +1399,21 @@ void Run::enterEvent(int idx) {
     }
     if (e.crewAmount > 0) {
         for (int i = 0; i < e.crewAmount; ++i) {
-            std::string race = e.crewClass.empty() || e.crewClass == "random" || e.crewClass == "traitor"
-                                   ? std::string(kRaces[rng_.below(7)]) : e.crewClass;
-            if (race == "ghost") race = "human";  // no ghost art in the game files (UNVERIFIED look)
-            const int idx = player_->addCrewMember(race);
-            if (idx < 0) continue;
-            // Named crew (Charlie, Kazaaak, ...). Their all_skills bonus waits for crew skills.
-            if (!e.crewNameId.empty() && text_->has(e.crewNameId.c_str()))
-                player_->crewMut(idx).name = text_->get(e.crewNameId.c_str());
-            if (e.crewSkills > 0) {  // all_skills="N": every skill starts at level N
-                Crew& nc = player_->crewMut(idx);
-                const int lvl = e.crewSkills > 2 ? 2 : e.crewSkills;
-                for (int k = 0; k < SK_COUNT; ++k) nc.skillXp[k] = skillStep(nc.race, k) * lvl;
+            // The crewman the preview showed (rolled when the dialog opened), else roll now.
+            CrewHire h;
+            if (i < int(hires.size())) {
+                h = hires[size_t(i)];
+            } else {
+                std::string race = e.crewClass.empty() || e.crewClass == "random" || e.crewClass == "traitor"
+                                       ? std::string(kRaces[rng_.below(7)]) : e.crewClass;
+                if (race == "ghost") race = "human";  // no ghost art in the game files (UNVERIFIED look)
+                h = rollHire(race, e.crewSkills, e.crewSkill);
+                if (!e.crewNameId.empty() && text_->has(e.crewNameId.c_str())) h.name = text_->get(e.crewNameId.c_str());
             }
+            const int idx = hire(h);
+            if (idx < 0) continue;
             const std::string& nm = player_->crew(idx).name;
-            snprintf(buf, sizeof buf, "  New crew: %s", nm.empty() ? race.c_str() : nm.c_str());
+            snprintf(buf, sizeof buf, "  New crew: %s", nm.empty() ? h.race.c_str() : nm.c_str());
             summary += buf;
             shipChanged = true;
         }
@@ -1418,6 +1559,17 @@ void Run::enterEvent(int idx) {
         const int out = r.kind == data::EventRef::Event ? r.index : v.next;
         if (out >= 0)
             for (const data::ItemMod& m : ev_->event(out).items) v.rolls.push_back(rollItem(m));
+        if (out >= 0) {
+            const data::EventDef& oe = ev_->event(out);
+            for (int k = 0; k < oe.crewAmount && k < 8; ++k) {
+                std::string race = oe.crewClass.empty() || oe.crewClass == "random" || oe.crewClass == "traitor"
+                                       ? std::string(kRaces[rng_.below(7)]) : oe.crewClass;
+                if (race == "ghost") race = "human";  // no ghost art in the game files (UNVERIFIED look)
+                v.hires.push_back(rollHire(race, oe.crewSkills, oe.crewSkill));
+                if (!oe.crewNameId.empty() && text_->has(oe.crewNameId.c_str()))
+                    v.hires.back().name = text_->get(oe.crewNameId.c_str());
+            }
+        }
         previewChoice(c, v);
         choices_.push_back(v);
     }
@@ -1499,10 +1651,11 @@ void Run::previewChoice(const data::ChoiceDef& c, ChoiceView& v) const {
             snprintf(buf, sizeof buf, "Hull %+d", -d.amount);
             add(buf);
         }
-    if (e.crewAmount > 0) {
+    if (e.crewAmount > 0 && v.hires.empty()) {
         snprintf(buf, sizeof buf, "+%d crew", e.crewAmount);
         add(buf);
     }
+    v.showHires = reveal && !v.hires.empty();
     if (e.removeCrew || e.crewAmount < 0) add("Lose a crew member");
     if (!e.weapon.empty()) add("Weapon");
     if (!e.drone.empty()) add("Drone");
@@ -1561,6 +1714,7 @@ void Run::choose(int i) {
     }
     const data::EventDef& ne = ev_->event(next);
     pendingRolls_ = choices_[size_t(i)].rolls;  // the amounts the preview promised
+    pendingHires_ = choices_[size_t(i)].hires;
     enterEvent(next);
     // A follow-up with nothing to read (e.g. "<event/>" = decline, or one that only sets a
     // status / pursuit / quest) has had its effects applied: close the dialog.
@@ -1615,7 +1769,7 @@ void Run::endDialog() {
         phase_ = Phase::GameOver;
         ++dialogId;
         evSummary_.clear();
-        evText_ = "The Rebel flagship is destroyed and the Federation is saved. Your crew are heroes.";  // our own text
+        evText_ = uiText("gameover_win", "You have defeated the Rebel Flagship!");
         return;
     }
     if (inCombatDialog_) {
@@ -1645,6 +1799,8 @@ void Run::endDialog() {
         player_->clearPowerLimits();
         enemyStatus_.clear();
         genSector(kSecretSector);
+        ++stats.beaconsExplored;
+        crewJumped();
         snapshot(Pending::SectorStart);
         enterSectorStart();
         return;
@@ -1683,7 +1839,7 @@ void Run::crewDied() {
     inCombatDialog_ = false;
     pendingAugs_.clear();
     discarding_ = false;
-    evText_ = "Your crew is dead.";
+    evText_ = uiText("gameover_crew", "All crewmembers have died.");
 }
 
 void Run::shipDestroyed() {
@@ -1696,7 +1852,7 @@ void Run::shipDestroyed() {
     pendingAugs_.clear();
     discarding_ = false;
     won_ = false;
-    evText_ = "Your ship was destroyed.";
+    evText_ = uiText("gameover_blowup", "Your ship was destroyed.");
 }
 
 bool Run::tickCombat(float dt, Battle& battle, Ship& enemy) {
@@ -1715,7 +1871,8 @@ bool Run::tickCombat(float dt, Battle& battle, Ship& enemy) {
     }
     if (r == R::PlayerDestroyed || r == R::PlayerCrewDead) {
         phase_ = Phase::GameOver;
-        evText_ = r == R::PlayerDestroyed ? "Your ship was destroyed." : "Your crew is dead.";
+        evText_ = r == R::PlayerDestroyed ? uiText("gameover_blowup", "Your ship was destroyed.")
+                                           : uiText("gameover_crew", "All crewmembers have died.");
         return true;
     }
     if (bossFight_) {
@@ -1732,6 +1889,7 @@ bool Run::tickCombat(float dt, Battle& battle, Ship& enemy) {
         return true;
     }
     if (r == R::EnemyDestroyed || r == R::EnemyCrewDead) {
+        ++stats.shipsDefeated;  // score (the flagship's phases are handled above and do not count)
         const data::ShipEventDef* enc = encounter_;
         encounter_ = nullptr;
         hostile_ = false;
@@ -1815,80 +1973,254 @@ data::SystemId counterpart(data::SystemId id) {
 
 }  // namespace
 
+CrewHire Run::rollHire(const std::string& race, int allSkills, const int* fixed) {
+    CrewHire h;
+    h.race = race;
+    const bool fem = rng_.below(2) != 0;
+    h.female = fem && race == "human";
+    if (const data::NameDb* n = data::NameDb::global()) h.name = n->pick(rng_, fem);
+    bool set = allSkills > 0;
+    for (int k = 0; k < SK_COUNT; ++k) {
+        h.skill[k] = allSkills > 2 ? 2 : allSkills;
+        if (fixed && fixed[k] >= 0) {
+            h.skill[k] = fixed[k] > 2 ? 2 : fixed[k];
+            set = true;
+        }
+    }
+    if (set) return h;
+    // Random training (FTL wiki "Skills": hires may come trained in one or two skills at level 1
+    // or 2, more often near the end). Rates UNVERIFIED: trained with 8 % x sector, two skills 35 %,
+    // each trained skill at level 2 with sector / 16.
+    const int sec = sector < 1 ? 1 : sector > 8 ? 8 : sector;
+    if (int(rng_.below(100)) >= 8 * sec) return h;
+    const int n = rng_.below(100) < 35 ? 2 : 1;
+    for (int i = 0; i < n; ++i) {
+        int k = int(rng_.below(SK_COUNT));
+        if (h.skill[k]) k = (k + 1 + int(rng_.below(SK_COUNT - 1))) % SK_COUNT;
+        h.skill[k] = int(rng_.below(16)) < sec ? 2 : 1;
+    }
+    return h;
+}
+
+int Run::hire(const CrewHire& h) {
+    const int idx = player_->addCrewMember(h.race);
+    if (idx < 0) return -1;
+    Crew& c = player_->crewMut(idx);
+    if (!h.name.empty()) c.name = h.name;
+    c.female = h.female;
+    for (int k = 0; k < SK_COUNT; ++k) c.skillXp[k] = skillStep(c.race, k) * h.skill[k];
+    ++stats.crewHired;
+    shipChanged = true;
+    return idx;
+}
+
+namespace {
+
+bool subsystem(data::SystemId id) {
+    return id == data::SYS_PILOT || id == data::SYS_SENSORS || id == data::SYS_DOORS || id == data::SYS_BATTERY;
+}
+constexpr int kMainSystemLimit = 8;  // FTL wiki "Systems": at most 8 main systems (UNVERIFIED, docs/mechanics/store.md)
+// Drones that can come with a bought Drone Control (FTL wiki "Stores": System Repair 75, Combat I /
+// Defense I 85 scrap = 60 + half the drone's cost). Odds UNVERIFIED: uniform.
+const char* const kDroneControlBonus[] = {"REPAIR", "COMBAT_1", "DEFENSE_1"};
+
+}  // namespace
+
+// Store generation (docs/mechanics/store.md; FTL wiki "Stores", Mike Hopley's store statistics).
 void Run::genStore() {
     store_.clear();
-    auto add = [&](StoreItem::Kind k, const std::string& name, const std::string& label, int price) {
+    auto add = [&](StoreItem::Kind k, const std::string& name, const std::string& label, int price, int slot,
+                   int count) -> StoreItem& {
         StoreItem it;
         it.kind = k;
         it.name = name;
         it.label = label;
         it.price = price;
+        it.slot = slot;
+        it.count = count;
         store_.push_back(it);
+        return store_.back();
     };
-    add(StoreItem::Fuel, "fuel", "{FUEL} Fuel", 3);
-    add(StoreItem::Missiles, "missiles", "{MISSILES} Missile", 6);
-    add(StoreItem::DroneParts, "drones", "{DRONES} Drone part", 8);
-    add(StoreItem::Repair, "repair", "Repair 1 hull", 2 + (sector - 1) / 3);
-    auto weighted = [&](int rarity) { return rarity > 0 && rng_.below(6) >= uint32_t(rarity - 1); };
-    for (int k = 0, tries = 0; k < 3 && tries < 60; ++tries) {
-        const auto& l = bps_->lootWeapons();
-        if (l.empty()) break;
-        const data::WeaponBlueprint* w = l[rng_.below(uint32_t(l.size()))];
-        if (!weighted(w->rarity)) continue;
-        bool dup = false;
-        for (const StoreItem& s : store_) dup |= s.name == w->name;
-        if (dup) continue;
-        add(StoreItem::Weapon, w->name, !w->titleId.empty() ? text_->get(w->titleId.c_str()) : w->name, w->cost);
-        ++k;
-    }
-    for (int k = 0, tries = 0; k < 2 && tries < 60; ++tries) {
-        const auto& l = bps_->lootDrones();
-        if (l.empty()) break;
-        const data::DroneBlueprint* d = l[rng_.below(uint32_t(l.size()))];
-        if (!weighted(d->rarity)) continue;
-        bool dup = false;
-        for (const StoreItem& s : store_) dup |= s.name == d->name;
-        if (dup) continue;
-        add(StoreItem::Drone, d->name, !d->titleId.empty() ? text_->get(d->titleId.c_str()) : d->name, d->cost);
-        ++k;
-    }
-    for (int k = 0, tries = 0; k < 1 && tries < 60; ++tries) {
-        const auto& l = bps_->lootAugments();
-        if (l.empty()) break;
-        const data::ItemInfo* a = l[rng_.below(uint32_t(l.size()))];
-        if (!weighted(a->rarity)) continue;
-        add(StoreItem::Augment, a->name, !a->titleId.empty() ? text_->get(a->titleId.c_str()) : a->name, a->cost);
-        ++k;
-    }
-    for (int k = 0; k < 2; ++k) {
-        const char* race = kRaces[rng_.below(7)];
-        const data::ItemInfo* ci = bps_->crew(race);
-        std::string label = std::string("Crew: ") + (ci && !ci->titleId.empty() ? text_->get(ci->titleId.c_str()) : race);
-        add(StoreItem::Crew, race, label, ci && ci->cost > 0 ? ci->cost : 45);
-    }
-    // One system the ship has a room for but not installed (blueprint <system start="false">),
-    // at its systemBlueprint <cost>. UNVERIFIED: how many systems a store offers.
+    // Resources: limited stock, one unit per purchase.
+    add(StoreItem::Fuel, "fuel", "Fuel", 3, -1, 3 + int(rng_.below(5)));           // 3-7
+    add(StoreItem::Missiles, "missiles", "Missiles", 6, -1, 2 + int(rng_.below(5)));  // 2-6
+    add(StoreItem::DroneParts, "drones", "Drone parts", 8, -1, 2 + int(rng_.below(3)));  // 2-4
+    // Hull repair: unlimited, 2 / 3 / 4 scrap per point in sectors 1-3 / 4-6 / 7-8.
+    const int sec = sector < 1 ? 1 : sector > 8 ? 8 : sector;
+    const int per = 2 + (sec - 1) / 3;
+    add(StoreItem::Repair, "repair", "Repair 1 hull", per, -1, 1);
+    add(StoreItem::RepairAll, "repair_all", "Repair entire hull", per, -1, 1);
+
+    auto title = [&](data::SystemId id) -> std::string {
+        const data::ItemInfo* info = bps_->systemInfo(data::systemName(id));
+        if (info && !info->titleId.empty()) return text_->get(info->titleId.c_str());
+        return data::systemName(id);
+    };
+    // Systems the ship could install (a room for it in the blueprint, not installed).
+    std::vector<const data::ShipSystemDef*> sysCand;
+    int installed = 0;
+    for (int id = 0; id < data::SYS_COUNT; ++id) installed += player_->system(data::SystemId(id)) != nullptr;
     if (const data::ShipBlueprint* sb = player_->blueprint()) {
-        std::vector<const data::ShipSystemDef*> cand;
         for (const data::ShipSystemDef& d : sb->systems) {
             if (!canInstall(d)) continue;
+            bool dup = false;
+            for (const data::ShipSystemDef* c : sysCand) dup |= c->id == d.id;
             const data::ItemInfo* si = bps_->systemInfo(data::systemName(d.id));
-            if (si && si->cost > 0) cand.push_back(&d);
-        }
-        if (!cand.empty()) {
-            const data::ShipSystemDef* d = cand[rng_.below(uint32_t(cand.size()))];
-            auto title = [&](data::SystemId id) -> std::string {
-                const data::ItemInfo* info = bps_->systemInfo(data::systemName(id));
-                if (info && !info->titleId.empty()) return text_->get(info->titleId.c_str());
-                return data::systemName(id);
-            };
-            std::string label = "System: " + title(d->id);
-            const data::SystemId old = counterpart(d->id);
-            if (old != data::SYS_NONE && player_->system(old)) label += " (replaces " + title(old) + ")";
-            const data::ItemInfo* si = bps_->systemInfo(data::systemName(d->id));
-            add(StoreItem::System, si->name, label, si->cost);
+            if (!dup && si && si->cost > 0) sysCand.push_back(&d);
         }
     }
+
+    // Sections: 2 (35 %), 3 (28 %) or 4 (37 %), distinct categories. With fewer than 11 systems the
+    // first is Systems half of the time, the rest are drawn uniformly (UNVERIFIED model).
+    std::vector<StoreItem::Kind> cats;
+    if (!forceStoreSlots.empty()) {
+        for (int k : forceStoreSlots)
+            if (cats.size() < 4) cats.push_back(StoreItem::Kind(k));
+    } else {
+        const uint32_t r = rng_.below(100);
+        const size_t n = r < 35 ? 2 : r < 63 ? 3 : 4;
+        std::vector<StoreItem::Kind> pool;
+        if (!bps_->lootWeapons().empty()) pool.push_back(StoreItem::Weapon);
+        if (!bps_->lootDrones().empty()) pool.push_back(StoreItem::Drone);
+        if (!bps_->lootAugments().empty()) pool.push_back(StoreItem::Augment);
+        pool.push_back(StoreItem::Crew);
+        if (!sysCand.empty()) {
+            if (installed < 11 && rng_.below(2)) cats.push_back(StoreItem::System);
+            else pool.push_back(StoreItem::System);
+        }
+        while (cats.size() < n && !pool.empty()) {
+            const size_t i = rng_.below(uint32_t(pool.size()));
+            cats.push_back(pool[i]);
+            pool.erase(pool.begin() + long(i));
+        }
+    }
+    bool sellsDrones = false;
+    for (StoreItem::Kind k : cats) sellsDrones |= k == StoreItem::Drone;
+
+    // Rarity weighting as for rewards: rarity 1 always passes, 5 one time in two (0 = never sold).
+    auto weighted = [&](int rarity) { return rarity > 0 && rng_.below(6) >= uint32_t(rarity - 1); };
+    auto has = [&](const std::string& name) {
+        for (const StoreItem& s : store_) if (s.name == name) return true;
+        return false;
+    };
+    int slot = 0;
+    for (StoreItem::Kind cat : cats) {
+        const size_t before = store_.size();
+        switch (cat) {
+            case StoreItem::Weapon:
+                for (int k = 0, tries = 0; k < 3 && tries < 200; ++tries) {
+                    const auto& l = bps_->lootWeapons();
+                    if (l.empty()) break;
+                    const data::WeaponBlueprint* w = l[rng_.below(uint32_t(l.size()))];
+                    if (!weighted(w->rarity) || has(w->name)) continue;
+                    add(StoreItem::Weapon, w->name, itemTitle(w->name), w->cost, slot, 1);
+                    ++k;
+                }
+                break;
+            case StoreItem::Drone:
+                for (int k = 0, tries = 0; k < 3 && tries < 200; ++tries) {
+                    const auto& l = bps_->lootDrones();
+                    if (l.empty()) break;
+                    const data::DroneBlueprint* d = l[rng_.below(uint32_t(l.size()))];
+                    if (!weighted(d->rarity) || has(d->name)) continue;
+                    add(StoreItem::Drone, d->name, itemTitle(d->name), d->cost, slot, 1);
+                    ++k;
+                }
+                break;
+            case StoreItem::Augment:
+                for (int k = 0, tries = 0; k < 3 && tries < 200; ++tries) {
+                    const auto& l = bps_->lootAugments();
+                    if (l.empty()) break;
+                    const data::ItemInfo* a = l[rng_.below(uint32_t(l.size()))];
+                    if (!weighted(a->rarity) || has(a->name)) continue;
+                    add(StoreItem::Augment, a->name, itemTitle(a->name), a->cost, slot, 1);
+                    ++k;
+                }
+                break;
+            case StoreItem::Crew:
+                for (int k = 0; k < 3; ++k) {  // races may repeat
+                    const char* race = kRaces[rng_.below(uint32_t(sizeof kRaces / sizeof kRaces[0]))];
+                    const data::ItemInfo* ci = bps_->crew(race);
+                    StoreItem& it = add(StoreItem::Crew, race, itemTitle(race), ci && ci->cost > 0 ? ci->cost : 45, slot, 1);
+                    it.hire = rollHire(race);
+                }
+                break;
+            case StoreItem::System: {
+                // Up to 3: Shields if missing, a medical system if there is none, Drone Control when the
+                // store sells drones; the rest at random.
+                std::vector<const data::ShipSystemDef*> pick, rest = sysCand;
+                auto take = [&](size_t i) {
+                    pick.push_back(rest[i]);
+                    rest.erase(rest.begin() + long(i));
+                };
+                auto takeId = [&](data::SystemId id) {
+                    for (size_t i = 0; i < rest.size(); ++i)
+                        if (rest[i]->id == id) {
+                            take(i);
+                            return true;
+                        }
+                    return false;
+                };
+                takeId(data::SYS_SHIELDS);
+                if (!player_->system(data::SYS_MEDBAY) && !player_->system(data::SYS_CLONEBAY)) {
+                    const data::SystemId a = rng_.below(2) ? data::SYS_CLONEBAY : data::SYS_MEDBAY;
+                    if (!takeId(a)) takeId(counterpart(a));
+                }
+                if (sellsDrones) takeId(data::SYS_DRONES);
+                while (pick.size() < 3 && !rest.empty()) take(rng_.below(uint32_t(rest.size())));
+                if (pick.size() > 3) pick.resize(3);
+                for (const data::ShipSystemDef* d : pick) {
+                    std::string label = "System: " + title(d->id);
+                    const data::SystemId old = counterpart(d->id);
+                    if (old != data::SYS_NONE && player_->system(old)) label += " (replaces " + title(old) + ")";
+                    const data::ItemInfo* si = bps_->systemInfo(data::systemName(d->id));
+                    StoreItem& it = add(StoreItem::System, si->name, label, si->cost, slot, 1);
+                    if (d->id == data::SYS_DRONES) {
+                        std::vector<const data::DroneBlueprint*> bonus;
+                        for (const char* n : kDroneControlBonus)
+                            if (const data::DroneBlueprint* db = bps_->drone(n)) bonus.push_back(db);
+                        if (!bonus.empty()) {
+                            const data::DroneBlueprint* db = bonus[rng_.below(uint32_t(bonus.size()))];
+                            it.bonus = db->name;
+                            it.price += db->cost / 2;
+                        }
+                    }
+                }
+                break;
+            }
+            default: break;
+        }
+        if (store_.size() > before) ++slot;  // an empty category (no loot data) takes no section
+    }
+}
+
+int Run::storeSlots() const {
+    int n = 0;
+    for (const StoreItem& it : store_) n = it.slot + 1 > n ? it.slot + 1 : n;
+    return n;
+}
+
+int Run::repairAllPrice() const {
+    if (!player_) return 0;
+    for (const StoreItem& it : store_)
+        if (it.kind == StoreItem::RepairAll) return it.price * (player_->hullMax() - player_->hull());
+    return 0;
+}
+
+std::string Run::systemBlocked(const StoreItem& it) const {
+    if (it.kind != StoreItem::System || !player_) return std::string();
+    const data::SystemId id = data::systemFromName(it.name.c_str());
+    if (player_->system(id)) return "Already installed";
+    const data::ShipBlueprint* sb = player_->blueprint();
+    const data::ShipSystemDef* d = sb ? sb->system(id) : nullptr;
+    if (!d || !canInstall(*d) || !player_->layout().room(d->room)) return "No room";
+    if (!subsystem(id) && !player_->system(counterpart(id))) {
+        int main = 0;
+        for (int k = 0; k < data::SYS_COUNT; ++k)
+            if (!subsystem(data::SystemId(k)) && player_->system(data::SystemId(k))) ++main;
+        if (main >= kMainSystemLimit) return "System limit";
+    }
+    return std::string();
 }
 
 // A system can be bought when the ship has a room for it, it isn't installed, and no other
@@ -1908,24 +2240,38 @@ bool Run::buy(int i) {
         return false;
     }
     bool ok = true;
+    int cost = it.price;
+    auto takeOne = [&]() {  // limited resource stock
+        if (--it.count <= 0) {
+            it.count = 0;
+            it.soldOut = true;
+        }
+    };
     switch (it.kind) {
-        case StoreItem::Fuel: ++fuel; break;
-        case StoreItem::Missiles: player_->addMissiles(1); break;
-        case StoreItem::DroneParts: player_->addDroneParts(1); break;
+        case StoreItem::Fuel: ++fuel; takeOne(); break;
+        case StoreItem::Missiles: player_->addMissiles(1); takeOne(); break;
+        case StoreItem::DroneParts: player_->addDroneParts(1); takeOne(); break;
         case StoreItem::Repair:
-            if (player_->hull() >= player_->hullMax()) {
+        case StoreItem::RepairAll: {
+            const int missing = player_->hullMax() - player_->hull();
+            if (missing <= 0) {
                 toast = "Hull is already at full strength.";
                 ok = false;
-            } else {
-                player_->repairHull(1);
+                break;
             }
+            // FIX ALL with too little scrap repairs what it can pay for (UNVERIFIED).
+            int n = it.kind == StoreItem::Repair ? 1 : missing;
+            if (it.price > 0 && n * it.price > scrap) n = scrap / it.price;
+            player_->repairHull(n);
+            cost = n * it.price;
             break;
+        }
         case StoreItem::Weapon: {
             const data::WeaponBlueprint* w = bps_->weapon(it.name.c_str());
             if (!w) ok = false;
             else if (player_->addWeapon(w)) shipChanged = true;
             else if (!cargoFull()) cargo.push_back(it.name);
-            else {  // no slot and no cargo room: purchase refused (UNVERIFIED)
+            else {  // no slot and no cargo room: purchase refused (game text max_weapons)
                 toast = "Cargo is full.";
                 ok = false;
             }
@@ -1937,7 +2283,7 @@ bool Run::buy(int i) {
             if (!d) ok = false;
             else if (player_->addDrone(d)) shipChanged = true;
             else if (!cargoFull()) cargo.push_back(it.name);
-            else {  // no slot and no cargo room: purchase refused (UNVERIFIED)
+            else {  // no slot and no cargo room: purchase refused (game text max_drones)
                 toast = "Cargo is full.";
                 ok = false;
             }
@@ -1956,34 +2302,45 @@ bool Run::buy(int i) {
                 it.soldOut = true;
             }
             break;
-        case StoreItem::Crew:
-            if (player_->addCrewMember(it.name) < 0) {
+        case StoreItem::Crew: {
+            CrewHire h = it.hire;
+            if (h.race.empty()) h.race = it.name;
+            if (hire(h) < 0) {
                 toast = "No room for more crew.";
                 ok = false;
             } else {
-                shipChanged = true;
                 it.soldOut = true;
             }
             break;
+        }
         case StoreItem::System: {
             const data::SystemId id = data::systemFromName(it.name.c_str());
             const data::ShipBlueprint* sb = player_->blueprint();
             const data::ShipSystemDef* d = sb ? sb->system(id) : nullptr;
-            if (!d || !canInstall(*d) || !player_->layout().room(d->room)) {
-                toast = d && player_->system(id) ? "Already installed." : "No room for this system.";
+            const std::string why = systemBlocked(it);
+            if (!why.empty()) {
+                toast = why == "Already installed" ? "Already installed." : why == "No room" ? "No room for this system."
+                                                                                           : "You've reached the System Limit.";
                 ok = false;
             } else {
                 player_->removeSystem(counterpart(id));  // no-op for other systems
                 player_->installSystem(*d, 1);
                 shipChanged = true;
                 it.soldOut = true;
+                // Drone Control comes with a drone: into a drone slot, else cargo (lost if both are full).
+                if (const data::DroneBlueprint* bd = it.bonus.empty() ? nullptr : bps_->drone(it.bonus.c_str())) {
+                    if (!player_->addDrone(bd)) {
+                        if (!cargoFull()) cargo.push_back(bd->name);
+                        else toast = "Cargo is full: the free drone was left behind.";
+                    }
+                }
             }
             break;
         }
     }
     if (ok) {
-        scrap -= it.price;
-        if (it.kind == StoreItem::Repair) stats.storeRepair = true;
+        scrap -= cost;
+        if (it.kind == StoreItem::Repair || it.kind == StoreItem::RepairAll) stats.storeRepair = true;
         else stats.storeBought = true;
     }
     return ok;
@@ -2050,14 +2407,156 @@ bool Run::sellCargo(int i) {
 
 int Run::upgradeCost(data::SystemId id) const {
     const SystemState* s = player_->system(id);
-    if (!s) return -1;
+    return s ? upgradeCostAt(id, s->capacity) : -1;
+}
+
+int Run::upgradeMax(data::SystemId id) const {
+    if (!player_ || !player_->system(id)) return 0;
     const data::ItemInfo* info = bps_->systemInfo(data::systemName(id));
     int cap = player_->systemMax(id);
     if (info && info->maxPower > 0 && info->maxPower < cap) cap = info->maxPower;
-    if (s->capacity >= cap) return -1;
-    int idx = s->capacity - 1;  // upgradeCost[0] = to level 2
-    if (info && idx >= 0 && idx < int(info->upgradeCost.size())) return info->upgradeCost[size_t(idx)];
-    return 15 + 10 * s->capacity;  // UNVERIFIED fallback
+    return cap;
+}
+
+int Run::upgradeCostAt(data::SystemId id, int capacity) const {
+    if (!player_ || !player_->system(id) || capacity < 1 || capacity >= upgradeMax(id)) return -1;
+    const data::ItemInfo* info = bps_->systemInfo(data::systemName(id));
+    const int idx = capacity - 1;  // upgradeCost[0] = to level 2
+    if (info && idx < int(info->upgradeCost.size())) return info->upgradeCost[size_t(idx)];
+    return 15 + 10 * capacity;  // UNVERIFIED fallback
+}
+
+int Run::pendingUpgradeCost(const int* levels, int reactorLevels) const {
+    if (!player_) return -1;
+    int total = 0;
+    for (int id = 0; levels && id < data::SYS_COUNT; ++id) {
+        const SystemState* s = player_->system(data::SystemId(id));
+        for (int k = 0; k < levels[id]; ++k) {
+            const int c = s ? upgradeCostAt(data::SystemId(id), s->capacity + k) : -1;
+            if (c < 0) return -1;
+            total += c;
+        }
+    }
+    for (int k = 0; k < reactorLevels; ++k) {
+        const int c = reactorCostAt(player_->reactorBase() + k);
+        if (c < 0) return -1;
+        total += c;
+    }
+    return total;
+}
+
+bool Run::applyUpgrades(const int* levels, int reactorLevels) {
+    if (upgradesLocked()) {
+        toast = "Upgrades are locked during battle.";
+        return false;
+    }
+    const int total = pendingUpgradeCost(levels, reactorLevels);
+    if (total <= 0 || scrap < total) return false;
+    for (int id = 0; levels && id < data::SYS_COUNT; ++id)
+        for (int k = 0; k < levels[id]; ++k) {
+            if (!player_->upgradeSystem(data::SystemId(id))) break;  // cannot happen: costs were checked
+            stats.upgradedSystem = true;
+            if (id == data::SYS_WEAPONS) stats.upgradedWeapons = true;
+        }
+    if (reactorLevels > 0) {
+        player_->upgradeReactor(reactorLevels);
+        stats.upgradedReactor = true;
+    }
+    scrap -= total;
+    shipChanged = true;  // power bars / HUD relayout
+    if (phase_ == Phase::Map) snapshot();
+    return true;
+}
+
+bool Run::dismissCrew(int i) {
+    if (!player_ || i < 0 || i >= player_->crewCount()) return false;
+    const Crew& c = player_->crew(i);
+    if (!c.alive || player_->hostile(c) || c.traits.drone) return false;
+    if (fighting()) {
+        toast = "Can't dismiss crew during battle.";
+        return false;
+    }
+    if (player_->nativeCount() <= 1) {
+        toast = "You can't dismiss your last crew member.";
+        return false;
+    }
+    player_->removeCrew(i);  // gone for good; not a crew loss (stats.crewLost untouched)
+    shipChanged = true;
+    if (phase_ == Phase::Map) snapshot();
+    return true;
+}
+
+bool Run::moveItem(Slot fk, int from, Slot tk, int to) {
+    if (!player_) return false;
+    Ship& s = *player_;
+    auto count = [&](Slot k) {
+        return k == Slot::Weapon ? int(s.weapons().size()) : k == Slot::Drone ? int(s.drones().size()) : int(cargo.size());
+    };
+    auto slots = [&](Slot k) { return k == Slot::Weapon ? s.weaponSlots() : k == Slot::Drone ? s.droneSlots() : kCargoMax; };
+    if (from < 0 || from >= count(fk) || to < 0 || to >= slots(tk)) return false;
+    if (fk == tk && from == to) return true;
+    // Drone indices are referenced by deployed drones / boarders: no drone shuffling mid-fight.
+    if ((fk == Slot::Drone || tk == Slot::Drone) && fighting()) {
+        toast = "Can't move drones during battle.";
+        return false;
+    }
+    auto done = [&]() {
+        shipChanged = true;
+        if (phase_ == Phase::Map) snapshot();
+        return true;
+    };
+    if (fk == tk) {  // reorder within one row: swap, or move to the end when the target slot is empty
+        if (fk == Slot::Cargo) {
+            if (to >= int(cargo.size())) to = int(cargo.size()) - 1;
+            std::swap(cargo[size_t(from)], cargo[size_t(to)]);
+        } else if (fk == Slot::Weapon) {
+            std::vector<WeaponState>& v = s.weaponsMut();
+            if (to >= int(v.size())) to = int(v.size()) - 1;
+            std::swap(v[size_t(from)], v[size_t(to)]);
+        } else {
+            std::vector<DroneState>& v = s.dronesMut();
+            if (to >= int(v.size())) to = int(v.size()) - 1;
+            std::swap(v[size_t(from)], v[size_t(to)]);
+        }
+        return done();
+    }
+    if (fk != Slot::Cargo && tk != Slot::Cargo) {
+        toast = "Weapons and drones need their own slots.";
+        return false;
+    }
+    // Ship slot <-> cargo. `slot` = weapon / drone row, `ci` = cargo index (may be empty).
+    const Slot k = fk == Slot::Cargo ? tk : fk;
+    const int slot = fk == Slot::Cargo ? to : from, ci = fk == Slot::Cargo ? from : to;
+    const bool slotFull = slot < count(k), cargoFull = ci < int(cargo.size());
+    const data::WeaponBlueprint* cw = cargoFull ? bps_->weapon(cargo[size_t(ci)].c_str()) : nullptr;
+    const data::DroneBlueprint* cd = cargoFull ? bps_->drone(cargo[size_t(ci)].c_str()) : nullptr;
+    if (cargoFull && (k == Slot::Weapon ? !cw : !cd)) {
+        toast = k == Slot::Weapon ? "Only weapons fit a weapon slot." : "Only drones fit a drone slot.";
+        return false;
+    }
+    if (!cargoFull) {  // ship slot -> empty cargo slot
+        if (!slotFull) return false;
+        return k == Slot::Weapon ? unequipWeapon(slot) : unequipDrone(slot);
+    }
+    const std::string item = cargo[size_t(ci)];
+    if (!slotFull) {  // cargo -> empty ship slot: equipped at the end of the row
+        return equipCargo(ci);
+    }
+    // Swap: the equipped item goes to the cargo slot, the cargo item takes its place (unpowered).
+    if (k == Slot::Weapon) {
+        cargo[size_t(ci)] = s.weapons()[size_t(slot)].bp->name;
+        s.removeWeapon(slot);
+        s.addWeapon(cw);
+        std::vector<WeaponState>& v = s.weaponsMut();
+        std::rotate(v.begin() + slot, v.end() - 1, v.end());
+    } else {
+        cargo[size_t(ci)] = s.drones()[size_t(slot)].bp->name;
+        s.removeDrone(slot);
+        s.addDrone(cd);
+        std::vector<DroneState>& v = s.dronesMut();
+        std::rotate(v.begin() + slot, v.end() - 1, v.end());
+    }
+    return done();
 }
 
 bool Run::upgrade(data::SystemId id) {

@@ -565,6 +565,54 @@ void testRun() {
         run.choose(0);  // a text-less follow-up: pursuit applied, dialog closed
         RCHECK(run.fleetX() > fx && run.phase() != game::Run::Phase::Event);
     }
+    {  // crew offers: rolled with the preview (race, skills), the hire gets exactly that
+        static data::EventDb db5;
+        const char* x =
+            "<FTL><event name=\"START_BEACON\"><text>Start.</text>"
+            "<choice><text>Hire</text><event><text>Hired.</text><crewMember amount=\"1\" class=\"mantis\" pilot=\"2\" repair=\"1\"/></event></choice>"
+            "<choice><text>Vet</text><event><text>Vet.</text><crewMember amount=\"1\" class=\"rock\" all_skills=\"1\"/></event></choice>"
+            "</event>"
+            "<sectorDescription name=\"CIVILIAN_SECTOR\"><startEvent>START_BEACON</startEvent></sectorDescription></FTL>";
+        core::XmlDoc doc;
+        size_t n = strlen(x);
+        char* buf = static_cast<char*>(malloc(n));
+        memcpy(buf, x, n);
+        doc.parse(buf, n);
+        db5.addDocument(doc.ftl());
+        db5.link();
+        static data::Blueprints bps;
+        data::ShipBlueprint bp;
+        data::ShipLayout L;
+        makeShip(bp, L);
+        game::Ship ship;
+        ship.init(bp, L);
+        game::Run run;
+        run.start(bps, db5, text, &ship, 11);
+        const auto& ch = run.choices();
+        RCHECK(ch.size() == 2 && ch[0].hires.size() == 1 && ch[0].showHires);
+        RCHECK(ch.size() == 2 && ch[0].hires[0].race == "mantis" && ch[0].hires[0].skill[game::SK_PILOT] == 2 &&
+               ch[0].hires[0].skill[game::SK_REPAIR] == 1 && ch[0].hires[0].skill[game::SK_WEAPONS] == 0);
+        RCHECK(ch.size() == 2 && ch[0].preview.find("crew") == std::string::npos);  // shown as the crewman instead
+        RCHECK(ch.size() == 2 && ch[1].hires[0].skill[game::SK_COMBAT] == 1 && ch[1].hires[0].skill[game::SK_PILOT] == 1);
+        const int before = ship.crewCount();
+        run.choose(0);
+        RCHECK(ship.crewCount() == before + 1);
+        const game::Crew& c = ship.crew(ship.crewCount() - 1);
+        RCHECK(c.race == "mantis" && c.skillLevel(game::SK_PILOT) == 2 && c.skillLevel(game::SK_REPAIR) == 1 &&
+               c.skillLevel(game::SK_SHIELDS) == 0);
+        // Random training: 8 % x sector, never above mastery.
+        int trained = 0;
+        for (int i = 0; i < 400; ++i) {
+            const game::CrewHire h = run.rollHire("human");
+            int any = 0;
+            for (int k = 0; k < game::SK_COUNT; ++k) {
+                RCHECK(h.skill[k] >= 0 && h.skill[k] <= 2);
+                any |= h.skill[k];
+            }
+            trained += any != 0;
+        }
+        RCHECK(trained > 10 && trained < 70);  // sector 1: ~8 %
+    }
     {  // crew names from names.xml (English lists only)
         static data::NameDb names;
         const char* x =

@@ -20,12 +20,26 @@ namespace data { class TextDb; }
 
 namespace game {
 
+// A crewman offered by an event or a store, rolled when the offer is made (the preview shows the
+// same name and skills the hire gets). skill[] = level 0..2 per Skill.
+struct CrewHire {
+    std::string race, name;
+    bool female = false;
+    int skill[SK_COUNT] = {0, 0, 0, 0, 0, 0};
+};
+
+// Store stock (docs/mechanics/store.md). Resources and repair first (slot -1), then 2-4 sections
+// ("slots") of up to 3 items of one category (Weapon / Drone / Augment / Crew / System kind).
 struct StoreItem {
-    enum Kind : uint8_t { Fuel, Missiles, DroneParts, Repair, Weapon, Drone, Augment, Crew, System } kind;
+    enum Kind : uint8_t { Fuel, Missiles, DroneParts, Repair, Weapon, Drone, Augment, Crew, System, RepairAll } kind;
     std::string name;  // blueprint / race / system name
     std::string label;
-    int price = 0;
+    int price = 0;     // Repair / RepairAll: per hull point (Run::repairAllPrice for the whole job)
     bool soldOut = false;
+    int slot = -1;     // store section 0..3; -1 = resources / repair
+    int count = 1;     // fuel / missiles / drone parts: units left in stock
+    std::string bonus;  // Drone Control: the drone that comes with it (blueprint name)
+    CrewHire hire;     // crew offer: rolled name / sex / skills
 };
 
 struct Beacon {
@@ -50,6 +64,17 @@ struct RunStats {
     bool oxygenHigh = false;  // Lanius: net O2 above 20 % after the first jump
     bool hullAtOne = false;   // Kestrel "Tough Little Ship": hull was at 1
     int nebulaJumps = 0, blueChoices = 0, crewKilledShips = 0, rockShipsDestroyed = 0;
+    // Score (FTL wiki "Score"; docs/mechanics/score.md): scrap collected (no starting scrap, sales
+    // or Scrap Recovery Arm bonus), beacons explored, ships defeated, crew hired.
+    int scrapCollected = 0, beaconsExplored = 0, shipsDefeated = 0, crewHired = 0;
+};
+
+// Best crewman of this run per crew record (score screen), kept across deaths (saved with the run).
+struct CrewBest {
+    enum Kind : int { Repairs, Kills, Evasions, Jumps, Masteries, kCount };
+    std::string name, race;
+    bool female = false;
+    int value = 0;
 };
 
 class Run {
@@ -129,8 +154,11 @@ public:
     bool won() const { return won_; }
     bool canWait() const { return finalSector() && phase_ == Phase::Map && fuel > 0; }
     void waitTurn();  // Last Stand: stay at this beacon for a turn
+    void devStore();      // dev hook (FTLPSP_STORE): a fresh store at the current beacon, opened now
     void devGotoFinal();  // developer menu / tests: skip to sector 8 (+500 scrap)
-    bool devSkipped = false;  // run used devGotoFinal: no achievements / unlocks / wins (saved)
+    void devEvent(const char* name);  // tests / screenshots: play this event (or event list) now
+    bool devSkipped = false;
+    void devEndRun(bool victory);  // desktop hook FTLPSP_GAMEOVER: end the run now (victory / ship destroyed)  // run used devGotoFinal: no achievements / unlocks / wins (saved)
 
     // ---- Event dialog ----
     struct ChoiceView {
@@ -145,6 +173,8 @@ public:
         // The preview shows those exact amounts; a choice you cannot pay for is disabled.
         int next = -2;
         std::vector<int> rolls;
+        std::vector<CrewHire> hires;  // crew the outcome gives (<crewMember amount>0), rolled now
+        bool showHires = false;       // preview shows them (race, name, skills)
     };
     const std::string& eventText() const { return evText_; }
     // Outcome line (rewards / losses) with {SCRAP} {FUEL} {MISSILES} {DRONES} icon tokens.
@@ -171,8 +201,20 @@ public:
     void crewDied();
     void shipDestroyed();  // hull 0 outside a fight (event damage, fire, ...): game over
 
+    // ---- Crew offers (events, stores) ----
+    // Rolls name / sex and skills. Skills: `fixed` (per skill, -1 = unset) / allSkills when the event
+    // sets them, else random training by sector (docs/mechanics/crew.md, UNVERIFIED rates).
+    CrewHire rollHire(const std::string& race, int allSkills = 0, const int* fixed = nullptr);
+    int hire(const CrewHire& h);  // adds the crewman to the player ship; crew index or -1 (no room)
+
     // ---- Store ----
     const std::vector<StoreItem>& store() const { return store_; }
+    int storeSlots() const;      // sections in this store (0..4)
+    int repairAllPrice() const;  // FIX ALL: per-point price x missing hull (0 = hull full / no repair)
+    // A system offer that can't be bought now: "" if it can, else the reason ("No room", "System limit").
+    std::string systemBlocked(const StoreItem& it) const;
+    // Tests / dev hook: categories (StoreItem::Kind) of the sections of the next generated store.
+    std::vector<int> forceStoreSlots;
     bool buy(int i);
     // A non-stackable augment the ship already has: can't be bought, and looting it pays scrap.
     bool ownsUnique(const std::string& augment) const;
@@ -190,6 +232,22 @@ public:
 
     // ---- Ship screen (M7): upgrades with scrap, cargo ----
     int upgradeCost(data::SystemId id) const;  // -1 = not installed / at max
+    // Highest level the ship screen can buy (blueprint max, systemBlueprint maxPower); 0 = not installed.
+    int upgradeMax(data::SystemId id) const;
+    // Scrap to raise system `id` from `capacity` to capacity + 1; -1 = not installed / at max.
+    int upgradeCostAt(data::SystemId id, int capacity) const;
+    // Ship screen (pending upgrades until ACCEPT): total scrap for levels[id] more levels per system
+    // (levels may be null) and reactorLevels more bars; -1 if any of them is impossible.
+    int pendingUpgradeCost(const int* levels, int reactorLevels) const;
+    // ACCEPT: buys them all (all or nothing). Sets the upgrade stats; false if locked / unaffordable / none.
+    bool applyUpgrades(const int* levels, int reactorLevels);
+    // Dismiss a crewman for good (not a crew loss). Not the last one, not during a fight (UNVERIFIED).
+    bool dismissCrew(int crewIndex);
+    // Ship screen equipment moves: weapon / drone slots and cargo. A ship slot index past the row's end
+    // (an empty slot) means "the end of the row"; same row = swap (reorder); ship <-> cargo = swap,
+    // equip or unequip. Types must match (weapons only in weapon slots).
+    enum class Slot : uint8_t { Weapon, Drone, Cargo };
+    bool moveItem(Slot fromKind, int from, Slot toKind, int to);
     bool upgrade(data::SystemId id);
     int reactorCost() const;                   // -1 = at max
     static int reactorCostAt(int reactorBase);  // scrap for the next bar, -1 = at max (25)
@@ -234,11 +292,17 @@ public:
     bool restore(const std::string& blob, const data::Blueprints& bps, const data::EventDb& ev,
                  const data::TextDb& text, Ship* player);
     std::string shipName;  // player ship blueprint (set by main.cpp, saved)
+    std::string shipDisplayName;  // the name given in the hangar ("" = the blueprint's, e.g. "The Kestrel"; saved)
 
     // Set when the player ship's weapons/drones/crew changed (view must reload).
     bool shipChanged = false;
     std::string toast;  // last notable message for the HUD
     RunStats stats;
+    // Score = floor((scrap + 10 x beacons + 20 x ships) x D), D = 1 / 1.25 / 1.5 by difficulty.
+    static int scoreOf(int scrap, int beacons, int ships, int difficulty);
+    int score() const { return scoreOf(stats.scrapCollected, stats.beaconsExplored, stats.shipsDefeated, difficulty); }
+    CrewBest crewBest[CrewBest::kCount];
+    void updateCrewBest();  // folds the player crew's counters into crewBest (checkpoints, run end)
     std::vector<int> questUnlocks;  // <unlockShip id> reached, consumed by main.cpp (profile)
     int jumps = 0;
     int dialogId = 0;   // increments whenever a new dialog text is shown
@@ -256,6 +320,7 @@ private:
     std::vector<std::string> pendingAugs_;
     bool discarding_ = false;
     void arrive();
+    void crewJumped();  // +1 jump survived for every living player crewman (score records)
     // Every scrap gain except store sales: SCRAP_COLLECTOR / REPAIR_ARM. Returns the scrap added;
     // `note` gets the Repair Arm line.
     int collectScrap(int amount, std::string& note);
@@ -304,6 +369,7 @@ private:
     std::string evText_, evSummary_;
     std::vector<ChoiceView> choices_;
     std::vector<int> pendingRolls_;  // the chosen choice's rolled amounts, used by the next enterEvent
+    std::vector<CrewHire> pendingHires_;  // the chosen choice's rolled crew
     bool pendingStore_ = false;
     bool pendingSecret_ = false;  // <secretSector/>: jump to the hidden sector when the dialog ends
     bool inCombatDialog_ = false;

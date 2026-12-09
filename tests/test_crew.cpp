@@ -128,6 +128,23 @@ void slotsForSide(int side) {
         CCHECK(s.crew(i).punching && !s.crew(i).fighting);
         CCHECK(!s.sharesTile(i) && s.crewDrawX(i) == s.crew(i).x);
     }
+    {  // intruders walk to the system room on their own; held (a person plays their side) they wait
+       // for orders, still sabotage the system where they stand, and follow room orders
+        for (int hold = 0; hold < 2; ++hold) {
+            game::Ship s;
+            s.setSide(side);
+            s.init(bp, L);
+            s.setHoldIntruders(hold != 0);
+            const int i = s.addCrew(member(other), 2);
+            run(s, 6);
+            CCHECK(s.crew(i).room == (hold ? 2 : 0));
+            if (!hold) continue;
+            CCHECK(s.moveCrew(i, 0));
+            run(s, 12);  // walk + one bar at 0.12 bars/s
+            CCHECK(s.crew(i).room == 0 && s.crew(i).punching);
+            CCHECK(s.system(data::SYS_SHIELDS)->damage > 0);
+        }
+    }
 }
 
 // Pilot room = room 2 (tiles (4,0) (5,0) (4,1) (5,1)), console on slot 3 = tile (5,1) facing right.

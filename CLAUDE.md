@@ -11,6 +11,8 @@ PSP-1000 (32 MB) is not a target. Full plan: `docs/PROJECT_OUTLINE.md`.
   `.gitignore` must cover `build/`, `extracted/`, `*.PAK`, `out/`.
 - **Clean-room.** Do not disassemble/decompile `FTLGame.exe` or use code from decompiled/leaked sources.
   Allowed references: the game's own data files, public wiki/modding docs, observed behaviour.
+  Research sources (list in `docs/CREDITS.md`): FTL wiki, xftl / Project Wormhole research notes (no code),
+  Mike Hopley's measurements (https://mikehopley.github.io/Mikes-FTL-stuff/, e.g. store stats, scrap values).
   If a rule is unknown, document the assumption in `docs/mechanics/` and mark it `UNVERIFIED`.
 - Game install (read-only, never write there):
   `/mnt/c/Program Files (x86)/Steam/steamapps/common/FTL Faster Than Light/ftl.dat`
@@ -54,7 +56,16 @@ docs/              outline, mechanics notes, format notes (formats/ftl-dat.md, f
   headless: `SDL_VIDEODRIVER=dummy` (software renderer; backend falls back to straight alpha, screenshots match)
   combat test hooks: `FTLPSP_AUTOPLAY=1` (AI plays the player ship, logs ship state every 5 s),
   `FTLPSP_SHIP=PLAYER_SHIP_HARD FTLPSP_ENEMY=REBEL_FAT FTLPSP_SECTOR=1..8`,
-  `FTLPSP_FIRE=room[:count]` (start fires in a player room on the first sim tick)
+  `FTLPSP_FIRE=room[:count]` (start fires in a player room on the first sim tick),
+  `FTLPSP_BOARD=room[:count]` (put our first crew aboard the enemy in that room on the first sim tick),
+  `FTLPSP_SENSORS=n` (force the effective sensor level),
+  `FTLPSP_HANGAR=1` (boot into the hangar; `FTLPSP_SHIP` = ship shown),
+  `FTLPSP_CREDITS=1|2` (menu / victory credits screen, `FTLPSP_CREDITS_AT=px` scrolls ahead; use >= 20 frames),
+  `FTLPSP_ENV=PDS[:player|enemy|all]` (sandbox fight with that hazard; needs `FTLPSP_SANDBOX=1`),
+  `FTLPSP_GAMEOVER=1|2` (end the first run at once: defeat / victory dialog, records it; victory rolls the credits first),
+  `FTLPSP_STATS=1` (open the stats screen as from the main menu; use `FTLPSP_PROFILE=<scratch file>` for fake records),
+  `FTLPSP_STORE=1|crew,systems,weapons,drones,augments` (run mode: open a fresh store at the start beacon, sections in
+  that order or random with `1`; `FTLPSP_STORE_SCRAP=n` sets scrap, `FTLPSP_STORE_DAMAGE=n` damages the hull first)
 - PSP emulator: build memstick dir `<scratch>/ms/PSP/GAME/FTLPSP/` with EBOOT + PAK, then
   `PPSSPPHeadless --memstick=<scratch>/ms --timeout-emulated=5 --press=SEC:PSPMASK:DUR,... --screenshot-at=SEC:<scratch>/p.png <scratch>/ms/PSP/GAME/FTLPSP/EBOOT.PBP`
   (PSP masks: 0x10 up, 0x40 down, 0x100 L, 0x200 R, 0x1000 △, 0x2000 ○, 0x4000 ✕, 0x8000 □)
@@ -71,8 +82,9 @@ docs/              outline, mechanics notes, format notes (formats/ftl-dat.md, f
   dev/test bypass (desktop only): `FTLPSP_SKIP_OWNER_CHECK=1`. ctest does not need the exe.
 - XMB icon / background / hover music (optional, user's own files, never committed):
   `./bin/python -I tools/pbp_art.py --icon <logo> --background <art> --ftl-dat "<ftl.dat>"` writes
-  `local/ICON0.PNG` (144x80), `local/PIC1.PNG` (480x272) and `local/SND0.AT3` (28 s of the title
-  music, ATRAC3 LP2, ~450 KB); re-run the PSP cmake configure to pick them up. SND0 needs ffmpeg
+  `local/ICON0.PNG` (144x80), `local/PIC1.PNG` (480x272) and `local/SND0.AT3` (20 s of the title
+  music, ATRAC3 LP2, ~325 KB, with the fact delay + smpl loop chunk the XMB needs; it stays silent over
+  ~400 KB or without smpl); then delete `build/psp/ftlpsp` and rebuild (the PBP repack doesn't track the art). SND0 needs ffmpeg
   and atracdenc (built from source in `~/src/atracdenc`, with libsndfile in `~/src/local`).
   The XMB title ("FTL: Faster Than Light") is set in CMakeLists.txt.
 

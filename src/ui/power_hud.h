@@ -20,7 +20,6 @@ void drawIonBadge(gfx::TextureCache& tc, gfx::QuadBatch& qb, int cx, int cy, flo
 class PowerHud {
 public:
     void layout(const game::Ship& ship);  // recompute columns (call after ship change)
-    void addTargets(TargetSet& ts) const;
     void draw(const game::Ship& ship, gfx::TextureCache& tc, gfx::QuadBatch& qb, const gfx::Font* font,
               int hoverSys) const;
     int top() const { return top_; }  // highest y used (for layout of other HUD parts)

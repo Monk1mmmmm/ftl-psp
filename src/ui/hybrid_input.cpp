@@ -9,7 +9,7 @@ const char* cmdName(Cmd c) {
         "None", "TogglePause", "OpenMenu", "OpenShip", "SelectCrew", "SelectAllCrew", "Deselect", "MoveCrew",
         "PowerUp", "PowerDown", "ToggleWeapon", "ToggleDrone", "ToggleAutofire", "TargetRoom", "ToggleDoor",
         "OpenAllDoors", "CloseAllDoors", "ReturnToStations", "Jump", "Cloak", "TeleportSend", "Hack",
-        "MindControl", "Battery", "RoomAction", "SaveStations", "CrewPower",
+        "MindControl", "Battery", "RoomAction", "SaveStations", "CrewPower", "BoardFocus",
     };
     unsigned i = unsigned(c);
     return i < sizeof kNames / sizeof kNames[0] ? kNames[i] : "?";
@@ -26,9 +26,9 @@ int TargetSet::hit(float px, float py) const {
 
 TargetKind HybridInput::dpadKind() const {
     return targeting_ ? (ownFocus_ ? TargetKind::Room : TargetKind::EnemyRoom)
+         : enemyFocus_ ? TargetKind::EnemyRoom
          : dpadMode_ == DpadMode::Rooms ? TargetKind::Room
-         : dpadMode_ == DpadMode::Doors ? TargetKind::Door
-                                        : TargetKind::System;
+                                        : TargetKind::Door;
 }
 
 int HybridInput::current(const TargetSet& t) const {
@@ -36,6 +36,18 @@ int HybridInput::current(const TargetSet& t) const {
         for (int i = 0; i < t.count; ++i)
             if (t.items[i].kind == lockKind_ && t.items[i].id == lockId_) return i;
     return t.hit(cx_, cy_);
+}
+
+void HybridInput::focusId(const TargetSet& t, TargetKind want, int id) {
+    for (int i = 0; i < t.count; ++i)
+        if (t.items[i].kind == want && t.items[i].id == id) {
+            cx_ = t.items[i].cx();
+            cy_ = t.items[i].cy();
+            lockKind_ = want;
+            lockId_ = id;
+            return;
+        }
+    focus(t, want);
 }
 
 void HybridInput::focus(const TargetSet& t, TargetKind want) {
@@ -130,11 +142,13 @@ void HybridInput::update(const plat::InputState& in, const TargetSet& targets, C
     }
     if (in.pressed & BTN_R) {
         rDown_ = true;
-        rWithL_ = false;
+        rWithL_ = rChord_ = false;
         rOpened_ = false;
     }
     if (L && R) lWithR_ = rWithL_ = true;
     if (L && (in.pressed & ~BTN_L)) lChord_ = true;
+    if (R && (in.pressed & ~BTN_R)) rChord_ = true;
+    if (boarderRoom_ < 0) enemyFocus_ = false;  // nobody left aboard the enemy
     if (in.released & BTN_L) {
         if (lDown_ && !lWithR_) {
             const int c = current(targets);
@@ -148,8 +162,11 @@ void HybridInput::update(const plat::InputState& in, const TargetSet& targets, C
                 }
                 ownFocus_ = true;
                 if (!onOwn) focus(targets, TargetKind::Room);
+            } else if (enemyFocus_) {  // controlling boarders: L brings the D-pad home, same mode
+                enemyFocus_ = false;
+                if (!onOwn) focus(targets, dpadKind());
             } else if (!lChord_) {  // tap alone: next D-pad mode, nearest target of it
-                dpadMode_ = DpadMode((int(dpadMode_) + 1) % (systemsMode_ ? 3 : 2));
+                dpadMode_ = dpadMode_ == DpadMode::Rooms ? DpadMode::Doors : DpadMode::Rooms;
                 focus(targets, dpadKind());
             } else if (!onOwn) {  // after an L combo: come home
                 focus(targets, dpadKind());
@@ -167,6 +184,11 @@ void HybridInput::update(const plat::InputState& in, const TargetSet& targets, C
             } else {
                 focus(targets, TargetKind::EnemyRoom);
             }
+        } else if (rDown_ && !rWithL_ && !rOpened_ && !rChord_ && !targeting_ && boarderRoom_ >= 0) {
+            // R tap alone with our crew aboard the enemy: control them (cursor on their room).
+            enemyFocus_ = true;
+            focusId(targets, TargetKind::EnemyRoom, boarderRoom_);
+            out.push(Cmd::BoardFocus);
         }
         rDown_ = false;
     }

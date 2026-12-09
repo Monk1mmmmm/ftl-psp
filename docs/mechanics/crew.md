@@ -15,6 +15,18 @@ Implementation: `src/game/ship_state.cpp`.
   sensors / doors; no crew skills.
 - Initial crew placement: pilot, engines, weapons, shields stations, then one per other room. Placeholder.
 
+## Boarders
+
+- AI-side boarders (and boarding drones, and mind-controlled crew) sabotage the system in their room
+  while no defenders are there, then walk to the nearest room with an intact system.
+- Boarders of the side a person plays (our crew aboard the enemy; `Ship::setHoldIntruders`, set by
+  `Battle::tick` from the side's AI flag) sabotage the system they stand in and fight, but never walk on
+  their own: they wait for orders like crew at home (as in FTL). Boarding drones keep walking (no orders).
+  Source: observed behaviour of the original (user-reported); confidence high.
+- Orders (docs/controls.md): R tap alone selects all our boarders and puts the D-pad on enemy rooms;
+  ✕ on an enemy room moves the selected boarders there, or (none selected) selects ours in it; ○ deselects;
+  L brings the D-pad home. Boarders are drawn in their normal colours (no red / green owner tint).
+
 ## Auto-manning
 
 `Ship::autoMan` (called from `Ship::tickJobs` for idle crew), `Crew::holdTile`.
@@ -168,6 +180,32 @@ Wiki "Crew skills" (ftl.fandom.com, web.archive.org copy, Dec 2025). Code: `skil
 - UI: ship screen crew card lists the six skills with the game's `img/people/skill_*_white.png` icons (white / green /
   gold by level) and an XP bar; the power HUD marks each mannable system with `img/systemUI/manning_*` (outline: empty,
   white: manned, green head + star: level 1, gold head + two stars: mastery).
+
+## Dismissing crew (ship screen)
+
+Source: the game's UI text (`crewbox_dismiss` "DISMISS", `confirm_dismiss` "The crew will be gone forever. Are you
+sure?") and observed behaviour. Code: `Run::dismissCrew`.
+
+- The crewman is removed from the ship for good (`Ship::removeCrew`); the ship view reloads (`shipChanged`).
+- The last own crew member cannot be dismissed (it would end the run). UNVERIFIED (ours; the original keeps the
+  button but a crewless ship loses).
+- Not allowed during a fight (enemy present). UNVERIFIED: the original may allow it; ours avoids shifting crew
+  indices that the fight / view selection still use.
+- Not a crew loss: `RunStats::crewLost` and score / achievement counters are untouched. UNVERIFIED.
+
+## Hired crew: skills (events, stores)
+
+Code: `Run::rollHire` / `Run::hire` (`src/game/run.cpp`). A crewman an event or a store offers is rolled when the
+offer is made (event: when the dialog opens, like the resource amounts), so the preview shows the exact name, race
+and skills the hire gets. Event `<crewMember>`: `all_skills="N"` sets every skill to level N; the per-skill
+attributes `pilot= engines= shields= weapons= repair= combat=` set single skills (game data). Without them:
+
+| Rule | Value | Confidence |
+|---|---|---|
+| Untrained or trained in 1–2 skills at level 1 or 2; trained crew more common near the end | wiki "Skills" | wiki |
+| Trained chance 8 % x sector; two skills 35 %; each trained skill at level 2 with chance sector/16 | our numbers | UNVERIFIED |
+
+Event previews show the hire as in the original: crew sprite, name, skill icons (green level 1, yellow mastery).
 
 ## Jobs
 

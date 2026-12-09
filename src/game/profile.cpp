@@ -2,6 +2,8 @@
 
 #include <string.h>
 
+#include <utility>
+
 #include "core/serial.h"
 #include "data/achievements.h"
 #include "platform/platform.h"
@@ -150,6 +152,67 @@ void Profile::shipDefeated() {
     if (ships_ >= 1000) award("ACH_SHIPS");
 }
 
+namespace {
+bool better(const ScoreEntry& a, const ScoreEntry& b) { return a.score > b.score; }
+// Inserts e into a list sorted best first (ties: the older entry stays ahead); returns its index or -1.
+int insertScore(std::vector<ScoreEntry>& list, const ScoreEntry& e, int max) {
+    size_t i = 0;
+    while (i < list.size() && !better(e, list[i])) ++i;
+    if (int(i) >= max) return -1;
+    list.insert(list.begin() + long(i), e);
+    if (int(list.size()) > max) list.resize(size_t(max));
+    return int(i);
+}
+void writeScore(core::SaveWriter& w, const char* key, const ScoreEntry& e) {
+    w.key(key).s(e.bp).s(e.shipName).i(e.score).i(e.sector).i(e.difficulty).i(e.victory);
+}
+ScoreEntry readScore(const core::SaveReader& r) {
+    ScoreEntry e;
+    e.bp = r.s(0);
+    e.shipName = r.s(1);
+    e.score = int(r.i(2));
+    e.sector = int(r.i(3));
+    e.difficulty = int(r.i(4));
+    e.victory = r.i(5) != 0;
+    return e;
+}
+}  // namespace
+
+int Profile::recordRun(const ScoreEntry& e, const int* v) {
+    const int place = insertScore(top_, e, kTopScores);
+    lastTop = place;
+    std::vector<ScoreEntry> mine = shipBest(e.bp);
+    lastShipBp = e.bp;
+    lastShipScore = insertScore(mine, e, kShipBest) >= 0 ? e.score : -1;
+    std::vector<ScoreEntry> rest;
+    for (const ScoreEntry& b : best_)
+        if (b.bp != e.bp) rest.push_back(b);
+    for (const ScoreEntry& b : mine) rest.push_back(b);
+    best_ = rest;
+    if (v)
+        for (int k = 0; k < kSessionRecs; ++k)
+            if (v[k] > rec_[k]) rec_[k] = v[k];
+    dirty = true;
+    plat::log("profile: run score %d (%s), top place %d", e.score, e.bp.c_str(), place);
+    return place;
+}
+
+void Profile::recordCrew(int k, const CrewRecord& c) {
+    if (k < 0 || k >= kCrewRecs || c.value <= crew_[k].value) return;
+    crew_[k] = c;
+    dirty = true;
+}
+
+std::vector<ScoreEntry> Profile::shipBest(const std::string& bp) const {
+    std::vector<ScoreEntry> out;
+    for (const ScoreEntry& b : best_)
+        if (b.bp == bp) out.push_back(b);
+    for (size_t i = 1; i < out.size(); ++i)  // stable insertion sort, best first
+        for (size_t j = i; j > 0 && better(out[j], out[j - 1]); --j) std::swap(out[j], out[j - 1]);
+    if (int(out.size()) > kShipBest) out.resize(size_t(kShipBest));
+    return out;
+}
+
 void Profile::unlockAll() {
     for (int f = 0; f < kCount; ++f)
         for (int l = 0; l < kFamilies[f].layouts; ++l) unlockLayout(f, l);
@@ -162,6 +225,12 @@ void Profile::reset() {
     wins_.clear();
     scrap_ = 0;
     ships_ = 0;
+    top_.clear();
+    best_.clear();
+    for (int& r : rec_) r = 0;
+    for (CrewRecord& c : crew_) c = CrewRecord{};
+    lastTop = lastShipScore = -1;
+    lastShipBp.clear();
     notes.clear();
     dirty = false;
 }
@@ -174,6 +243,11 @@ std::string Profile::save() const {
     for (const std::string& s : wins_) w.key("win").s(s);
     w.key("scrap").i(scrap_);
     w.key("ships").i(ships_);
+    for (const ScoreEntry& e : top_) writeScore(w, "top", e);
+    for (const ScoreEntry& e : best_) writeScore(w, "best", e);
+    w.key("records").i(rec_[0]).i(rec_[1]).i(rec_[2]).i(rec_[3]);
+    for (int k = 0; k < kCrewRecs; ++k)
+        if (crew_[k].value > 0) w.key("crew_rec").i(k).i(crew_[k].value).i(crew_[k].female).s(crew_[k].name).s(crew_[k].race);
     w.key("end");
     return w.str();
 }
@@ -190,6 +264,14 @@ bool Profile::load(const std::string& text) {
         else if (r.is("win")) p.wins_.insert(r.s(0));
         else if (r.is("scrap")) p.scrap_ = r.i(0);
         else if (r.is("ships")) p.ships_ = int(r.i(0));
+        else if (r.is("top") && int(p.top_.size()) < kTopScores) p.top_.push_back(readScore(r));
+        else if (r.is("best")) p.best_.push_back(readScore(r));
+        else if (r.is("records"))
+            for (int k = 0; k < kSessionRecs; ++k) p.rec_[k] = int(r.i(k));
+        else if (r.is("crew_rec")) {
+            const int k = int(r.i(0));
+            if (k >= 0 && k < kCrewRecs) p.crew_[k] = CrewRecord{r.s(3), r.s(4), r.i(2) != 0, int(r.i(1))};
+        }
         else if (r.is("end")) ended = true;
     }
     if (!ended) return false;

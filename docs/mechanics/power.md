@@ -21,3 +21,8 @@ current + 1) is read from that table: UNVERIFIED for the boundary bars only (the
 the same either way). System upgrade costs and max levels come from `blueprints.xml`
 (`upgradeCost`, `maxPower`) and match the wiki (shields 100/20/30/40/60/80/100, engines
 10/15/30/40/60/80/…, medbay / clone bay / oxygen / teleporter max 3).
+
+Ship screen upgrades are pending until ACCEPT (as in the original's UNDO / ACCEPT buttons; closing the
+screen accepts too, our choice). Several pending levels cost the sum of each level's price
+(`Run::upgradeCostAt`, `Run::pendingUpgradeCost`); `Run::applyUpgrades` buys them all or nothing and only
+then sets the upgrade stats (achievements). Upgrades stay locked while an enemy is present.

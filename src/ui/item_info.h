@@ -22,6 +22,7 @@ struct ItemCard {
     // Icon: a texture (PAK name) and the source frame in original art pixels (w/h 0 = whole texture).
     std::string icon;
     int srcX = 0, srcY = 0, srcW = 0, srcH = 0;
+    std::string crewRace;  // crew-like drones (repair / anti-personnel): drawn as that crew sprite instead
     bool valid() const { return !title.empty(); }
 };
 

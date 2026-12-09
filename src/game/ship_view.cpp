@@ -105,6 +105,7 @@ void ShipView::setWeapons(const std::vector<const data::WeaponBlueprint*>& ws) {
         g.rows = gridCount(t->origH, sh->fh);
         g.anim = *wa;
         g.mount = layout_.mounts[i];
+        g.idx = int(i);
         weapons_.push_back(g);
     }
 }
@@ -454,35 +455,54 @@ void ShipView::drawHull(const View& v, float wx, float wy, uint32_t tint) const 
     }
 }
 
-void ShipView::drawWeapons(const View& v, uint32_t tint) const {
-    // Weapon art is vertical (barrel up). rotate=true turns it 90 deg clockwise (barrel right);
-    // mirror flips it across the barrel axis. mountPoint (art px) is placed on the mount (hull px).
-    // UNVERIFIED: anchor/mirror conventions, see docs/mechanics/ship-rendering.md.
+// Weapon art is vertical (barrel up). rotate=true turns it 90 deg clockwise (barrel right);
+// mirror flips it across the barrel axis. mountPoint (art px) is placed on the mount (hull px).
+// UNVERIFIED: anchor/mirror conventions, see docs/mechanics/ship-rendering.md.
+plat::Sprite ShipView::weaponSprite(const View& v, const WeaponGfx& w, uint32_t tint) const {
     const float k = v.scale >= 0.7f ? 2.0f : 1.0f;
+    const float fu = float(w.tex->w) / w.cols, fv = float(w.tex->h) / w.rows;
+    const float artW = float(w.tex->origW) / w.cols, artH = float(w.tex->origH) / w.rows;
+    const float px = fu / artW * k, py = fv / artH * k;  // screen px per art px (crisp native size)
+    int col = w.anim.x, row = w.rows - 1 - w.anim.y;
+    float mx = float(w.anim.mountX), my = float(w.anim.mountY);
+    if (w.mount.mirror) mx = artW - mx;
+    float sw = artW * px, sh = artH * py;  // unrotated screen size
+    plat::Sprite s{0, 0, sw, sh, col * fu, row * fv, (col + 1) * fu, (row + 1) * fv, tint};
+    s.flipX = w.mount.mirror;
+    float ax = mx * px, ay = my * py;  // anchor inside unrotated sprite
+    if (w.mount.rotate) {
+        s.rot = 1;
+        s.w = sh;
+        s.h = sw;
+        float rx = sh - ay, ry = ax;  // clockwise: (x,y) -> (H - y, x)
+        ax = rx;
+        ay = ry;
+    }
+    float hx = gridX() + layout_.imgX + w.mount.x, hy = gridY() + layout_.imgY + w.mount.y;
+    s.x = floorf(v.sx(hx) - ax + 0.5f);
+    s.y = floorf(v.sy(hy) - ay + 0.5f);
+    return s;
+}
+
+void ShipView::drawWeapons(const View& v, uint32_t tint) const {
     for (const WeaponGfx& w : weapons_) {
-        const float fu = float(w.tex->w) / w.cols, fv = float(w.tex->h) / w.rows;
-        const float artW = float(w.tex->origW) / w.cols, artH = float(w.tex->origH) / w.rows;
-        const float px = fu / artW * k, py = fv / artH * k;  // screen px per art px (crisp native size)
-        int col = w.anim.x, row = w.rows - 1 - w.anim.y;
-        float mx = float(w.anim.mountX), my = float(w.anim.mountY);
-        if (w.mount.mirror) mx = artW - mx;
-        float sw = artW * px, sh = artH * py;  // unrotated screen size
-        plat::Sprite s{0, 0, sw, sh, col * fu, row * fv, (col + 1) * fu, (row + 1) * fv, tint};
-        s.flipX = w.mount.mirror;
-        float ax = mx * px, ay = my * py;  // anchor inside unrotated sprite
-        if (w.mount.rotate) {
-            s.rot = 1;
-            s.w = sh;
-            s.h = sw;
-            float rx = sh - ay, ry = ax;  // clockwise: (x,y) -> (H - y, x)
-            ax = rx;
-            ay = ry;
-        }
-        float hx = gridX() + layout_.imgX + w.mount.x, hy = gridY() + layout_.imgY + w.mount.y;
-        s.x = floorf(v.sx(hx) - ax + 0.5f);
-        s.y = floorf(v.sy(hy) - ay + 0.5f);
+        const plat::Sprite s = weaponSprite(v, w, tint);
         plat::drawSprites(w.tex->handle, &s, 1, false);
     }
+}
+
+bool ShipView::weaponRect(const View& v, int i, float& x, float& y, float& w, float& h, bool& rotated) const {
+    for (const WeaponGfx& g : weapons_) {
+        if (g.idx != i) continue;
+        const plat::Sprite s = weaponSprite(v, g, 0xFFFFFFFF);
+        x = s.x;
+        y = s.y;
+        w = s.w;
+        h = s.h;
+        rotated = g.mount.rotate;
+        return true;
+    }
+    return false;
 }
 
 void ShipView::draw(const View& v, gfx::QuadBatch& qb, const Ship& ship) const {
@@ -510,8 +530,8 @@ void ShipView::draw(const View& v, gfx::QuadBatch& qb, const Ship& ship) const {
     }
     // Cloak (reference screenshots of the original, docs/mechanics/combat.md "Cloak visuals"): the
     // hull fades out and the ship's <img>_cloak.png outline art fades in over it. Player: hull gone,
-    // outline cyan, rooms stay. Enemy: hull stays half visible, outline white, interior hidden
-    // (no vision while cloaked unless our crew is aboard; main.cpp updateVision).
+    // outline cyan, rooms stay. Enemy: hull stays half visible, outline white; rooms and system icons
+    // stay, the interior goes dark (no vision while cloaked unless our crew is aboard; main.cpp updateVision).
     const bool own = ship.side() == 0;
     const float ck = cloak_ ? cloakT_ : 0.0f;
     const int hullA = int(255.0f * (1.0f - ck * (own ? 1.0f : 0.45f)));
@@ -524,10 +544,6 @@ void ShipView::draw(const View& v, gfx::QuadBatch& qb, const Ship& ship) const {
         const int a = int(255.0f * ck);
         drawTex(cloak_, v, gx + layout_.imgX + layout_.cloakX, gy + layout_.imgY + layout_.cloakY,
                 own ? rgba(130, 235, 255, a) : uint32_t(a) * 0x01010101u);
-        // Enemy without any vision: nothing of the interior shows (whole silhouette is the cloak art).
-        bool anySeen = hidden_.empty();
-        for (size_t i = 0; i < hidden_.size() && !anySeen; ++i) anySeen = hidden_[i] == 0;
-        if (!own && !anySeen) return;
     }
     drawTex(floor_, v, gx + layout_.imgX + layout_.floorX, gy + layout_.imgY + layout_.floorY);
 
@@ -736,8 +752,8 @@ void ShipView::draw(const View& v, gfx::QuadBatch& qb, const Ship& ship) const {
         float fu = float(a.tex->w) / a.cols, fv = float(a.tex->h) / a.rows;
         float w = fu * k, h = fv * k;
         float cx = v.sx(gx + ship.crewDrawX(i)), cy = v.sy(gy + c.y);
-        // Boarders: enemy crew on our ship tinted red, our crew on the enemy ship tinted green.
-        uint32_t tint = !ship.hostile(c) ? 0xFFFFFFFF : c.owner == 0 ? rgba(150, 255, 150) : rgba(255, 140, 140);
+        // Boarders keep their normal colours (no owner tint).
+        uint32_t tint = 0xFFFFFFFF;
         if (c.mind) tint = rgba(240, 140, 255);  // mind controlled (either way): purple
         if (c.stun > 0) tint = rgba(170, 170, 255);
         plat::Sprite s{floorf(cx - w / 2 + 0.5f), floorf(cy - h / 2 + 0.5f), w, h, col * fu, row * fv,

@@ -34,6 +34,7 @@ enum class Cmd : uint8_t {
     SaveStations,     // current crew positions become their stations
     CrewPower,        // Crystal lockdown: selected crew, else a = crew index / b = room id (-1 none);
                       // a = -2: b = enemy room id (our boarders there)
+    BoardFocus,       // R tap with our crew aboard the enemy: select them (D-pad on enemy rooms)
 };
 
 struct Command {
