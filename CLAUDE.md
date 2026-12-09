@@ -7,7 +7,8 @@ PSP-1000 (32 MB) is not a target. Full plan: `docs/PROJECT_OUTLINE.md`.
 ## Hard rules
 
 - **Never commit or distribute original game assets** (images, audio, XML, text, fonts) or anything
-  derived from them (converted PAK, extracted files, screenshots for docs are OK only locally).
+  derived from them (converted PAK, extracted files). Exception (user-approved): the README screenshots in
+  `docs/screenshots/` are committed; other screenshots stay local.
   `.gitignore` must cover `build/`, `extracted/`, `*.PAK`, `out/`.
 - **Clean-room.** Do not disassemble/decompile `FTLGame.exe` or use code from decompiled/leaked sources.
   Allowed references: the game's own data files, public wiki/modding docs, observed behaviour.
@@ -80,6 +81,10 @@ docs/              outline, mechanics notes, format notes (formats/ftl-dat.md, f
   converted from) to `ms0:/PSP/GAME/FTLPSP/`. The EBOOT hashes the exe at start ("Verifying game files...")
   and shows an error screen if it is missing or differs. Desktop reads the exe from the data dir too;
   dev/test bypass (desktop only): `FTLPSP_SKIP_OWNER_CHECK=1`. ctest does not need the exe.
+- Releases: every push to `main` (except docs-only) runs `.github/workflows/release.yml`: desktop tests, PSP
+  EBOOT (pspdev container), converter zip (`.github/release/package_converter.sh`, prebuilt audio helper for
+  Linux + Windows via mingw), then GitHub release `v<VERSION>.<n>` (n = last tag + 1). Assets: psp zip, converter
+  zip, EBOOT.PBP. Never a PAK. README screenshots: `docs/screenshots/` (made with the desktop build).
 - XMB icon / background / hover music (optional, user's own files, never committed):
   `./bin/python -I tools/pbp_art.py --icon <logo> --background <art> --ftl-dat "<ftl.dat>"` writes
   `local/ICON0.PNG` (144x80), `local/PIC1.PNG` (480x272) and `local/SND0.AT3` (20 s of the title

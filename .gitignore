@@ -22,3 +22,4 @@ __pycache__/
 !/tools/res/*.png
 log.txt
 /tools/native/build/
+!/docs/screenshots/*.png

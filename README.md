@@ -1,0 +1,71 @@
+# FTL-PSP
+
+A fan reimplementation of the *FTL: Faster Than Light* engine (1.6.x with Advanced Edition) for the
+Sony PSP. It runs on real hardware with custom firmware.
+
+**No game data is included.** You need your own copy of FTL. A converter turns its `ftl.dat` into the
+PSP data pack (`FTLPSP.PAK`), and the game checks at start-up that you have the matching game executable.
+
+| | |
+|---|---|
+| ![Title](docs/screenshots/title.png) | ![Hangar](docs/screenshots/hangar.png) |
+| ![Combat](docs/screenshots/combat.png) | ![Store](docs/screenshots/store.png) |
+| ![Ship upgrades](docs/screenshots/ship.png) | |
+
+*Screenshots are from the desktop build at the PSP's native 480×272.*
+
+## Requirements
+
+- A PSP-2000, 3000, Go or E1000 (Street) with custom firmware such as ARK. The game needs 64 MB of RAM,
+  so the PSP-1000 is not supported.
+- FTL: Faster Than Light 1.6.x (Steam/GOG/Humble), installed on a PC.
+- Python 3.10 or newer on that PC, to run the converter.
+
+## Install
+
+1. Download the latest [release](../../releases/latest):
+   - `FTLPSP-vX.Y.Z-psp.zip` contains the game (`PSP/GAME/FTLPSP/EBOOT.PBP`).
+   - `FTLPSP-vX.Y.Z-converter.zip` contains the asset converter.
+2. Unzip the converter and run it:
+   - **Windows:** double-click `convert.bat`. It uses the default Steam install. For another location, run
+     `convert.bat "D:\Games\FTL\ftl.dat"`.
+   - **Linux/macOS:** run `./convert.sh "/path/to/ftl.dat"`.
+
+   On first run the converter installs Pillow and numpy into a local `.venv`. It takes about 15–30 s and
+   writes `output/FTLPSP.PAK` (~160 MB) plus a copy of `FTLGame.exe`.
+3. Copy everything to the memory stick:
+
+   ```
+   ms0:/PSP/GAME/FTLPSP/EBOOT.PBP     (from the psp zip)
+   ms0:/PSP/GAME/FTLPSP/FTLPSP.PAK    (from the converter)
+   ms0:/PSP/GAME/FTLPSP/FTLGame.exe   (same install the PAK was made from)
+   ```
+4. Start **FTL: Faster Than Light** from the XMB. The first start verifies the game files, which takes a few
+   seconds.
+
+Controls are listed in [docs/controls.md](docs/controls.md).
+
+## Releases
+
+Every push to `main` that passes the tests is published automatically by
+[.github/workflows/release.yml](.github/workflows/release.yml) as release `v<VERSION>.<n>`. The tag number
+goes up by one each time. Edit [VERSION](VERSION) to start a new series, for example `0.2` gives `v0.2.0`.
+Release notes list the commits since the previous tag.
+
+## Building from source
+
+See [CLAUDE.md](CLAUDE.md#build) for the full build, test and asset commands. Short version:
+
+```sh
+# desktop (SDL2), with tests
+cmake -S . -B build/desktop -G Ninja && cmake --build build/desktop && ctest --test-dir build/desktop
+# PSP (pspdev toolchain)
+cmake -S . -B build/psp -G Ninja -DCMAKE_TOOLCHAIN_FILE=$PSPDEV/psp/share/pspdev.cmake && cmake --build build/psp
+```
+
+## Legal
+
+This is a non-commercial fan project. It is not affiliated with or endorsed by Subset Games. FTL: Faster
+Than Light and its art, music and text belong to Subset Games, and none of them are in this repository or
+its releases. The engine is a clean-room reimplementation based on the game's data files, public
+community documentation and observed behaviour; see [docs/CREDITS.md](docs/CREDITS.md).

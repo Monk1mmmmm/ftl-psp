@@ -1,0 +1,103 @@
+# Builds, tests and publishes an incremental release (v<VERSION>.<n>) for every push to main.
+# Release assets: the PSP EBOOT and the asset converter. Never game assets: players make their
+# own FTLPSP.PAK from their own copy of FTL (see README.md).
+name: release
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["**.md", "docs/**"]
+  workflow_dispatch:
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ninja-build libsdl2-dev zlib1g-dev python3-pil python3-numpy
+      - name: Build + test (desktop)
+        run: |
+          cmake -S . -B build/desktop -G Ninja -DFTLPSP_PYTHON=/usr/bin/python3
+          cmake --build build/desktop
+          FTLPSP_FPE=1 ctest --test-dir build/desktop --output-on-failure
+
+  psp:
+    runs-on: ubuntu-24.04
+    container: ghcr.io/pspdev/pspdev:latest
+    steps:
+      - name: Tools
+        run: apk add --no-cache cmake make git
+      - uses: actions/checkout@v4
+      - name: Build EBOOT
+        run: |
+          cmake -S . -B build/psp -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE=$PSPDEV/psp/share/pspdev.cmake
+          cmake --build build/psp
+      - uses: actions/upload-artifact@v4
+        with:
+          name: eboot
+          path: build/psp/EBOOT.PBP
+
+  converter:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install cross compiler
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64 zip
+      - name: Package converter
+        run: .github/release/package_converter.sh dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: converter
+          path: dist/ftlpsp-converter
+
+  release:
+    needs: [test, psp, converter]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          path: art
+      - name: Next version
+        id: ver
+        run: |
+          base=$(tr -d ' \n' < VERSION)
+          last=$(git tag -l "v$base.*" | sed "s/^v$base\.//" | grep -E '^[0-9]+$' | sort -n | tail -1)
+          n=$(( ${last:--1} + 1 ))
+          echo "tag=v$base.$n" >> "$GITHUB_OUTPUT"
+      - name: Zip assets
+        run: |
+          tag=${{ steps.ver.outputs.tag }}
+          mkdir -p dist/psp/PSP/GAME/FTLPSP
+          cp art/eboot/EBOOT.PBP dist/psp/PSP/GAME/FTLPSP/
+          cp .github/release/PSP_README.txt dist/psp/PSP/GAME/FTLPSP/README.txt
+          (cd dist/psp && zip -r9 ../FTLPSP-$tag-psp.zip PSP)
+          cp -r art/converter dist/ftlpsp-converter
+          chmod +x dist/ftlpsp-converter/convert.sh
+          (cd dist && zip -r9 FTLPSP-$tag-converter.zip ftlpsp-converter)
+          cp art/eboot/EBOOT.PBP dist/EBOOT.PBP
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=${{ steps.ver.outputs.tag }}
+          prev=$(git describe --tags --abbrev=0 2>/dev/null || true)
+          {
+            echo "Build of ${GITHUB_SHA::7}. No game data included: make FTLPSP.PAK from your own copy of FTL with the converter (see README)."
+            echo
+            if [ -n "$prev" ]; then echo "## Changes since $prev"; git log --no-merges --format='- %s' "$prev..HEAD" | cut -c1-400; fi
+          } > notes.md
+          gh release create "$tag" --target "$GITHUB_SHA" --title "FTL-PSP $tag" --notes-file notes.md \
+            dist/FTLPSP-$tag-psp.zip dist/FTLPSP-$tag-converter.zip dist/EBOOT.PBP
