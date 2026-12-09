@@ -20,7 +20,7 @@ jobs:
   test:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install deps
         run: |
           sudo apt-get update
@@ -37,12 +37,12 @@ jobs:
     steps:
       - name: Tools
         run: apk add --no-cache cmake make git
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Build EBOOT
         run: |
           cmake -S . -B build/psp -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE=$PSPDEV/psp/share/pspdev.cmake
           cmake --build build/psp
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: eboot
           path: build/psp/EBOOT.PBP
@@ -50,12 +50,12 @@ jobs:
   converter:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install cross compiler
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64 zip
       - name: Package converter
         run: .github/release/package_converter.sh dist
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: converter
           path: dist/ftlpsp-converter
@@ -64,10 +64,10 @@ jobs:
     needs: [test, psp, converter]
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: art
       - name: Next version
