@@ -3,6 +3,12 @@
 This is a fan reimplementation of FTL: Faster Than Light by Subset Games. FTL and its assets belong to Subset Games;
 none of them are in this repository.
 
+## Browser converter
+
+- **Pyodide** (MPL 2.0), https://pyodide.org: CPython, numpy and Pillow in WebAssembly. Loaded by the converter page
+  (`web/`) from its CDN (jsDelivr) at run time; not bundled in this repository or its releases.
+- **Emscripten** (MIT / University of Illinois NCSA), https://emscripten.org: builds the audio helper for the page.
+
 ## Research
 
 - **FTL Wiki** (ftl.fandom.com, read through web.archive.org copies): rules and numbers for fire, boarding, crew,

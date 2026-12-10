@@ -1,0 +1,78 @@
+# Builds the browser asset converter (web/, docs: web/README.md) and deploys it to GitHub Pages.
+# Before deploying, checks that the converter under Pyodide (Node) writes exactly the same PAK as the
+# native one, on synthetic data (tests/make_fake_dat.py). The site holds no game data: it converts the
+# user's own files inside their browser.
+# Needs Settings -> Pages -> Source: "GitHub Actions".
+name: pages
+
+on:
+  push:
+    branches: [main]
+    paths: ["tools/**", "web/**", "tests/make_fake_dat.py", "src/third_party/stb_vorbis.c",
+            "src/audio/ima_adpcm.h", "VERSION", ".github/workflows/pages.yml"]
+  workflow_dispatch:
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  # Keep in step with web/build_site.py (PYODIDE_VERSION, EMSCRIPTEN_VERSION) and the numpy / Pillow
+  # versions of that Pyodide release (native and browser output are compared byte for byte).
+  PYODIDE_VERSION: "314.0.8"
+  EMSCRIPTEN_VERSION: "5.0.3"
+  NATIVE_PIP: "numpy==2.4.6 pillow==12.2.0"
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+      - name: Emscripten
+        run: |
+          git clone --depth 1 https://github.com/emscripten-core/emsdk.git "$RUNNER_TEMP/emsdk"
+          "$RUNNER_TEMP/emsdk/emsdk" install "$EMSCRIPTEN_VERSION"
+          "$RUNNER_TEMP/emsdk/emsdk" activate "$EMSCRIPTEN_VERSION"
+      - name: Deps
+        run: |
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+          pip install $NATIVE_PIP
+          mkdir -p "$RUNNER_TEMP/pyo" && cd "$RUNNER_TEMP/pyo" && npm init -y >/dev/null && npm install "pyodide@$PYODIDE_VERSION"
+      - name: Build site
+        run: |
+          source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
+          python -I web/build_site.py site
+      - name: Test (native vs Pyodide, synthetic data)
+        run: |
+          t="$RUNNER_TEMP/t"
+          python -I tests/make_fake_dat.py "$t"
+          python -I tools/convert.py --ftl-dat "$t/ftl.dat" --out "$t/native/FTLPSP.PAK" --jobs 1
+          node web/test_node.mjs site "$RUNNER_TEMP/pyo/node_modules/pyodide" "$t/ftl.dat" "$t/FTLGame.exe" "$t/web/FTLPSP.PAK"
+          cmp "$t/native/FTLPSP.PAK" "$t/web/FTLPSP.PAK"
+          echo "PAKs identical"
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+
+  deploy:
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v5

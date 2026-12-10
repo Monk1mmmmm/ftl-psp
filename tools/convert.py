@@ -16,7 +16,6 @@ import os
 import re
 import sys
 import time
-from concurrent.futures import ProcessPoolExecutor
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -106,6 +105,29 @@ UI_FULL_PREFIX = "img/people_ui/"
 def _ui_full_source(name: str) -> str | None:
     """img/people_ui/x_base.png -> img/people/x_base.png (the art it is converted from)."""
     return "img/people/" + name[len(UI_FULL_PREFIX):] if name.startswith(UI_FULL_PREFIX) else None
+
+
+class _SerialExecutor:
+    """In-process stand-in for ProcessPoolExecutor (--jobs 1, and the browser build: no processes)."""
+
+    def __init__(self, initializer, initargs) -> None:
+        initializer(*initargs)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc) -> None:
+        return None
+
+    def map(self, fn, items, chunksize: int = 1):
+        return map(fn, items)
+
+
+def _executor(jobs: int, dat_path: str):
+    if jobs <= 1 or sys.platform == "emscripten":
+        return _SerialExecutor(_init_worker, (dat_path,))
+    from concurrent.futures import ProcessPoolExecutor
+    return ProcessPoolExecutor(max_workers=jobs, initializer=_init_worker, initargs=(dat_path,))
 
 
 def _convert_image(job: tuple[str, float, tuple[int, int] | None, str | None]):
@@ -216,14 +238,14 @@ def main(argv: list[str]) -> int:
         if not a.only or fnmatch.fnmatch(n, a.only):
             img_jobs.append((n, _scale_for(n), None, a.preview))
 
-    with ProcessPoolExecutor(max_workers=a.jobs, initializer=_init_worker, initargs=(a.ftl_dat,)) as ex:
+    with _executor(a.jobs, a.ftl_dat) as ex:
         for i, (name, payload, info, err) in enumerate(ex.map(_convert_image, img_jobs, chunksize=8)):
             if err:
                 report["errors"].append({"name": name, "error": err})
                 continue
             w.add(name, pak.TYPE_TEX, payload, compress=True)
             report["textures"].append(info)
-            if (i + 1) % 250 == 0:
+            if (i + 1) % 250 == 0 or i + 1 == len(img_jobs):
                 print(f"  images {i + 1}/{len(img_jobs)}", flush=True)
         if audio_jobs:
             import audio
@@ -231,7 +253,9 @@ def main(argv: list[str]) -> int:
             # Long music first so the pool stays busy.
             audio_jobs.sort(key=lambda j: (-j[1], j[0]))
             secs = [0.0, 0.0]
-            for name, payload, s, err in ex.map(_convert_audio, audio_jobs):
+            for i, (name, payload, s, err) in enumerate(ex.map(_convert_audio, audio_jobs)):
+                if (i + 1) % 25 == 0 or i + 1 == len(audio_jobs):
+                    print(f"  audio {i + 1}/{len(audio_jobs)}", flush=True)
                 if err:
                     report["errors"].append({"name": name, "error": err})
                     continue
