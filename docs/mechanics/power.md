@@ -43,10 +43,11 @@ fixed order, `ui::hudSystemOrder`: shields, engines, medbay, clone bay, oxygen, 
 artillery, mind control, hacking, drones, weapons (next to the weapon bar), then the subsystems pilot,
 sensors, doors, battery. The hangar's system row uses the same order. Exact original order UNVERIFIED.
 
-Activated systems (cloaking, teleporter, hacking, mind control, battery): activation buttons are
-TODO (disabled in `src/ui/power_hud.cpp`, to be redone locally with the game data). In the original
-the button works like the FTL jump button: its art itself is the progress bar. A first guess (button
-above the bars + a separate charge bar) is left in the code, commented out. `PowerHud::scanArt` still
-logs the `img/systemUI/` names it would pick (`sysart:` lines). Meanwhile every activated system has
-the text readout beside the evade box (CLOAK / TELE / HACK / MIND / BATT, "READY" when ready).
+Activated systems (cloaking, teleporter, hacking, mind control, battery): a button above the
+column, like the FTL jump button, its art itself the progress bar: frame (`button_*_base`, tip on the
+column), dim charging stripes with the lit stripes rising bottom-up by the charge, then the lit icon
+when ready (pulsing while running). Art is `img/systemUI/button_<sys>_*`; mind control and battery have
+none of their own and use `button_default_*` / `button_charging_*`, hacking the generic stripes (middle
+20 rows) in its own frame. Layout and the generic-art choice are guesses (UNVERIFIED). If any part is
+missing from the PAK the system keeps the text readout (`sysart:` log lines). Test on HW.
 Keys are unchanged.

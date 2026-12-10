@@ -33,9 +33,9 @@ public:
     void draw(const game::Ship& ship, gfx::TextureCache& tc, gfx::QuadBatch& qb, const gfx::Font* font,
               int hoverSys) const;
     int top() const { return top_; }  // highest y used (for layout of other HUD parts)
-    // Finds the activation button art of cloaking / teleporter / hacking / mind control / battery in
-    // img/systemUI/ by name (ready, off, charging and charge-bar variants; logged as "sysart:").
-    // Systems without art keep the text readout (hasButtonArt false).
+    // Activation button art of cloaking / teleporter / hacking / mind control / battery (img/systemUI,
+    // fixed names, generic button_default / button_charging for mind, battery and hacking's stripes);
+    // checked against the PAK and logged as "sysart:". Missing art keeps the text readout.
     void scanArt(const core::Pak& pak);
     bool hasButtonArt(data::SystemId id) const;
     // FTL jump button slot (img/buttons/FTL/FTL_base.png at 0.5 = 49x28), set by layout(): between
@@ -52,7 +52,8 @@ private:
         int x;
     };
     struct ButtonArt {
-        std::string on, off, charging, bar;  // PAK names, empty = none found
+        std::string frame, iconOff, iconOn, stripesOff, stripesOn;  // PAK names, frame empty = no art
+        int stripeTop = 0, stripeBot = 0, stripeDy = 0;
     };
     void drawButton(const game::SystemState& s, int x, int top, gfx::TextureCache& tc, gfx::QuadBatch& qb) const;
     ButtonArt art_[data::SYS_COUNT];

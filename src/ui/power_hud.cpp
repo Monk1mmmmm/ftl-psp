@@ -75,138 +75,92 @@ void drawIonBadge(gfx::TextureCache& tc, gfx::QuadBatch& qb, int cx, int cy, flo
 }
 
 namespace {
-// Name keyword of each activated system in its img/systemUI art.
-const char* artKeyword(data::SystemId id) {
-    switch (id) {
-        case data::SYS_CLOAKING: return "cloak";
-        case data::SYS_TELEPORTER: return "telep";
-        case data::SYS_HACKING: return "hack";
-        case data::SYS_MIND: return "mind";
-        case data::SYS_BATTERY: return "battery";
-        default: return nullptr;
-    }
-}
-bool has(const char* s, const char* sub) { return strstr(s, sub) != nullptr; }
-// Lower-cased copy of a PAK name (art names mix cases).
-std::string lower(const char* s) {
-    std::string r(s);
-    for (char& c : r) c = char(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c);
-    return r;
-}
+// Activation button art (img/systemUI, 40 px source canvases, stored halved in the PAK). All parts of one button
+// share a canvas origin: frame (speech bubble, tip at the system column), icon off / on, and the
+// charging stripes (dim / lit) laid over the frame interior. Battery and mind control have no art of
+// their own and use the generic button_default / button_charging set, hacking the generic stripes.
+struct ArtSpec {
+    data::SystemId id;
+    const char *frame, *iconOff, *iconOn, *stripesOff, *stripesOn;
+    int stripeTop, stripeBot, stripeDy;  // stripe rows in the canvas (before dy) / shift to the frame interior
+};
+const ArtSpec kArt[] = {
+    {data::SYS_CLOAKING, "button_cloaking1_base", "button_cloaking1_off", "button_cloaking1_on",
+     "button_cloaking1_charging_off", "button_cloaking1_charging_on", 47, 66, 0},
+    {data::SYS_TELEPORTER, "button_teleport_base", "button_teleport_top_off", "button_teleport_top_on",
+     "button_teleport_charging_off", "button_teleport_charging_on", 22, 53, 0},
+    {data::SYS_HACKING, "button_hack_base", "button_hack_grid_off", "button_hack_grid_on",
+     "button_charging_off", "button_charging_on", 27, 47, 9},  // middle 20 rows of the stripes: the frame is small
+    {data::SYS_MIND, "button_default_base", "button_default_off", "button_default_on",
+     "button_charging_off", "button_charging_on", 22, 53, 0},
+    {data::SYS_BATTERY, "button_default_base", "button_default_off", "button_default_on",
+     "button_charging_off", "button_charging_on", 22, 53, 0},
+};
+constexpr float kBtnTipX = 13.5f;  // frame tip, source px from the left
+std::string artName(const char* n) { return std::string("img/systemUI/") + n + ".png"; }
 }  // namespace
 
 void PowerHud::scanArt(const core::Pak& pak) {
-    // Score every img/systemUI name containing the system keyword for each role; best score wins,
-    // ties go to the shorter (plainer) name, then alphabetical (deterministic).
-    enum { kOn, kOff, kCharging, kBar, kRoles };
-    for (int id = 0; id < data::SYS_COUNT; ++id) {
-        art_[id] = ButtonArt{};
-        const char* kw = artKeyword(data::SystemId(id));
-        if (!kw) continue;
-        std::string best[kRoles];
-        int bestScore[kRoles] = {0, 0, 0, 0};
-        for (int i = 0; i < pak.count(); ++i) {
-            const char* raw = pak.name(pak.entry(i));
-            const std::string n = lower(raw);
-            if (n.compare(0, 13, "img/systemui/") != 0 || !has(n.c_str(), kw) || !has(n.c_str(), ".png")) continue;
-            const char* c = n.c_str();
-            const bool charging = has(c, "charg"), bar = has(c, "bar"), select = has(c, "select") || has(c, "hover"),
-                       on = has(c, "_on"), off = has(c, "_off"), button = has(c, "button");
-            // the teleporter's "return" / "recall" button is not the send button
-            const bool alt = has(c, "return") || has(c, "recall") || has(c, "back");
-            int sc[kRoles] = {0, 0, 0, 0};
-            if (!charging && !bar && !select && !alt) {
-                if (on) sc[kOn] = 10 + button * 2 + has(c, "send");
-                if (off) sc[kOff] = 10 + button * 2 + has(c, "send");
-            }
-            if (charging && !bar && !select && !alt) sc[kCharging] = 10 + on * 2 + button;
-            if (bar && !select) sc[kBar] = 10 + charging * 2 + on;
-            for (int r = 0; r < kRoles; ++r) {
-                if (sc[r] <= 0) continue;
-                if (sc[r] > bestScore[r] || (sc[r] == bestScore[r] && (n.size() < best[r].size() ||
-                                                                        (n.size() == best[r].size() && raw < best[r])))) {
-                    bestScore[r] = sc[r];
-                    best[r] = raw;
-                }
-            }
-        }
-        art_[id] = ButtonArt{best[kOn], best[kOff], best[kCharging], best[kBar]};
-        plat::log("sysart: %s on=%s off=%s charging=%s bar=%s", data::systemName(data::SystemId(id)),
-                  best[kOn].empty() ? "-" : best[kOn].c_str(), best[kOff].empty() ? "-" : best[kOff].c_str(),
-                  best[kCharging].empty() ? "-" : best[kCharging].c_str(), best[kBar].empty() ? "-" : best[kBar].c_str());
+    for (int id = 0; id < data::SYS_COUNT; ++id) art_[id] = ButtonArt{};
+    for (const ArtSpec& sp : kArt) {
+        ButtonArt& a = art_[sp.id];
+        a.frame = artName(sp.frame);
+        a.iconOff = artName(sp.iconOff);
+        a.iconOn = artName(sp.iconOn);
+        a.stripesOff = artName(sp.stripesOff);
+        a.stripesOn = artName(sp.stripesOn);
+        a.stripeTop = sp.stripeTop;
+        a.stripeBot = sp.stripeBot;
+        a.stripeDy = sp.stripeDy;
+        // all five parts must exist, else the system keeps the text readout
+        const std::string* parts[] = {&a.frame, &a.iconOff, &a.iconOn, &a.stripesOff, &a.stripesOn};
+        bool ok = true;
+        for (const std::string* n : parts) ok = ok && pak.find(n->c_str());
+        if (!ok) a = ButtonArt{};
+        plat::log("sysart: %s %s", data::systemName(sp.id), ok ? sp.frame : "MISSING (text readout)");
     }
 }
 
-// TODO(local, needs the game data): activation buttons are disabled until they are redone like the
-// original. There the button works like the FTL jump button: the button art itself is the progress
-// bar (fills with the charge, then shows ready), not a separate bar. Until then every activated
-// system keeps the text readout beside the evade box (CLOAK / TELE / HACK / MIND / BATT).
 bool PowerHud::hasButtonArt(data::SystemId id) const {
-    (void)id;
-    return false;
-    // return id >= 0 && id < data::SYS_COUNT && !art_[id].on.empty();
+    return id >= 0 && id < data::SYS_COUNT && !art_[id].frame.empty();
 }
 
-// UNUSED for now (see the TODO at hasButtonArt). Activation button above an activated system's bars (centred on the column, scaled down to the
-// column width, never up): the "off" art dimmed while charging with the "on" art revealed left to
-// right by the charge; the full "on" art when ready (pulsing while the system runs). Beside the
-// bars, like the artillery charge, a vertical charge bar fills bottom-up (the charging / bar art
-// cropped, or plain quads): yellow charging, green ready, the active time draining in blue.
+// Activation button above an activated system's bars, like the FTL jump button: the art itself is
+// the progress bar. Frame + dim charging stripes, the lit stripes rising bottom-up with the charge;
+// ready: the lit icon (pulsing while the system runs). Unpowered: dim stripes only.
 void PowerHud::drawButton(const game::SystemState& s, int x, int top, gfx::TextureCache& tc, gfx::QuadBatch& qb) const {
     const ButtonArt& a = art_[s.id];
-    const gfx::Texture* on = a.on.empty() ? nullptr : tc.get(a.on.c_str());
+    const gfx::Texture* frame = tc.get(a.frame.c_str());
+    if (!frame) return;
     const bool powered = s.power > 0 || s.subsystem;
-    const bool ready = powered && s.charge >= 1.0f && s.hacked <= 0 && s.active <= 0;
-    const float frac = s.active > 0 ? 1.0f : s.charge < 0 ? 0.0f : s.charge > 1.0f ? 1.0f : s.charge;
-    // Charge bar right of the power bars.
-    {
-        const int h = s.capacity * (kBarH + kBarGap);
-        const int bx = x + (kIcon + kBarW) / 2 + 2, by = kBaseY - kIcon + 2 - h;
-        qb.rect(bx - 1, by - 1, 4, h + 2, rgba(0, 0, 0, 200));
-        const int fh = int(float(h) * frac + 0.5f);
-        const uint32_t col = s.active > 0 ? rgba(90, 170, 255) : ready ? rgba(110, 230, 90)
-                           : powered ? rgba(240, 200, 60) : rgba(90, 95, 100);
-        const gfx::Texture* bt = !a.bar.empty() ? tc.get(a.bar.c_str()) : nullptr;
-        if (bt && fh > 0) {  // bar art squeezed into the 2 px slot, cropped from the bottom
-            qb.flush();
-            const float v0 = float(bt->h) * (1.0f - float(fh) / float(h));
-            plat::Sprite sp{float(bx), float(by + h - fh), 2, float(fh), 0, v0, float(bt->w), float(bt->h), 0xFFFFFFFFu};
-            plat::drawSprites(bt->handle, &sp, 1, true);
-        } else {
-            qb.rect(bx, by + h - fh, 2, fh, col);
-        }
-    }
-    if (!on) return;
-    const gfx::Texture* off = a.off.empty() ? nullptr : tc.get(a.off.c_str());
-    const gfx::Texture* chg = a.charging.empty() ? nullptr : tc.get(a.charging.c_str());
-    const float maxW = float(colW_ + 2);
-    const float sc = float(on->w) > maxW ? maxW / float(on->w) : 1.0f;
-    const float w = floorf(float(on->w) * sc), h = floorf(float(on->h) * sc);
-    const float dx = floorf(float(x + kIcon / 2) - w / 2), dy = float(top) - h - 1;
+    const bool ready = powered && s.charge >= 1.0f && s.hacked <= 0;
+    const float frac = s.charge < 0 ? 0.0f : s.charge > 1.0f ? 1.0f : s.charge;
+    // The PAK holds the art already halved (20 px wide for the 40 px source); k = texture px per source px.
+    const float k = float(frame->w) / 40.0f, H = float(frame->h);
+    // tip (source x 13.5, ~6 source px of glow below it) on the column centre, just above the bars
+    const float dx = floorf(float(x + kIcon / 2) - kBtnTipX * k), dy = float(top) - H + 3.0f * k;
     qb.flush();
+    // rows [r0, r1) of a part, drawn shifted down by `shift` texture rows
+    auto part = [&](const gfx::Texture* t, float r0, float r1, float shift, uint32_t tint) {
+        if (!t || r1 > float(t->h)) r1 = t ? float(t->h) : 0;
+        if (!t || r0 >= r1) return;
+        plat::Sprite sp{dx, dy + r0 + shift, float(t->w), r1 - r0, 0, r0, float(t->w), r1, tint};
+        plat::drawSprites(t->handle, &sp, 1, false);
+    };
+    part(frame, 0, H, 0, 0xFFFFFFFFu);
     if (ready || s.active > 0) {
         uint32_t tint = 0xFFFFFFFFu;
         if (s.active > 0) {  // running: gentle pulse (premultiplied grey)
             const int v = 170 + int(85.0f * (0.5f + 0.5f * sinf(s.active * 6.0f)));
             tint = rgba(v, v, v);
         }
-        plat::Sprite sp{dx, dy, w, h, 0, 0, float(on->w), float(on->h), tint};
-        plat::drawSprites(on->handle, &sp, 1, sc < 1.0f);
+        const gfx::Texture* ic = tc.get(a.iconOn.c_str());
+        part(ic, 0, ic ? float(ic->h) : 0, 0, tint);
         return;
     }
-    const gfx::Texture* base = chg ? chg : off;
-    if (base) {
-        plat::Sprite sp{dx, dy, w, h, 0, 0, float(base->w), float(base->h), base == off ? 0xFFB0B0B0u : 0xFFFFFFFFu};
-        plat::drawSprites(base->handle, &sp, 1, sc < 1.0f);
-    } else {  // only the "on" art: a dark copy as the empty state
-        plat::Sprite sp{dx, dy, w, h, 0, 0, float(on->w), float(on->h), rgba(70, 70, 70)};
-        plat::drawSprites(on->handle, &sp, 1, sc < 1.0f);
-    }
-    if (powered && frac > 0) {  // the ready art revealed left to right by the charge
-        const float fw = floorf(w * frac);
-        plat::Sprite sp{dx, dy, fw, h, 0, 0, float(on->w) * frac, float(on->h), rgba(150, 150, 150)};
-        plat::drawSprites(on->handle, &sp, 1, sc < 1.0f);
-    }
+    const float r0 = floorf(float(a.stripeTop) * k), r1 = floorf(float(a.stripeBot) * k), shift = floorf(float(a.stripeDy) * k);
+    part(tc.get(a.stripesOff.c_str()), r0, r1, shift, 0xFFFFFFFFu);
+    if (powered && frac > 0) part(tc.get(a.stripesOn.c_str()), floorf(r1 - (r1 - r0) * frac), r1, shift, 0xFFFFFFFFu);
 }
 
 int hudSystemOrder(const game::Ship& ship, data::SystemId* out, int* nMain) {
@@ -384,16 +338,12 @@ void PowerHud::draw(const game::Ship& ship, gfx::TextureCache& tc, gfx::QuadBatc
                         0, 0, float(t->w), float(t->h), 0xFFFFFFFFu};
         plat::drawSprites(t->handle, &sp, 1, false);
     }
-    // TODO(local, needs the game data): activation buttons, disabled (see hasButtonArt). The
-    // original button is like the jump button, its art itself filling as the progress bar; drawButton
-    // below is a first guess (button above the bars + a separate charge bar) and needs redoing with
-    // the real img/systemUI art (names: "sysart:" log lines from scanArt).
-    // for (int c = 0; c < count_; ++c) {
-    //     const game::SystemState* s = ship.system(cols_[c].id);
-    //     if (!s || !artKeyword(s->id) || s->capacity <= 0) continue;
-    //     drawButton(*s, cols_[c].x, kBaseY - kIcon + 2 - s->capacity * (kBarH + kBarGap), tc, qb);
-    // }
-    // qb.flush();
+    for (int c = 0; c < count_; ++c) {
+        const game::SystemState* s = ship.system(cols_[c].id);
+        if (!s || !hasButtonArt(s->id) || s->capacity <= 0) continue;
+        drawButton(*s, cols_[c].x, kBaseY - kIcon + 2 - s->capacity * (kBarH + kBarGap) - 11, tc, qb);
+    }
+    qb.flush();
     // Ion lock above each ionized column, with the seconds until the system is clear.
     for (int c = 0; c < count_; ++c) {
         const game::SystemState* s = ship.system(cols_[c].id);
