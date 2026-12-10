@@ -52,7 +52,7 @@ private:
         int x;
     };
     struct ButtonArt {
-        std::string frame, iconOff, iconOn, stripesOff, stripesOn;  // PAK names, frame empty = no art
+        std::string frame, iconOff, iconOn, stripesOff, stripesOn, iconOff2, iconOn2;  // PAK names, frame empty = no art
         int stripeTop = 0, stripeBot = 0, stripeDy = 0;
     };
     void drawButton(const game::SystemState& s, int x, int top, gfx::TextureCache& tc, gfx::QuadBatch& qb) const;

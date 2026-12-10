@@ -83,12 +83,15 @@ struct ArtSpec {
     data::SystemId id;
     const char *frame, *iconOff, *iconOn, *stripesOff, *stripesOn;
     int stripeTop, stripeBot, stripeDy;  // stripe rows in the canvas (before dy) / shift to the frame interior
+    const char* iconOff2 = nullptr;      // second (lower) icon: the teleporter's return button
+    const char* iconOn2 = nullptr;
 };
 const ArtSpec kArt[] = {
     {data::SYS_CLOAKING, "button_cloaking1_base", "button_cloaking1_off", "button_cloaking1_on",
      "button_cloaking1_charging_off", "button_cloaking1_charging_on", 47, 66, 0},
     {data::SYS_TELEPORTER, "button_teleport_base", "button_teleport_top_off", "button_teleport_top_on",
-     "button_teleport_charging_off", "button_teleport_charging_on", 22, 53, 0},
+     "button_teleport_charging_off", "button_teleport_charging_on", 10, 53, 0,
+     "button_teleport_bottom_off", "button_teleport_bottom_on"},
     {data::SYS_HACKING, "button_hack_base", "button_hack_grid_off", "button_hack_grid_on",
      "button_charging_off", "button_charging_on", 27, 47, 9},  // middle 20 rows of the stripes: the frame is small
     {data::SYS_MIND, "button_default_base", "button_default_off", "button_default_on",
@@ -109,6 +112,10 @@ void PowerHud::scanArt(const core::Pak& pak) {
         a.iconOn = artName(sp.iconOn);
         a.stripesOff = artName(sp.stripesOff);
         a.stripesOn = artName(sp.stripesOn);
+        if (sp.iconOn2) {
+            a.iconOff2 = artName(sp.iconOff2);
+            a.iconOn2 = artName(sp.iconOn2);
+        }
         a.stripeTop = sp.stripeTop;
         a.stripeBot = sp.stripeBot;
         a.stripeDy = sp.stripeDy;
@@ -116,6 +123,7 @@ void PowerHud::scanArt(const core::Pak& pak) {
         const std::string* parts[] = {&a.frame, &a.iconOff, &a.iconOn, &a.stripesOff, &a.stripesOn};
         bool ok = true;
         for (const std::string* n : parts) ok = ok && pak.find(n->c_str());
+        if (sp.iconOn2) ok = ok && pak.find(a.iconOff2.c_str()) && pak.find(a.iconOn2.c_str());
         if (!ok) a = ButtonArt{};
         plat::log("sysart: %s %s", data::systemName(sp.id), ok ? sp.frame : "MISSING (text readout)");
     }
@@ -156,6 +164,10 @@ void PowerHud::drawButton(const game::SystemState& s, int x, int top, gfx::Textu
         }
         const gfx::Texture* ic = tc.get(a.iconOn.c_str());
         part(ic, 0, ic ? float(ic->h) : 0, 0, tint);
+        if (!a.iconOn2.empty()) {  // return button
+            const gfx::Texture* ic2 = tc.get(a.iconOn2.c_str());
+            part(ic2, 0, ic2 ? float(ic2->h) : 0, 0, tint);
+        }
         return;
     }
     const float r0 = floorf(float(a.stripeTop) * k), r1 = floorf(float(a.stripeBot) * k), shift = floorf(float(a.stripeDy) * k);

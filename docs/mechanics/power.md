@@ -48,6 +48,6 @@ column, like the FTL jump button, its art itself the progress bar: frame (`butto
 column), dim charging stripes with the lit stripes rising bottom-up by the charge, then the lit icon
 when ready (pulsing while running). Art is `img/systemUI/button_<sys>_*`; mind control and battery have
 none of their own and use `button_default_*` / `button_charging_*`, hacking the generic stripes (middle
-20 rows) in its own frame. Layout and the generic-art choice are guesses (UNVERIFIED). If any part is
+20 rows) in its own frame. The teleporter frame has two icons, send (top) and return (bottom), the stripes cover both; the return icon lights with send, not yet tied to crew being away. Layout and the generic-art choice are guesses (UNVERIFIED). If any part is
 missing from the PAK the system keeps the text readout (`sysart:` log lines). Test on HW.
 Keys are unchanged.
