@@ -8,9 +8,8 @@ Newest first. Each item: commit, what to check. Copy `build/psp/EBOOT.PBP` (and 
 - Store: the Shield Overcharger drone has a picture.
 - Buy a system: its HUD column takes a fixed place (shields, engines, medbay, oxygen, teleporter,
   cloaking, mind, hacking, drones, weapons | pilot, sensors, doors, battery) in battle and in the hangar.
-- Cloak / teleporter / hacking / mind control / battery: button art above the bars, charge bar beside
-  them; mind control shows when ready. Same keys as before. Check the `sysart:` / `targetart:` log
-  lines name sensible files.
+- Mind control shows in the text readout beside the evade box (MIND n% / READY). System activation
+  buttons are TODO (disabled). Check the `targetart:` log line names a sensible file.
 - Weapon targets show the crosshair art with the weapon number.
 
 ## Zoltan shield rules — copy EBOOT.PBP (untested on hardware)

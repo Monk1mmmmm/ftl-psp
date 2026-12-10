@@ -137,11 +137,17 @@ void PowerHud::scanArt(const core::Pak& pak) {
     }
 }
 
+// TODO(local, needs the game data): activation buttons are disabled until they are redone like the
+// original. There the button works like the FTL jump button: the button art itself is the progress
+// bar (fills with the charge, then shows ready), not a separate bar. Until then every activated
+// system keeps the text readout beside the evade box (CLOAK / TELE / HACK / MIND / BATT).
 bool PowerHud::hasButtonArt(data::SystemId id) const {
-    return id >= 0 && id < data::SYS_COUNT && !art_[id].on.empty();
+    (void)id;
+    return false;
+    // return id >= 0 && id < data::SYS_COUNT && !art_[id].on.empty();
 }
 
-// Activation button above an activated system's bars (centred on the column, scaled down to the
+// UNUSED for now (see the TODO at hasButtonArt). Activation button above an activated system's bars (centred on the column, scaled down to the
 // column width, never up): the "off" art dimmed while charging with the "on" art revealed left to
 // right by the charge; the full "on" art when ready (pulsing while the system runs). Beside the
 // bars, like the artillery charge, a vertical charge bar fills bottom-up (the charging / bar art
@@ -378,14 +384,16 @@ void PowerHud::draw(const game::Ship& ship, gfx::TextureCache& tc, gfx::QuadBatc
                         0, 0, float(t->w), float(t->h), 0xFFFFFFFFu};
         plat::drawSprites(t->handle, &sp, 1, false);
     }
-    // Activation buttons + charge bars of the activated systems (manning markers never share a
-    // column with them: these systems have no station).
-    for (int c = 0; c < count_; ++c) {
-        const game::SystemState* s = ship.system(cols_[c].id);
-        if (!s || !artKeyword(s->id) || s->capacity <= 0) continue;
-        drawButton(*s, cols_[c].x, kBaseY - kIcon + 2 - s->capacity * (kBarH + kBarGap), tc, qb);
-    }
-    qb.flush();
+    // TODO(local, needs the game data): activation buttons, disabled (see hasButtonArt). The
+    // original button is like the jump button, its art itself filling as the progress bar; drawButton
+    // below is a first guess (button above the bars + a separate charge bar) and needs redoing with
+    // the real img/systemUI art (names: "sysart:" log lines from scanArt).
+    // for (int c = 0; c < count_; ++c) {
+    //     const game::SystemState* s = ship.system(cols_[c].id);
+    //     if (!s || !artKeyword(s->id) || s->capacity <= 0) continue;
+    //     drawButton(*s, cols_[c].x, kBaseY - kIcon + 2 - s->capacity * (kBarH + kBarGap), tc, qb);
+    // }
+    // qb.flush();
     // Ion lock above each ionized column, with the seconds until the system is clear.
     for (int c = 0; c < count_; ++c) {
         const game::SystemState* s = ship.system(cols_[c].id);
