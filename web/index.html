@@ -17,9 +17,9 @@
     <h2>1. Pick your game files</h2>
     <p class="hint">Both are in the game's install folder, e.g.
     <code>C:\Program Files (x86)\Steam\steamapps\common\FTL Faster Than Light</code>.
-    In Steam: right-click FTL → Manage → Browse local files.
+    In Steam: right-click FTL, then Manage, then Browse local files.
     macOS: both are inside the app (<code>FTL.app/Contents/Resources/ftl.dat</code>,
-    <code>FTL.app/Contents/MacOS/FTL</code>); in the file dialog press ⇧⌘G and type the path.</p>
+    <code>FTL.app/Contents/MacOS/FTL</code>); in the file dialog press Shift+Cmd+G and type the path.</p>
     <label class="file"><span><code>ftl.dat</code></span>
       <input type="file" id="dat"></label>
     <label class="file"><span>Game executable (<code>FTLGame.exe</code>; <code>FTL</code> on Linux / macOS)</span>
@@ -41,7 +41,7 @@
     <h2>3. Convert</h2>
     <button id="go" disabled>Convert</button>
     <p class="hint">A desktop browser is needed (Chrome, Edge, Firefox). The conversion takes a few
-    minutes and about 1–2 GB of memory; keep this tab open until it finishes.</p>
+    minutes and about 1-2 GB of memory; keep this tab open until it finishes.</p>
     <div id="status" class="status"></div>
     <progress id="bar" max="1" value="0" hidden></progress>
     <div id="result" hidden>
@@ -59,7 +59,7 @@
       <a href="https://github.com/Monk1mmmmm/ftl-psp/releases/latest">latest release</a>,</li>
       <li><code>FTLPSP.PAK</code> from this page,</li>
       <li>the same game executable you picked above, <strong>with the same file name</strong>.
-      The PSP checks it at start-up ("Verifying game files...").</li>
+      The PSP checks it at start-up, while the "Loading..." screen is shown.</li>
     </ul>
   </section>
   <footer>Unofficial fan project, not affiliated with Subset Games.
