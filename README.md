@@ -73,3 +73,12 @@ This is a non-commercial fan project. It is not affiliated with or endorsed by S
 Than Light and its art, music and text belong to Subset Games, and none of them are in this repository or
 its releases. The engine is a clean-room reimplementation based on the game's data files, public
 community documentation and observed behaviour; see [docs/CREDITS.md](docs/CREDITS.md).
+
+## License
+
+The source code in this repository is released under the [MIT License](LICENSE).
+
+This license covers only the code written for this project. It does not cover
+*FTL: Faster Than Light* or any of its assets (images, audio, text, data files),
+which belong to their respective owners and are never part of this repository.
+Third-party code keeps its own license (e.g. `stb_vorbis` is public domain).
