@@ -90,7 +90,7 @@ docs/              outline, mechanics notes, format notes (formats/ftl-dat.md, f
 - `--game-exe`: the game executable of the same install (default: `FTLGame.exe` / `FTL` / `FTL.exe` next to
   `--ftl-dat`; error if none). Its name + SHA-256 go into the PAK (`meta/owner.txt`).
 - Deploy to PSP: copy `EBOOT.PBP` + `out/FTLPSP.PAK` + the same `FTLGame.exe` (5.5 MB, the copy the PAK was
-  converted from) to `ms0:/PSP/GAME/FTLPSP/`. The EBOOT hashes the exe at start ("Verifying game files...")
+  converted from) to `ms0:/PSP/GAME/FTLPSP/`. The EBOOT hashes the exe at start (under the "Loading..." screen)
   and shows an error screen if it is missing or differs. Desktop reads the exe from the data dir too;
   dev/test bypass (desktop only): `FTLPSP_SKIP_OWNER_CHECK=1`. ctest does not need the exe.
 - Releases: every push to `main` (except docs-only) runs `.github/workflows/release.yml`: desktop tests, PSP

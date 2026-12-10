@@ -6,7 +6,7 @@ A static page that runs the asset converter (`tools/convert.py`) in the user's b
 copies nothing whole), converted, and the PAK is offered as a download. **Nothing is uploaded and the site holds
 no game data.** It targets desktop browsers; phones lack the memory.
 
-Live at https://monk1mmmmm.github.io/ftl-psp/ once Pages is enabled (Settings → Pages → Source: GitHub Actions).
+Live at https://monk1mmmmm.github.io/ftl-psp/ once Pages is enabled (Settings, Pages, Source: GitHub Actions).
 
 ## Pieces
 
@@ -30,7 +30,7 @@ The browser and desktop converters produce **byte-identical PAKs**. CI checks th
 every deploy (`.github/workflows/pages.yml`). It pins the native numpy and Pillow to the versions in that
 Pyodide release.
 
-Speed: Pyodide runs at about 1.6× the native single-process time, measured on synthetic data. A full
+Speed: Pyodide runs at about 1.6x the native single-process time, measured on synthetic data. A full
 conversion is single-threaded and takes a few minutes. Memory: the converted entries (~160 MB) stay in the
 WASM heap, and the PAK is written to the in-memory FS and handed to the page in 16 MB chunks.
 
