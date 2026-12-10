@@ -30,7 +30,14 @@ then sets the upgrade stats (achievements). Upgrades stay locked while an enemy 
 ## HUD system order and activation buttons (`src/ui/power_hud.cpp`)
 
 Bought systems go into the room the ship blueprint names for them (`<systemList>` entry with
-`start="false"`, `room=`), as before. The power HUD columns no longer follow the blueprint's list
+`start="false"`, `room=`), as before. Base FTL does the same: FTL wiki "Stores and resources":
+systems are installed "in a predetermined location"; a full ship still sees systems in stores but can't
+buy them, except a medical system, which replaces the one installed (medbay and clone bay share a room).
+Modding notes: `room` is the room id of the layout `.txt`, `start` whether it is installed at start.
+Main-system cap 8, subsystems not counted (TV Tropes, Steam guide "systems and subsystems"). All
+matched by `Run::systemBlocked` / `canInstall` (docs/mechanics/store.md). Not covered by these
+sources, so UNVERIFIED: a system whose blueprint room is taken by another installed system (other
+than the medbay / clone bay pair) is treated as "no room". The power HUD columns no longer follow the blueprint's list
 order with purchases appended (that made a bought system land in an arbitrary column): they use one
 fixed order, `ui::hudSystemOrder`: shields, engines, medbay, clone bay, oxygen, teleporter, cloaking,
 artillery, mind control, hacking, drones, weapons (next to the weapon bar), then the subsystems pilot,
