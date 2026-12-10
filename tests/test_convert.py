@@ -1,0 +1,54 @@
+"""End-to-end converter test on a synthetic ftl.dat (tests/make_fake_dat.py, no game data):
+no errors, expected entries, owner metadata, and the in-process path (--jobs 1, what the browser
+converter runs) gives the same bytes as the process pool.
+
+Run: ./bin/python -I tests/test_convert.py
+"""
+import os
+import subprocess
+import sys
+import tempfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+TOOLS = os.path.join(HERE, "..", "tools")
+sys.path.insert(0, TOOLS)
+sys.path.insert(0, HERE)
+import make_fake_dat  # noqa: E402
+import pak  # noqa: E402
+
+fails = 0
+
+
+def check(cond, msg):
+    global fails
+    if not cond:
+        fails += 1
+        print("FAIL:", msg)
+
+
+with tempfile.TemporaryDirectory() as d:
+    make_fake_dat.main([d])
+    dat, exe = os.path.join(d, "ftl.dat"), os.path.join(d, "FTLGame.exe")
+    paks = {}
+    for jobs in (1, 2):
+        out = os.path.join(d, f"j{jobs}", "FTLPSP.PAK")
+        r = subprocess.run([sys.executable, "-I", os.path.join(TOOLS, "convert.py"), "--ftl-dat", dat,
+                            "--game-exe", exe, "--out", out, "--jobs", str(jobs)], capture_output=True, text=True)
+        check(r.returncode == 0, f"--jobs {jobs}: rc {r.returncode}\n{r.stdout}{r.stderr}")
+        with open(out, "rb") as f:
+            paks[jobs] = f.read()
+    check(paks[1] == paks[2], "--jobs 1 and --jobs 2 give different PAKs")
+
+    rd = pak.PakReader(os.path.join(d, "j1", "FTLPSP.PAK"))
+    names = set(rd.entries)
+    for n in ("meta/owner.txt", "data/blueprints.xml", "img/ship/test_base.png", "img/people_ui/human_base.png",
+              "img/main_menus/load_on.png", "fonts/test.font", "fonts/test.font#0", "audio/waves/ui/click.wav"):
+        check(n in names, f"missing entry {n}")
+    for n in ("data/text-de.xml", "img/loc-de/x.png", "readme.txt"):
+        check(n not in names, f"excluded entry {n} present")
+    check(rd.read("data/text_misc.xml") == "<text name=\"x\">café</text>\n".encode(), "data XML not verbatim")
+    check(b"name=FTLGame.exe\n" in rd.read("meta/owner.txt"), "owner metadata")
+    rd.f.close()
+
+print("convert tests:", "OK" if not fails else f"{fails} FAILED")
+sys.exit(1 if fails else 0)

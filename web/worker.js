@@ -1,0 +1,88 @@
+// Converter worker: runs tools/convert.py under Pyodide on the user's own files.
+// The files are mounted read-only (WORKERFS: read on demand, never copied whole into memory)
+// and never leave the browser. Messages in:  {cmd: "convert", dat: File, exe: File, rate, music}
+// Messages out: {type: "log", text} | {type: "stage", text} | {type: "done", pak: Blob, report, rc}
+//               | {type: "error", text}
+import { PYODIDE_URL } from "./config.js";
+
+const post = (m, t) => self.postMessage(m, t || []);
+let py = null;
+
+async function boot() {
+  if (py) return py;
+  post({ type: "stage", text: "Loading Python (first time: ~30 MB download)..." });
+  const { loadPyodide } = await import(PYODIDE_URL + "pyodide.mjs");
+  py = await loadPyodide({ indexURL: PYODIDE_URL });
+  py.setStdout({ batched: (text) => post({ type: "log", text }) });
+  py.setStderr({ batched: (text) => post({ type: "log", text }) });
+  post({ type: "stage", text: "Loading numpy and Pillow..." });
+  await py.loadPackage(["numpy", "pillow"], { messageCallback: () => {} });
+  post({ type: "stage", text: "Loading the converter..." });
+  const manifest = await (await fetch("converter/manifest.json")).json();
+  py.FS.mkdirTree("/tools");
+  for (const f of manifest.files) {
+    const r = await fetch("converter/" + f);
+    if (!r.ok) throw new Error(`converter/${f}: HTTP ${r.status}`);
+    py.FS.writeFile("/tools/" + f, new Uint8Array(await r.arrayBuffer()));
+  }
+  py.runPython("import sys; sys.path.insert(0, '/tools')");
+  return py;
+}
+
+function mountInputs(dat, exe) {
+  if (dat.name === exe.name) throw new Error("ftl.dat and the game executable have the same file name");
+  try { py.FS.unmount("/in"); } catch (_) { /* not mounted */ }
+  py.FS.mkdirTree("/in");
+  py.FS.mount(py.FS.filesystems.WORKERFS, { files: [dat, exe] }, "/in");
+}
+
+// Reads a MEMFS file into a Blob in chunks (no single huge copy), then deletes it.
+function takeFile(path, type) {
+  const size = py.FS.stat(path).size;
+  const parts = [];
+  const s = py.FS.open(path, "r");
+  const CHUNK = 16 << 20;
+  for (let off = 0; off < size; off += CHUNK) {
+    const buf = new Uint8Array(Math.min(CHUNK, size - off));
+    py.FS.read(s, buf, 0, buf.length, off);
+    parts.push(buf);
+  }
+  py.FS.close(s);
+  py.FS.unlink(path);
+  return new Blob(parts, { type });
+}
+
+self.onmessage = async (ev) => {
+  const m = ev.data;
+  if (m.cmd !== "convert") return;
+  try {
+    await boot();
+    mountInputs(m.dat, m.exe);
+    py.FS.mkdirTree("/out");
+    const args = ["--ftl-dat", "/in/" + m.dat.name, "--game-exe", "/in/" + m.exe.name,
+      "--out", "/out/FTLPSP.PAK", "--audio-rate", String(m.rate)];
+    if (!m.music) args.push("--no-music");
+    post({ type: "stage", text: "Converting..." });
+    py.globals.set("_args", py.toPy(args));
+    const rc = py.runPython(`
+import convert
+try:
+    _rc = convert.main(list(_args))
+except SystemExit as e:  # argparse / usage errors
+    _rc = e.code if isinstance(e.code, int) else 2
+_rc`);
+    let pak = null, report = null;
+    if (py.FS.analyzePath("/out/FTLPSP.PAK").exists) {
+      post({ type: "stage", text: "Preparing the download..." });
+      pak = takeFile("/out/FTLPSP.PAK", "application/octet-stream");
+    }
+    if (py.FS.analyzePath("/out/FTLPSP_report.json").exists) {
+      report = takeFile("/out/FTLPSP_report.json", "application/json");
+    }
+    py.runPython("import gc; gc.collect()");
+    py.FS.unmount("/in");
+    post({ type: "done", pak, report, rc });
+  } catch (e) {
+    post({ type: "error", text: String(e && e.message || e) });
+  }
+};
