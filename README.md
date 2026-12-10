@@ -19,26 +19,29 @@ PSP data pack (`FTLPSP.PAK`), and the game checks at start-up that you have the 
 - A PSP with custom firmware such as ARK. Developed on an E1000 (Street). The PSP-1000 (32 MB) uses smaller
   caches and fits in emulation (peak ~8 MB of ~18 MB heap) but is not yet tested on hardware.
 - FTL: Faster Than Light 1.6.x (Steam/GOG/Humble), installed on a PC.
-- Python 3.10 or newer on that PC, to run the converter.
+- A desktop browser (Chrome, Edge, Firefox) to run the converter, or Python 3.10 or newer for the offline one.
 
 ## Install
 
-1. Download the latest [release](../../releases/latest):
-   - `FTLPSP-vX.Y.Z-psp.zip` contains the game (`PSP/GAME/FTLPSP/EBOOT.PBP`).
-   - `FTLPSP-vX.Y.Z-converter.zip` contains the asset converter.
-2. Unzip the converter and run it:
-   - **Windows:** double-click `convert.bat`. It uses the default Steam install. For another location, run
-     `convert.bat "D:\Games\FTL\ftl.dat"`.
-   - **Linux/macOS:** run `./convert.sh "/path/to/ftl.dat"`.
+1. Download `FTLPSP-vX.Y.Z-psp.zip` from the latest [release](../../releases/latest). It contains the game
+   (`PSP/GAME/FTLPSP/EBOOT.PBP`).
+2. Make `FTLPSP.PAK` from your copy of FTL. Use either converter:
+   - **In the browser:** open the [converter page](https://monk1mmmmm.github.io/ftl-psp/), pick your `ftl.dat`
+     and `FTLGame.exe`, press Convert and download the PAK. Everything runs in the browser tab, and nothing
+     is uploaded. It takes a few minutes ([web/README.md](web/README.md)).
+   - **Offline (Python):** unzip `FTLPSP-vX.Y.Z-converter.zip` from the release and run it:
+     - **Windows:** double-click `convert.bat`. It uses the default Steam install. For another location,
+       run `convert.bat "D:\Games\FTL\ftl.dat"`.
+     - **Linux/macOS:** run `./convert.sh "/path/to/ftl.dat"`.
 
-   On first run the converter installs Pillow and numpy into a local `.venv`. It takes about 15–30 s and
-   writes `output/FTLPSP.PAK` (~160 MB) plus a copy of `FTLGame.exe`.
+     On first run the converter installs Pillow and numpy into a local `.venv`. It takes about 15–30 s and
+     writes `output/FTLPSP.PAK` (~160 MB) plus a copy of `FTLGame.exe`.
 3. Copy everything to the memory stick:
 
    ```
    ms0:/PSP/GAME/FTLPSP/EBOOT.PBP     (from the psp zip)
    ms0:/PSP/GAME/FTLPSP/FTLPSP.PAK    (from the converter)
-   ms0:/PSP/GAME/FTLPSP/FTLGame.exe   (same install the PAK was made from)
+   ms0:/PSP/GAME/FTLPSP/FTLGame.exe   (same install the PAK was made from, same file name)
    ```
 4. Start **FTL: Faster Than Light** from the XMB. The first start verifies the game files, which takes a few
    seconds.
@@ -50,7 +53,8 @@ Controls are listed in [docs/controls.md](docs/controls.md).
 Every push to `main` that passes the tests is published automatically by
 [.github/workflows/release.yml](.github/workflows/release.yml) as release `v<VERSION>.<n>`. The tag number
 goes up by one each time. Edit [VERSION](VERSION) to start a new series, for example `0.2` gives `v0.2.0`.
-Release notes list the commits since the previous tag.
+Release notes list the commits since the previous tag. The browser converter is deployed to GitHub Pages
+by [.github/workflows/pages.yml](.github/workflows/pages.yml) when `tools/` or `web/` change.
 
 ## Building from source
 

@@ -56,6 +56,7 @@ class PakWriter:
         self.items[name] = _Item(name, type_, data, raw, flags)
 
     def write(self, path: str) -> dict:
+        """Writes the PAK, streaming the entries (no second in-memory copy of the payloads)."""
         items = sorted(self.items.values(), key=lambda i: (fnv1a32(i.name), i.name))
         names = bytearray()
         name_offs = []
@@ -66,22 +67,20 @@ class PakWriter:
         names_off = toc_off + TOC_SIZE * len(items)
         data_off = _align(names_off + len(names))
         toc = bytearray()
-        blobs = bytearray()
         cur = data_off
         for it, noff in zip(items, name_offs):
             toc += struct.pack(TOC_FMT, fnv1a32(it.name), noff, cur, len(it.data), it.raw_size, it.type, it.flags)
-            blobs += it.data
-            pad = _align(len(it.data)) - len(it.data)
-            blobs += b"\0" * pad
-            cur += len(it.data) + pad
+            cur += _align(len(it.data))
         hdr = struct.pack(HEADER_FMT, MAGIC, VERSION, len(items), toc_off, names_off, len(names), 0, 0)
         with open(path, "wb") as f:
             f.write(hdr)
             f.write(toc)
             f.write(names)
             f.write(b"\0" * (data_off - names_off - len(names)))
-            f.write(blobs)
-        return {"entries": len(items), "bytes": data_off + len(blobs)}
+            for it in items:
+                f.write(it.data)
+                f.write(b"\0" * (_align(len(it.data)) - len(it.data)))
+        return {"entries": len(items), "bytes": cur}
 
 
 def _align(n: int) -> int:

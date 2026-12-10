@@ -41,7 +41,8 @@ src/core           math, allocators, PAK reader, logging
 src/data           loaders for converted blueprints/events/sectors/layouts
 src/gfx  src/audio src/game  src/ui
 tools/             Python asset converter (ftl.dat -> FTLPSP.PAK)
-tests/             desktop unit + replay tests
+tests/             desktop unit + replay tests (+ converter tests on synthetic data, tests/make_fake_dat.py)
+web/               browser converter (Pyodide), deployed to GitHub Pages
 docs/              outline, mechanics notes, format notes (formats/ftl-dat.md, formats/pak.md)
 ```
 
@@ -80,16 +81,22 @@ docs/              outline, mechanics notes, format notes (formats/ftl-dat.md, f
 - Extract game data for inspection (gitignored): `./bin/python -I tools/ftldat.py extract "<ftl.dat>" extracted --filter 'data/*'`
 - Assets: `./bin/python -I tools/convert.py --ftl-dat "<ftl.dat>" --out out/FTLPSP.PAK [--preview out/preview]
   [--audio-rate 22050|44100] [--no-music] [--game-exe PATH]` (~10 s, ~159 MB at 22 kHz, writes `out/FTLPSP_report.json`)
+- Browser converter (GitHub Pages, `web/`, details in `web/README.md`): the same `tools/*.py` under Pyodide in a
+  Web Worker, the audio helper built with Emscripten (version must match Pyodide's) as a side module.
+  `./bin/python -I web/build_site.py build/web [--pyodide-url ./pyodide/]` (needs `emcc` 5.0.3, emsdk in `~/emsdk`).
+  `.github/workflows/pages.yml` checks that native and Pyodide (Node, `web/test_node.mjs`) give byte-identical PAKs
+  on synthetic data (`tests/make_fake_dat.py`), then deploys. Keep converter code Pyodide-safe: no subprocesses
+  or threads on the conversion path (`--jobs 1` = the in-process path the browser uses).
 - `--game-exe`: the game executable of the same install (default: `FTLGame.exe` / `FTL` / `FTL.exe` next to
   `--ftl-dat`; error if none). Its name + SHA-256 go into the PAK (`meta/owner.txt`).
 - Deploy to PSP: copy `EBOOT.PBP` + `out/FTLPSP.PAK` + the same `FTLGame.exe` (5.5 MB, the copy the PAK was
-  converted from) to `ms0:/PSP/GAME/FTLPSP/`. The EBOOT hashes the exe at start ("Verifying game files...")
+  converted from) to `ms0:/PSP/GAME/FTLPSP/`. The EBOOT hashes the exe at start (under the "Loading..." screen)
   and shows an error screen if it is missing or differs. Desktop reads the exe from the data dir too;
   dev/test bypass (desktop only): `FTLPSP_SKIP_OWNER_CHECK=1`. ctest does not need the exe.
 - Releases: every push to `main` (except docs-only) runs `.github/workflows/release.yml`: desktop tests, PSP
   EBOOT (pspdev container), converter zip (`.github/release/package_converter.sh`, prebuilt audio helper for
   Linux + Windows via mingw), then GitHub release `v<VERSION>.<n>` (n = last tag + 1). Assets: psp zip, converter
-  zip, EBOOT.PBP. Never a PAK. README screenshots: `docs/screenshots/` (made with the desktop build).
+  zip, EBOOT.PBP. Never a PAK. `web/**` changes don't trigger a release (only the Pages deploy). README screenshots: `docs/screenshots/` (made with the desktop build).
 - XMB icon / background / hover music (optional, user's own files, never committed):
   `./bin/python -I tools/pbp_art.py --icon <logo> --background <art> --ftl-dat "<ftl.dat>"` writes
   `local/ICON0.PNG` (144x80), `local/PIC1.PNG` (480x272) and `local/SND0.AT3` (20 s of the title
