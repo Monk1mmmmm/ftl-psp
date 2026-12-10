@@ -353,7 +353,7 @@ void PowerHud::draw(const game::Ship& ship, gfx::TextureCache& tc, gfx::QuadBatc
     for (int c = 0; c < count_; ++c) {
         const game::SystemState* s = ship.system(cols_[c].id);
         if (!s || !hasButtonArt(s->id) || s->capacity <= 0) continue;
-        drawButton(*s, cols_[c].x, kBaseY - kIcon + 2 - s->capacity * (kBarH + kBarGap) - 11, tc, qb);
+        drawButton(*s, cols_[c].x, kBaseY - kIcon + 2 - s->capacity * (kBarH + kBarGap), tc, qb);
     }
     qb.flush();
     // Ion lock above each ionized column, with the seconds until the system is clear.
