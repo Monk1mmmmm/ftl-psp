@@ -122,6 +122,7 @@ struct SystemState {
     float damageAcc = 0;     // fractional damage from fire/sabotage, converts to whole bars
     float repairProgress = 0;  // 0..1 toward fixing one damaged bar
     bool repairActive = false; // crew / repair drone worked on it since the last job tick
+    bool sabotaged = false;    // boarders sabotaged it this tick (damageAcc = progress to the next bar)
     bool manned = false;       // a crew member is at the station
     int stationSlot = -1;    // tile index in room for manning, -1 none
     Facing stationDir = Facing::Down;

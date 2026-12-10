@@ -11,6 +11,7 @@
 #include "game/ship_state.h"
 #include "game/ship_view.h"
 #include "gfx/texture_cache.h"
+#include "ui/power_hud.h"
 #include "ui/settings.h"
 
 namespace ui {
@@ -547,13 +548,15 @@ void Hangar::drawPreview() {
 void Hangar::drawSystems() const {
     if (!previewOk_) return;
     gfx::QuadBatch& q = *skin.qb;
-    const std::vector<game::SystemState>& ss = sim_->systems();
+    data::SystemId ids[data::SYS_COUNT];
+    const int nIds = hudSystemOrder(*sim_, ids);  // same order as the battle HUD
     int n = 0;
-    for (const game::SystemState& s : ss) n += s.capacity > 0;
+    for (int k = 0; k < nIds; ++k) n += sim_->system(ids[k])->capacity > 0;
     if (n == 0) return;
     const int cw = 19, x0 = kPX0;  // tightly packed (rings ~18 px), left-aligned under the preview; battle-HUD size icons
     int i = 0;
-    for (const game::SystemState& s : ss) {
+    for (int k = 0; k < nIds; ++k) {
+        const game::SystemState& s = *sim_->system(ids[k]);
         if (s.capacity <= 0) continue;
         const int x = x0 + i * cw;
         char p[64];
@@ -693,7 +696,7 @@ void Hangar::drawRight() const {
 void Hangar::drawBottom() const {
     gfx::QuadBatch& q = *skin.qb;
     const gfx::Font& sf = *skin.small;
-    const ItemInfoSources src{bps, text, anims};
+    const ItemInfoSources src{bps, text, anims, pak};
     // CREW: sprite + name cards (CUSTOMIZE = X: rename).
     drawFrame(kCrewX, kBY, kCrewW, kBH, tx("hangar_frame_crew", "CREW").c_str());
     if (previewOk_)
@@ -761,7 +764,7 @@ void Hangar::drawTooltip() const {
     const Rect& r = r_[focus_];
     if (!r.on) return;
     std::string title, body;
-    const ItemInfoSources src{bps, text, anims};
+    const ItemInfoSources src{bps, text, anims, pak};
     if (focus_ >= wAch0 && focus_ <= wAch2 && achievements) {
         const std::vector<const data::AchievementDef*> ach = achievements->forShip(game::Profile::family(fam_).base);
         const int i = focus_ - wAch0;

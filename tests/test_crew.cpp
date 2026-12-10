@@ -127,6 +127,9 @@ void slotsForSide(int side) {
         run(s, 0.5f);
         CCHECK(s.crew(i).punching && !s.crew(i).fighting);
         CCHECK(!s.sharesTile(i) && s.crewDrawX(i) == s.crew(i).x);
+        // sabotage progress is flagged for the HUD bar while it runs
+        const game::SystemState* sab = s.systemInRoom(0);
+        CCHECK(sab && sab->sabotaged && sab->damageAcc > 0);
     }
     {  // intruders walk to the system room on their own; held (a person plays their side) they wait
        // for orders, still sabotage the system where they stand, and follow room orders

@@ -2,6 +2,9 @@
 // their rooms (hover room + Triangle/Square) or Select-held shortcuts; the hovered room's
 // column is highlighted. Optional setting: columns are also targets (kind System).
 #pragma once
+#include <string>
+
+#include "core/pak.h"
 #include "game/ship_state.h"
 #include "gfx/debug_text.h"
 #include "gfx/font.h"
@@ -17,12 +20,24 @@ constexpr float kIonBarTime = 5.0f;  // s per ion bar; mirrors kIonTime in ship_
 // disc; without it the ring can go around a system icon and leave it readable.
 void drawIonBadge(gfx::TextureCache& tc, gfx::QuadBatch& qb, int cx, int cy, float frac, bool lock);
 
+// Installed systems in the fixed HUD order: main systems (shields, engines, medbay, clone bay,
+// oxygen, teleporter, cloaking, artillery, mind control, hacking, drones, weapons: the weapon
+// column ends next to the weapon bar), then subsystems (pilot, sensors, doors, battery). The order
+// doesn't depend on the blueprint's system list or on when a system was bought (UNVERIFIED as the
+// original's exact order, docs/mechanics/power.md). Returns the count; `nMain` = main systems.
+int hudSystemOrder(const game::Ship& ship, data::SystemId* out, int* nMain = nullptr);
+
 class PowerHud {
 public:
     void layout(const game::Ship& ship);  // recompute columns (call after ship change)
     void draw(const game::Ship& ship, gfx::TextureCache& tc, gfx::QuadBatch& qb, const gfx::Font* font,
               int hoverSys) const;
     int top() const { return top_; }  // highest y used (for layout of other HUD parts)
+    // Finds the activation button art of cloaking / teleporter / hacking / mind control / battery in
+    // img/systemUI/ by name (ready, off, charging and charge-bar variants; logged as "sysart:").
+    // Systems without art keep the text readout (hasButtonArt false).
+    void scanArt(const core::Pak& pak);
+    bool hasButtonArt(data::SystemId id) const;
     // FTL jump button slot (img/buttons/FTL/FTL_base.png at 0.5 = 49x28), set by layout(): between
     // the power columns and the weapon bar, or above the weapon bar if the columns need the room.
     // The pilot / engines pull-out (FTL_pullout.png at 0.5, flipped) sits above the button: kFtlPullH px.
@@ -36,6 +51,12 @@ private:
         data::SystemId id;
         int x;
     };
+    struct ButtonArt {
+        std::string on, off, charging, bar;  // PAK names, empty = none found
+    };
+    void drawButton(const game::SystemState& s, int x, int top, gfx::TextureCache& tc, gfx::QuadBatch& qb) const;
+    ButtonArt art_[data::SYS_COUNT];
+    int colW_ = 21;
     Col cols_[data::SYS_COUNT];
     int count_ = 0;
     int top_ = 0;

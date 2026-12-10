@@ -152,9 +152,30 @@ ItemCard droneCard(const ItemInfoSources& s, const data::DroneBlueprint& d) {
         weaponStats(*w, c.stats, true);
     c.stats.push_back("Uses 1 drone part when launched");
     priceLines(c.stats, d.cost);
-    if (!d.droneImage.empty()) {
-        c.icon = "img/ship/drones/" + d.droneImage + "_base.png";
-        c.srcW = c.srcH = 0;  // whole image
+    // Art: <droneImage>_base, else guesses for drones without a flying sprite (the Shield Overcharger
+    // works inside the hull), else the icon of the system the drone works with. Without the PAK at
+    // hand the first candidate is taken.
+    {
+        std::vector<std::string> cand;
+        if (!d.droneImage.empty()) {
+            cand.push_back("img/ship/drones/" + d.droneImage + "_base.png");
+            cand.push_back("img/ship/drones/" + d.droneImage + ".png");
+        }
+        std::string low = d.name;
+        for (char& ch : low) ch = char(ch >= 'A' && ch <= 'Z' ? ch - 'A' + 'a' : ch);
+        cand.push_back("img/ship/drones/drone_" + low + "_base.png");
+        if (d.kind == data::DroneType::Shield) {
+            cand.push_back("img/ship/drones/drone_shield_base.png");
+            cand.push_back("img/icons/s_shields_green1.png");
+        } else if (d.kind == data::DroneType::ShipRepair) {
+            cand.push_back("img/ship/drones/drone_shiprepair_base.png");
+        }
+        for (const std::string& n : cand)
+            if (!s.pak || s.pak->find(n.c_str())) {
+                c.icon = n;
+                c.srcW = c.srcH = 0;  // whole image
+                break;
+            }
     }
     // Boarding drones have no droneImage: show what lands aboard (the ion intruder has its own crew
     // art; the plain boarding drone fights like an anti-personnel drone).

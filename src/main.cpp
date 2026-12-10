@@ -938,7 +938,41 @@ struct ShipViewer {
     float modeFlash = 0;
 
     ShipViewer(core::Pak& p, data::Blueprints& b, data::AnimDb& a, data::TextDb& tx)
-        : pak(p), bps(b), anims(a), text(tx), cache(p) {}
+        : pak(p), bps(b), anims(a), text(tx), cache(p) {
+        power.scanArt(pak);
+        scanTargetArt();
+    }
+
+    // Placed-target art for weapon aims: the game's own crosshair images found by name (a
+    // "crosshair" + "placed" image outside img/mouse/, a green / friendly one for heal and repair
+    // bombs on our ship), else the aiming cursor's crosshair. Logged as "targetart:".
+    std::string targetArt, targetArtOwn;
+    void scanTargetArt() {
+        int best = 0, bestOwn = 0;
+        for (int i = 0; i < pak.count(); ++i) {
+            const char* raw = pak.name(pak.entry(i));
+            std::string n(raw);
+            for (char& ch : n) ch = char(ch >= 'A' && ch <= 'Z' ? ch - 'A' + 'a' : ch);
+            if (n.compare(0, 4, "img/") != 0 || n.find("crosshair") == std::string::npos ||
+                n.compare(0, 10, "img/mouse/") == 0 || n.find(".png") == std::string::npos)
+                continue;
+            const bool placed = n.find("placed") != std::string::npos;
+            const bool green = n.find("green") != std::string::npos || n.find("friend") != std::string::npos;
+            const bool odd = n.find("select") != std::string::npos || n.find("hover") != std::string::npos ||
+                             n.find("invalid") != std::string::npos;
+            const int sc = 10 + placed * 4 - odd * 6;
+            auto take = [&](int& b, std::string& out) {
+                if (sc > b || (sc == b && (n.size() < out.size() || (n.size() == out.size() && raw < out)))) {
+                    b = sc;
+                    out = raw;
+                }
+            };
+            if (green) take(bestOwn, targetArtOwn);
+            else take(best, targetArt);
+        }
+        if (targetArt.empty()) targetArt = "img/mouse/mouse_crosshairs_valid.png";
+        plat::log("targetart: %s own=%s", targetArt.c_str(), targetArtOwn.empty() ? "(tinted)" : targetArtOwn.c_str());
+    }
 
     // Combat layout (PSP): player ship centered in the left ~62% of the screen, enemy ship in a
     // panel on the right. Both at world scale 0.375 (PC layout scaled).
@@ -1059,7 +1093,7 @@ struct ShipViewer {
     void drawEnemyPower(bool onlyHacked) {
         for (const game::SystemState& s : enemy.systems()) {
             float wx, wy;
-            if (onlyHacked && !s.hackAttached) continue;
+            if (onlyHacked && !s.hackAttached && !s.sabotaged) continue;  // our boarders see what they break
             if (s.capacity <= 0 || !enemyView.roomCenter(s.room, wx, wy)) continue;
             const int usable = s.usable();
             const int on = s.subsystem ? usable : s.power < usable ? s.power : usable;
@@ -1077,6 +1111,11 @@ struct ShipViewer {
                 if (s.damage > 0 && i == s.capacity - s.damage && s.repairProgress > 0) {
                     const int h = int(3 * s.repairProgress + 0.5f);
                     batch.rect(x + i * pitch, y + 3 - h, pitch - 1, h, rgba(110, 230, 90));
+                }
+                // Sabotage progress: the last working pip turns red top-down (the repair fill reversed).
+                if (s.sabotaged && s.damage < s.capacity && i == s.capacity - s.damage - 1 && s.damageAcc > 0) {
+                    const int h = int(3 * (s.damageAcc < 1.0f ? s.damageAcc : 1.0f) + 0.5f);
+                    batch.rect(x + i * pitch, y, pitch - 1, h, rgba(240, 60, 50));
                 }
             }
         }
@@ -3145,14 +3184,16 @@ struct ShipViewer {
         }
         // Activated systems readiness, right of the evade box.
         if (small) {
-            static const data::SystemId kAct[] = {data::SYS_CLOAKING, data::SYS_TELEPORTER, data::SYS_HACKING, data::SYS_BATTERY};
-            static const char* kNm[] = {"CLOAK", "TELE", "HACK", "BATT"};
+            // Systems with button art (power HUD) skip the text.
+            static const data::SystemId kAct[] = {data::SYS_CLOAKING, data::SYS_TELEPORTER, data::SYS_HACKING,
+                                                  data::SYS_MIND, data::SYS_BATTERY};
+            static const char* kNm[] = {"CLOAK", "TELE", "HACK", "MIND", "BATT"};
             // Two columns, so even all four plus the clone queue end above the drone bar.
             const int lx = ex + ew + 4, colW = small->measure("CLOAK READY") + 8, rowH = 11;  // 8 pt ink + 3
             int ly = ey + 2, n = 0;
-            for (int k = 0; k < 4; ++k) {
+            for (int k = 0; k < 5; ++k) {
                 const game::SystemState* st = s.system(kAct[k]);
-                if (!st) continue;
+                if (!st || power.hasButtonArt(kAct[k])) continue;
                 char b2[24];
                 if (st->active > 0) snprintf(b2, sizeof b2, "%s %ds", kNm[k], int(st->active + 0.99f));
                 else if (st->charge >= 1.0f && (st->power > 0 || st->subsystem)) snprintf(b2, sizeof b2, "%s READY", kNm[k]);
@@ -3215,12 +3256,12 @@ struct ShipViewer {
             runUi.resBox(3, float(bx), float(sy + 2), s.droneParts(), s.droneParts() == 0);
             // Activated systems readiness.
             static const data::SystemId kAct[] = {data::SYS_CLOAKING, data::SYS_TELEPORTER, data::SYS_HACKING,
-                                                  data::SYS_BATTERY};
-            static const char* kNm[] = {"CLOAK", "TELE", "HACK", "BATT"};
+                                                  data::SYS_MIND, data::SYS_BATTERY};
+            static const char* kNm[] = {"CLOAK", "TELE", "HACK", "MIND", "BATT"};
             int lx = x;
-            for (int k = 0; k < 4; ++k) {
+            for (int k = 0; k < 5; ++k) {
                 const game::SystemState* st = s.system(kAct[k]);
-                if (!st) continue;
+                if (!st || power.hasButtonArt(kAct[k])) continue;
                 char b2[24];
                 if (st->active > 0) snprintf(b2, sizeof b2, "%s %ds", kNm[k], int(st->active + 0.99f));
                 else if (st->charge >= 1.0f && (st->power > 0 || st->subsystem)) snprintf(b2, sizeof b2, "%s READY", kNm[k]);
@@ -4008,12 +4049,41 @@ struct ShipViewer {
             if (own ? !ship.roomCenter(ws[size_t(i)].targetRoom, wx, wy)
                     : !enemyView.roomCenter(ws[size_t(i)].targetRoom, wx, wy)) continue;
             const auto& vw = own ? view : eview;
-            int x = int(vw.sx(wx)) - 4 + i * 2, y = int(vw.sy(wy)) - 4 + i * 2;
-            uint32_t c = !ws[size_t(i)].powered ? rgba(150, 150, 150) : own ? rgba(90, 230, 120) : rgba(255, 90, 60);
-            batch.rect(x, y, 8, 1, c);
-            batch.rect(x, y + 7, 8, 1, c);
-            batch.rect(x, y, 1, 8, c);
-            batch.rect(x + 7, y, 1, 8, c);
+            // Weapons on the same room fan out a little; the weapon's number (1-based, as on the
+            // weapon bar) beside the crosshair tells them apart.
+            const int cx = int(vw.sx(wx)) + i * 3, cy = int(vw.sy(wy)) + i * 3;
+            const bool powered = ws[size_t(i)].powered;
+            const std::string& art = own && !targetArtOwn.empty() ? targetArtOwn : targetArt;
+            const gfx::Texture* t = cache.get(art.c_str());
+            uint32_t c = !powered ? rgba(150, 150, 150) : own ? rgba(90, 230, 120) : rgba(255, 90, 60);
+            int half = 4;
+            if (t) {
+                batch.flush();
+                // art drawn at its stored size, at most 18 px
+                const float sc = t->w > 18 ? 18.0f / float(t->w) : 1.0f;
+                const float w = floorf(float(t->w) * sc), h = floorf(float(t->h) * sc);
+                half = int(w / 2);
+                // own-ship art missing: the red crosshair tinted green; unpowered: greyed
+                const uint32_t tint = !powered ? rgba(140, 140, 140, 200)
+                                    : own && targetArtOwn.empty() ? rgba(120, 255, 140) : 0xFFFFFFFFu;
+                plat::Sprite sp{float(cx) - floorf(w / 2), float(cy) - floorf(h / 2), w, h, 0, 0, float(t->w), float(t->h), tint};
+                plat::drawSprites(t->handle, &sp, 1, sc < 1.0f);
+            } else {
+                const int x = cx - 4, y = cy - 4;
+                batch.rect(x, y, 8, 1, c);
+                batch.rect(x, y + 7, 8, 1, c);
+                batch.rect(x, y, 1, 8, c);
+                batch.rect(x + 7, y, 1, 8, c);
+            }
+            if (small) {
+                batch.flush();
+                char num[4];
+                snprintf(num, sizeof num, "%d", i + 1);
+                const float nx = float(cx + half - 1), ny = float(cy - half - 6);
+                batch.rect(int(nx) - 1, int(ny) + 1, small->measure(num) + 2, 9, rgba(0, 0, 0, 170));
+                batch.flush();
+                small->draw(nx, ny, num, c);
+            }
         }
         batch.flush();
     }
@@ -4625,7 +4695,7 @@ int main(int, char**) {
     sv.runUi.small = &smallFont;
     sv.runUi.icons = &icons;
     sv.runUi.tc = &sv.cache;
-    sv.runUi.info = ui::ItemInfoSources{&bps, &text, &anims};
+    sv.runUi.info = ui::ItemInfoSources{&bps, &text, &anims, &pak};
     sv.runUi.skin = ui::Skin{&sv.cache, sv.outlined ? sv.outlined : &uiFont, &uiFont, sv.runUi.body, &smallFont, &icons,
                              &sv.batch};
     sv.runUi.skin.anims = &anims;

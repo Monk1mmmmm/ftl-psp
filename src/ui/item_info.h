@@ -4,6 +4,7 @@
 #include <string>
 #include <vector>
 
+#include "core/pak.h"
 #include "data/anims.h"
 #include "data/blueprints.h"
 #include "data/text_db.h"
@@ -30,6 +31,7 @@ struct ItemInfoSources {
     const data::Blueprints* bps = nullptr;
     const data::TextDb* text = nullptr;
     const data::AnimDb* anims = nullptr;
+    const core::Pak* pak = nullptr;  // optional: picks the first existing art of a fallback list
 };
 
 ItemCard weaponCard(const ItemInfoSources& s, const data::WeaponBlueprint& w);

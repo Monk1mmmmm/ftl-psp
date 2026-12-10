@@ -228,3 +228,10 @@ crew `amount` + up to sector/2 extra (≤ `max`). Real FTL scaling also depends 
 
 Drone pathing through doors, defense-drone
 accuracy vs fast lasers beyond a flat roll, crew skills.
+
+## Placed weapon targets
+
+Each aimed weapon's target room shows the game's crosshair art (`img/**/…crosshair…placed…`, found by
+name at start, logged as `targetart:`; fallback `img/mouse/mouse_crosshairs_valid.png`), greyed while
+the weapon is unpowered, green (own art or tinted) for heal / repair bombs on our ship, with the
+weapon's number beside it. Art names UNVERIFIED (picked without the data at hand).

@@ -1296,6 +1296,7 @@ void Ship::tickFights(float dt) {
 }
 
 void Ship::tickIntruders(float dt) {
+    for (SystemState& s : systems_) s.sabotaged = false;
     for (int i = 0; i < int(crew_.size()); ++i) {
         Crew& c = crew_[size_t(i)];
         if (!c.alive || !hostile(c) || c.stun > 0 || c.moving || c.fighting) continue;
@@ -1321,6 +1322,7 @@ void Ship::tickIntruders(float dt) {
         // Sabotage the system in this room while no defenders are present.
         if (here && !c.traits.ionizer) {
             c.punching = true;  // punch anim while sabotaging (UNVERIFIED which anim the original uses)
+            here->sabotaged = true;
             here->damageAcc += kSabotage * c.traits.fightMul * c.combatSkillMul() * dt;
             while (here->damageAcc >= 1.0f && here->damage < here->capacity) {
                 here->damageAcc -= 1.0f;

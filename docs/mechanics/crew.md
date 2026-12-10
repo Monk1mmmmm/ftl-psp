@@ -213,3 +213,10 @@ Event previews show the hire as in the original: crew sprite, name, skill icons 
   `Crew::workKind` 1 fire / 2 breach / 3 system. Partial repair progress is lost when nobody worked on the system
   since the previous job tick (crew left, was interrupted) (`SystemState::repairActive`, requested behaviour; the
   wiki says nothing).
+
+## Sabotage progress bar
+
+While boarders sabotage a system (`SystemState::sabotaged`, set each tick they work on it),
+`damageAcc` (progress to the next destroyed bar) shows on the system's highest working bar as red
+growing from the right end leftwards: the repair fill mirrored. Player HUD bars; enemy power pips turn
+red top-down, and the pips of a system our boarders sabotage are shown at any sensor level.

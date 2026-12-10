@@ -26,3 +26,21 @@ Ship screen upgrades are pending until ACCEPT (as in the original's UNDO / ACCEP
 screen accepts too, our choice). Several pending levels cost the sum of each level's price
 (`Run::upgradeCostAt`, `Run::pendingUpgradeCost`); `Run::applyUpgrades` buys them all or nothing and only
 then sets the upgrade stats (achievements). Upgrades stay locked while an enemy is present.
+
+## HUD system order and activation buttons (`src/ui/power_hud.cpp`)
+
+Bought systems go into the room the ship blueprint names for them (`<systemList>` entry with
+`start="false"`, `room=`), as before. The power HUD columns no longer follow the blueprint's list
+order with purchases appended (that made a bought system land in an arbitrary column): they use one
+fixed order, `ui::hudSystemOrder`: shields, engines, medbay, clone bay, oxygen, teleporter, cloaking,
+artillery, mind control, hacking, drones, weapons (next to the weapon bar), then the subsystems pilot,
+sensors, doors, battery. The hangar's system row uses the same order. Exact original order UNVERIFIED.
+
+Activated systems (cloaking, teleporter, hacking, mind control, battery) get an activation button
+above their power bars and a charge bar right of them (like the artillery gun charge). The button art
+is the game's own `img/systemUI/` images, found by name at start (`PowerHud::scanArt`: the system
+keyword plus `_on` / `_off` / `charg` / `bar`; the teleporter's return button skipped) and logged as
+`sysart: <system> on=… off=… charging=… bar=…`. Dimmed while charging with the ready art revealed left
+to right by the charge, full when ready, pulsing while running. Systems without art found keep the
+text readout beside the evade box (now including MIND). Keys are unchanged. The chosen file names are
+UNVERIFIED (picked without the data at hand): check the `sysart:` log lines against the PAK.

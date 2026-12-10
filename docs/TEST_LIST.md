@@ -2,6 +2,17 @@
 
 Newest first. Each item: commit, what to check. Copy `build/psp/EBOOT.PBP` (and `out/FTLPSP.PAK` when noted).
 
+## Sabotage bar, HUD order, system buttons, target icons, Overcharger icon — copy EBOOT.PBP (untested on hardware, made without game data)
+
+- Boarders sabotaging a system: its top working bar turns red right to left; on the enemy, the pips too.
+- Store: the Shield Overcharger drone has a picture.
+- Buy a system: its HUD column takes a fixed place (shields, engines, medbay, oxygen, teleporter,
+  cloaking, mind, hacking, drones, weapons | pilot, sensors, doors, battery) in battle and in the hangar.
+- Cloak / teleporter / hacking / mind control / battery: button art above the bars, charge bar beside
+  them; mind control shows when ready. Same keys as before. Check the `sysart:` / `targetart:` log
+  lines name sensible files.
+- Weapon targets show the crosshair art with the weapon number.
+
 ## Zoltan shield rules — copy EBOOT.PBP (untested on hardware)
 
 - A beam that breaks the green shield keeps cutting the ship behind it. Anti-bio / fire beams take 2 points.
