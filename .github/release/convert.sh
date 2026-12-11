@@ -9,6 +9,11 @@ dat="$1"; shift
 .venv/bin/python -m pip install -q -r requirements.txt
 mkdir -p output
 .venv/bin/python -I tools/convert.py --ftl-dat "$dat" --out output/FTLPSP.PAK "$@"
-gd=$(dirname "$dat")
-for e in FTLGame.exe FTL.exe FTL; do [ -f "$gd/$e" ] && { cp "$gd/$e" output/; break; }; done
+exe=""; prev=""
+for a in "$@"; do [ "$prev" = "--game-exe" ] && exe="$a"; case "$a" in --game-exe=*) exe="${a#--game-exe=}";; esac; prev="$a"; done
+if [ -z "$exe" ]; then
+  gd=$(dirname "$dat")
+  for e in FTLGame.exe FTL FTL.exe; do [ -f "$gd/$e" ] && { exe="$gd/$e"; break; }; done
+fi
+[ -n "$exe" ] && cp "$exe" output/
 echo "Done. Copy output/FTLPSP.PAK and the game exe to ms0:/PSP/GAME/FTLPSP/ next to EBOOT.PBP."

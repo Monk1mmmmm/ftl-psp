@@ -31,7 +31,9 @@ Writer: `tools/pak.py`. Reader: `src/core/pak.cpp`. All integers **little-endian
 ## Owner metadata (`meta/owner.txt`, type 2 data)
 
 Ties the PAK to the user's own game executable (`tools/owner.py`, `src/core/owner.cpp`). Written by the
-converter (`--game-exe`, default `FTLGame.exe` next to `ftl.dat`). Plain UTF-8 text, LF lines:
+converter (`--game-exe`, default the first of `FTLGame.exe`, `FTL`, `FTL.exe` next to `ftl.dat`). Any
+platform's executable works (Windows `FTLGame.exe`, the Linux / macOS `FTL` binary): nothing checks the
+extension or file format, only the name and hash. Plain UTF-8 text, LF lines (example from a Windows install):
 
 ```
 ftlpsp-owner 1
@@ -41,7 +43,7 @@ sha256=<64 lowercase hex: SHA-256 of the whole file>
 
 `name` is a bare file name (no path separators). At start the EBOOT looks for that file in the same
 directory as the PAK, hashes it (64 KB chunks) and refuses to run if it is missing, differs, or if the
-PAK has no such entry (old PAK). Deterministic: same exe -> same entry.
+PAK has no such entry (old PAK). The file must keep the name the converter saw. Deterministic: same exe -> same entry.
 
 ## Sound / music payload (types 4 and 5)
 

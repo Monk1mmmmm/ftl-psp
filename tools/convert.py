@@ -183,8 +183,9 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--jobs", type=int, default=os.cpu_count() or 1)
     ap.add_argument("--preview", help="write decoded textures as PNG here for inspection")
     ap.add_argument("--only", help="glob: only include matching entries (debug)")
-    ap.add_argument("--game-exe", help="the game executable of the same install (FTLGame.exe); the EBOOT "
-                    "only runs if this exact file sits next to the PAK. Default: found next to --ftl-dat")
+    ap.add_argument("--game-exe", help="the game executable of the same install (FTLGame.exe on Windows, "
+                    "the FTL binary on Linux / macOS); the EBOOT only runs if this exact file, under the same "
+                    "name, sits next to the PAK. Default: FTLGame.exe, FTL or FTL.exe next to --ftl-dat")
     ap.add_argument("--no-music", action="store_true", help="leave out the music")
     ap.add_argument("--audio-rate", type=int, default=22050,
                     help="sample rate for music and sounds (default 22050; 44100 = full quality, "
@@ -195,8 +196,10 @@ def main(argv: list[str]) -> int:
     exe = a.game_exe or owner.find_game_exe(a.ftl_dat)
     if not exe or not os.path.isfile(exe):
         print("error: game executable not found" + (f": {exe}" if exe else f" next to {a.ftl_dat}") +
-              "\n  The EBOOT only runs with your own copy of the game executable (FTLGame.exe) next to the PAK."
-              "\n  Pass it with --game-exe PATH (use the same install as --ftl-dat).", file=sys.stderr)
+              "\n  The EBOOT only runs with your own copy of the game executable next to the PAK"
+              "\n  (FTLGame.exe on Windows, the FTL binary on Linux / macOS; any platform's works)."
+              "\n  Pass it with --game-exe PATH (use the same install as --ftl-dat; on macOS it is"
+              "\n  FTL.app/Contents/MacOS/FTL).", file=sys.stderr)
         return 2
     owner_blob = owner.owner_meta(exe)
     dat = FtlDat(a.ftl_dat)
