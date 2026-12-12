@@ -1,6 +1,7 @@
 #!/bin/sh
 # Makes FTLPSP.PAK from your own FTL install. Usage: ./convert.sh /path/to/ftl.dat [--game-exe PATH]
-# Needs Python 3.10+. Output: output/FTLPSP.PAK + a copy of the game exe.
+# Needs Python 3.10+. Output: output/FTLPSP.PAK, a copy of the game exe, and (with EBOOT.PBP in this
+# folder, as in the release zip) output/EBOOT.PBP with the XMB icon and background.
 set -eu
 cd "$(dirname "$0")"
 [ $# -ge 1 ] || { echo "Usage: $0 /path/to/ftl.dat [--game-exe PATH]"; exit 1; }
@@ -16,4 +17,8 @@ if [ -z "$exe" ]; then
   for e in FTLGame.exe FTL FTL.exe; do [ -f "$gd/$e" ] && { exe="$gd/$e"; break; }; done
 fi
 [ -n "$exe" ] && cp "$exe" output/
-echo "Done. Copy output/FTLPSP.PAK and the game exe to ms0:/PSP/GAME/FTLPSP/ next to EBOOT.PBP."
+if [ -f output/EBOOT.PBP ]; then
+  echo "Done. Copy everything in output/ (EBOOT.PBP, FTLPSP.PAK, the game exe) to ms0:/PSP/GAME/FTLPSP/."
+else
+  echo "Done. Copy output/FTLPSP.PAK and the game exe to ms0:/PSP/GAME/FTLPSP/ next to EBOOT.PBP."
+fi

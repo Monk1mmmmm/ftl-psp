@@ -15,12 +15,16 @@ dat.addEventListener("change", refresh);
 exe.addEventListener("change", refresh);
 
 // Quick sanity checks before spending minutes on a conversion.
-async function checkInputs(d, e) {
+async function checkInputs(d, e, eb) {
   const magic = new Uint8Array(await d.slice(0, 4).arrayBuffer());
   if (String.fromCharCode(...magic) !== "PKG\n") {
     return `"${d.name}" is not FTL's ftl.dat (FTL 1.6.x is needed; older versions stored data differently).`;
   }
   if (e.size < 1 << 20) return `"${e.name}" is too small to be the game executable.`;
+  if (eb) {
+    const m = new Uint8Array(await eb.slice(0, 4).arrayBuffer());
+    if (m[0] !== 0 || String.fromCharCode(m[1], m[2], m[3]) !== "PBP") return `"${eb.name}" is not an EBOOT.PBP.`;
+  }
   return null;
 }
 
@@ -37,8 +41,8 @@ function onLog(text) {
 }
 
 go.addEventListener("click", async () => {
-  const d = dat.files[0], e = exe.files[0];
-  const problem = await checkInputs(d, e);
+  const d = dat.files[0], e = exe.files[0], eb = $("eboot").files[0] || null;
+  const problem = await checkInputs(d, e, eb);
   if (problem) {
     setStatus(problem, "err");
     return;
@@ -68,6 +72,12 @@ go.addEventListener("click", async () => {
         $("dl").textContent = `Download FTLPSP.PAK (${(m.pak.size / 1048576).toFixed(1)} MB)`;
         $("result").hidden = false;
       }
+      $("dleboot").hidden = !m.eboot;
+      if (m.eboot) {
+        const u = URL.createObjectURL(m.eboot);
+        urls.push(u);
+        $("dleboot").href = u;
+      }
       if (m.report) {
         const u = URL.createObjectURL(m.report);
         urls.push(u);
@@ -81,7 +91,7 @@ go.addEventListener("click", async () => {
     }
   };
   worker.onerror = (ev) => finish(`Worker error: ${ev.message || ev}`, "err");
-  worker.postMessage({ cmd: "convert", dat: d, exe: e, rate: +$("rate").value, music: $("music").checked });
+  worker.postMessage({ cmd: "convert", dat: d, exe: e, eboot: eb, rate: +$("rate").value, music: $("music").checked });
 });
 
 function finish(text, cls) {

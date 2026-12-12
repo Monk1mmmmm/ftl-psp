@@ -50,5 +50,36 @@ with tempfile.TemporaryDirectory() as d:
     check(b"name=FTLGame.exe\n" in rd.read("meta/owner.txt"), "owner metadata")
     rd.f.close()
 
+    # --eboot: a copy next to the PAK with ICON0 / PIC1 from the title art, other sections untouched.
+    import io
+    import pbp
+    from PIL import Image
+    sfo, prx = b"\0PSF" + bytes(36), bytes(range(256)) * 40
+    src = os.path.join(d, "in", "EBOOT.PBP")
+    os.makedirs(os.path.dirname(src))
+    with open(src, "wb") as f:
+        f.write(pbp.write({"PARAM.SFO": sfo, "DATA.PSP": prx}))
+    out = os.path.join(d, "eb", "FTLPSP.PAK")
+    r = subprocess.run([sys.executable, "-I", os.path.join(TOOLS, "convert.py"), "--ftl-dat", dat, "--game-exe", exe,
+                        "--out", out, "--jobs", "1", "--only", "data/*", "--eboot", src],
+                       capture_output=True, text=True)
+    check(r.returncode == 0, f"--eboot: rc {r.returncode}\n{r.stdout}{r.stderr}")
+    with open(os.path.join(d, "eb", "EBOOT.PBP"), "rb") as f:
+        sec = pbp.read(f.read())
+    check(sec["PARAM.SFO"] == sfo and sec["DATA.PSP"] == prx, "--eboot changed SFO / PRX")
+    for n, size in (("ICON0.PNG", (144, 80)), ("PIC1.PNG", (480, 272))):
+        im = Image.open(io.BytesIO(sec[n])) if sec[n] else None
+        check(im is not None and im.size == size and im.mode == "RGB" and not im.info.get("interlace"),
+              f"--eboot {n}: {im and (im.size, im.mode)}")
+    check(not sec["SND0.AT3"], "--eboot added SND0 without --xmb-music")
+    # Art already in the EBOOT is kept.
+    with open(src, "wb") as f:
+        f.write(pbp.write({"PARAM.SFO": sfo, "ICON0.PNG": b"mine", "DATA.PSP": prx}))
+    subprocess.run([sys.executable, "-I", os.path.join(TOOLS, "convert.py"), "--ftl-dat", dat, "--game-exe", exe,
+                    "--out", out, "--jobs", "1", "--only", "data/*", "--eboot", src], capture_output=True)
+    with open(os.path.join(d, "eb", "EBOOT.PBP"), "rb") as f:
+        sec = pbp.read(f.read())
+    check(sec["ICON0.PNG"] == b"mine" and sec["PIC1.PNG"], "--eboot replaced existing ICON0")
+
 print("convert tests:", "OK" if not fails else f"{fails} FAILED")
 sys.exit(1 if fails else 0)

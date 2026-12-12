@@ -1,6 +1,7 @@
 @echo off
 rem Makes FTLPSP.PAK from your own FTL install. Usage: convert.bat ["path\to\ftl.dat"]
-rem Needs Python 3.10+ (python.org). Output: output\FTLPSP.PAK + a copy of the game exe.
+rem Needs Python 3.10+ (python.org). Output: output\FTLPSP.PAK, a copy of the game exe, and (with
+rem EBOOT.PBP in this folder, as in the release zip) output\EBOOT.PBP with the XMB icon and background.
 setlocal
 cd /d "%~dp0"
 set "DAT=%~1"
@@ -15,4 +16,8 @@ if not exist output mkdir output
 for %%F in ("%DAT%") do set "GAMEDIR=%%~dpF"
 if exist "%GAMEDIR%FTLGame.exe" copy /y "%GAMEDIR%FTLGame.exe" output\ >nul
 echo.
-echo Done. Copy output\FTLPSP.PAK and output\FTLGame.exe to ms0:/PSP/GAME/FTLPSP/ next to EBOOT.PBP.
+if exist output\EBOOT.PBP (
+  echo Done. Copy everything in output ^(EBOOT.PBP, FTLPSP.PAK, FTLGame.exe^) to ms0:/PSP/GAME/FTLPSP/.
+) else (
+  echo Done. Copy output\FTLPSP.PAK and output\FTLGame.exe to ms0:/PSP/GAME/FTLPSP/ next to EBOOT.PBP.
+)

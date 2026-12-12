@@ -17,6 +17,7 @@ CMake packs whichever files exist (re-run the PSP configure after adding one).
 from __future__ import annotations
 
 import argparse
+import io
 import os
 import shutil
 import struct
@@ -27,6 +28,7 @@ import tempfile
 from PIL import Image
 
 TITLE_TRACK = "audio/music/bp_MUS_TitleScreen.ogg"
+TITLE_ART = "img/main_menus/main_base.png"  # the title screen art (1280x720), source of the converter's XMB art
 # The XMB loads SND0 into a small buffer. Reported limits (psp-game-preview-crop, MIT): a 25 s /
 # ~414 KB clip did not play, 16 s / ~265 KB did; keep it under ~400 KB. ATRAC3 LP2 is
 # 132 kbit/s = 16.5 KB/s, so 20 s ~ 330 KB.
@@ -49,6 +51,27 @@ def fit(im: Image.Image, w: int, h: int, anchor_x: float = 0.5) -> Image.Image:
         y0 = (sh - ch) // 2
         im = im.crop((0, y0, sw, y0 + ch))
     return im.resize((w, h), Image.LANCZOS)
+
+
+def png_bytes(im: Image.Image) -> bytes:
+    """8-bit RGB, non-interlaced PNG: the form the XMB (PSP and Adrenaline) shows."""
+    b = io.BytesIO()
+    im.convert("RGB").save(b, "PNG", optimize=True)
+    return b.getvalue()
+
+
+def art_from_dat(dat) -> dict[str, bytes]:
+    """XMB icon + background made from the title screen art of the user's ftl.dat (no subprocesses,
+    Pyodide-safe). Keys as tools/pbp.py replace() takes them; empty if the art is missing."""
+    try:
+        im = Image.open(io.BytesIO(dat.read(TITLE_ART)))
+        im.load()
+    except Exception:  # noqa: BLE001 - not in this ftl.dat / unreadable: no art
+        return {}
+    if im.mode in ("RGBA", "LA", "P"):
+        bg = Image.new("RGBA", im.size, (0, 0, 0, 255))
+        im = Image.alpha_composite(bg, im.convert("RGBA"))
+    return {"ICON0": png_bytes(fit(im, 144, 80)), "PIC1": png_bytes(fit(im, 480, 272))}
 
 
 def find_atracdenc(given: str | None) -> str:
