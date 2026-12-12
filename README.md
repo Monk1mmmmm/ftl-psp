@@ -28,20 +28,21 @@ PSP data pack (`FTLPSP.PAK`), and the game checks at start-up that you have the 
 2. Make `FTLPSP.PAK` from your copy of FTL. Use either converter:
    - **In the browser:** open the [converter page](https://monk1mmmmm.github.io/ftl-psp/), pick your `ftl.dat`
      and the game executable (`FTLGame.exe` on Windows, the `FTL` binary on Linux / macOS), press Convert and download the PAK. Everything runs in the browser tab, and nothing
-     is uploaded. It takes a few minutes ([web/README.md](web/README.md)).
+     is uploaded. It takes a few minutes ([web/README.md](web/README.md)). Also pick the release's `EBOOT.PBP`
+     to download a copy with the XMB icon and background made from your game's title screen.
    - **Offline (Python):** unzip `FTLPSP-vX.Y.Z-converter.zip` from the release and run it:
      - **Windows:** double-click `convert.bat`. It uses the default Steam install. For another location,
        run `convert.bat "D:\Games\FTL\ftl.dat"`.
      - **Linux/macOS:** run `./convert.sh "/path/to/ftl.dat"`.
 
      On first run the converter installs Pillow and numpy into a local `.venv`. It takes about 15–30 s and
-     writes `output/FTLPSP.PAK` (~160 MB) plus a copy of the game executable.
+     writes `output/FTLPSP.PAK` (~160 MB), a copy of the game executable, and `output/EBOOT.PBP`.
      If the converter can't find the executable next to `ftl.dat` (for example on macOS, where it is
      `FTL.app/Contents/MacOS/FTL`), add `--game-exe /path/to/it`.
 3. Copy everything to the memory stick:
 
    ```
-   ms0:/PSP/GAME/FTLPSP/EBOOT.PBP     (from the psp zip)
+   ms0:/PSP/GAME/FTLPSP/EBOOT.PBP     (from the converter: with the XMB icon and background; the psp zip's has none)
    ms0:/PSP/GAME/FTLPSP/FTLPSP.PAK    (from the converter)
    ms0:/PSP/GAME/FTLPSP/FTLGame.exe   (or FTL on Linux / macOS: same install the PAK was made from, same file name)
    ```

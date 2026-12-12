@@ -3,6 +3,12 @@
 
 Usage:
   convert.py --ftl-dat <path/to/ftl.dat> --out out/FTLPSP.PAK [--jobs N] [--preview DIR] [--only GLOB]
+             [--eboot EBOOT.PBP [--xmb-music]]
+
+With an EBOOT.PBP (--eboot, or EBOOT.PBP next to the tools/ folder as in the converter zip), also writes
+EBOOT.PBP next to the PAK with the XMB icon and background (ICON0 / PIC1) made from the title screen art,
+and with --xmb-music the XMB hover music (SND0, needs ffmpeg + atracdenc; not in the browser).
+Sections the EBOOT already has are kept.
 
 Nothing from the game is bundled with this tool; everything comes from the
 user's installed copy at conversion time.
@@ -24,6 +30,8 @@ import img  # noqa: E402
 import menu_art  # noqa: E402
 import owner  # noqa: E402
 import pak  # noqa: E402
+import pbp  # noqa: E402
+import pbp_art  # noqa: E402
 from ftldat import FtlDat  # noqa: E402
 
 BASE_SCALE = 0.375  # 1280x720 -> 480x270
@@ -176,6 +184,40 @@ def _convert_audio(job: tuple[str, int, int]):
         return name, None, 0.0, f"{type(e).__name__}: {e}"
 
 
+def _default_eboot() -> str | None:
+    p = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "EBOOT.PBP")
+    return p if os.path.isfile(p) else None
+
+
+def _write_eboot(dat, src: str, dst: str, music: bool) -> dict:
+    """Copy of the EBOOT with the XMB art filled in where it has none. The release EBOOT carries no
+    art (it is made from game assets), so this is how players get it."""
+    try:
+        with open(src, "rb") as f:
+            data = f.read()
+        have = pbp.read(data)
+        new = {k: v for k, v in pbp_art.art_from_dat(dat).items() if not have[k + ".PNG"]}
+        if music and not have["SND0.AT3"]:
+            import tempfile
+            with tempfile.TemporaryDirectory() as tmp:
+                src_ogg, at3 = os.path.join(tmp, "title.ogg"), os.path.join(tmp, "SND0.AT3")
+                with open(src_ogg, "wb") as f:
+                    f.write(dat.read(pbp_art.TITLE_TRACK))
+                pbp_art.make_snd0(src_ogg, at3, pbp_art.find_atracdenc(None), 0.0, pbp_art.MUSIC_SECONDS)
+                with open(at3, "rb") as f:
+                    new["SND0"] = f.read()
+        out = pbp.replace(data, **new)
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        with open(dst, "wb") as f:
+            f.write(out)
+    except (Exception, SystemExit) as e:  # noqa: BLE001 - the PAK is still good without it
+        print(f"  EBOOT.PBP: not written ({e})")
+        return {"error": f"{type(e).__name__}: {e}"}
+    added = sorted(new)
+    print(f"  EBOOT.PBP: wrote {dst}" + (f" (added {', '.join(added)})" if added else " (art already there)"))
+    return {"added": added, "bytes": len(out)}
+
+
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--ftl-dat", required=True)
@@ -190,6 +232,10 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--audio-rate", type=int, default=22050,
                     help="sample rate for music and sounds (default 22050; 44100 = full quality, "
                          "about twice the PAK size for music)")
+    ap.add_argument("--eboot", help="EBOOT.PBP to copy next to the PAK with the XMB icon and background added "
+                    "(default: EBOOT.PBP next to the tools folder, if there)")
+    ap.add_argument("--xmb-music", action="store_true",
+                    help="also add the XMB hover music to that EBOOT (needs ffmpeg and atracdenc)")
     a = ap.parse_args(argv)
 
     t0 = time.time()
@@ -284,6 +330,12 @@ def main(argv: list[str]) -> int:
         "texture_kb_total": sum(t["bytes"] for t in report["textures"]) // 1024,
         "seconds": round(time.time() - t0, 1),
     }
+    eboot_in = a.eboot or _default_eboot()
+    if eboot_in:
+        report["eboot"] = _write_eboot(dat, eboot_in, os.path.join(os.path.dirname(os.path.abspath(a.out)),
+                                                                   "EBOOT.PBP"), a.xmb_music)
+        if report["eboot"].get("error"):
+            report["errors"].append({"name": "EBOOT.PBP", "error": report["eboot"]["error"]})
     rep_path = os.path.splitext(a.out)[0] + "_report.json"
     with open(rep_path, "w") as f:
         json.dump(report, f, indent=1, sort_keys=True)

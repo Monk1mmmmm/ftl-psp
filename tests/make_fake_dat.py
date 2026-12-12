@@ -120,7 +120,7 @@ def entries() -> list[tuple[str, bytes, bool]]:
     e.append(("data/text-de.xml", b"<text/>", False))  # excluded
     e.append(("img/ship/test_base.png", _noise_image(300, 200, 1), False))
     e.append(("img/ship/test_big.png", _noise_image(1500, 700, 2), True))  # shrunk to fit
-    e.append(("img/main_menus/main_base.png", _noise_image(1280, 720, 3), False))  # full screen
+    e.append(("img/main_menus/main_base2.png", _noise_image(1280, 720, 3), False))  # full screen
     e.append(("img/main_menus/Loading_1.png", _flat_image(200, 40, 6, 4), False))
     e.append(("img/icons/s_test.png", _flat_image(32, 32, 5, 5), False))
     e.append(("img/effects/fx_sheet.png", _noise_image(128, 32, 6), False))

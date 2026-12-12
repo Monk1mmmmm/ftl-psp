@@ -24,6 +24,10 @@
       <input type="file" id="dat"></label>
     <label class="file"><span>Game executable (<code>FTLGame.exe</code>; <code>FTL</code> on Linux / macOS)</span>
       <input type="file" id="exe"></label>
+    <label class="file"><span>Optional: <code>EBOOT.PBP</code> from the
+      <a href="https://github.com/Monk1mmmmm/ftl-psp/releases/latest">latest release</a>, to get a copy with
+      the XMB icon and background made from your game's title screen</span>
+      <input type="file" id="eboot" accept=".PBP,.pbp"></label>
   </section>
 
   <section class="card">
@@ -46,6 +50,7 @@
     <progress id="bar" max="1" value="0" hidden></progress>
     <div id="result" hidden>
       <a id="dl" class="button" download="FTLPSP.PAK">Download FTLPSP.PAK</a>
+      <a id="dleboot" class="button" download="EBOOT.PBP" hidden>Download EBOOT.PBP (with XMB art)</a>
       <a id="dlrep" download="FTLPSP_report.json">conversion report</a>
     </div>
     <details><summary>Log</summary><pre id="log"></pre></details>
@@ -55,7 +60,8 @@
     <h2>4. Copy to the PSP</h2>
     <p>Into <code>ms0:/PSP/GAME/FTLPSP/</code> on the memory stick:</p>
     <ul>
-      <li><code>EBOOT.PBP</code> from the
+      <li><code>EBOOT.PBP</code> from this page if you picked one above (it has the XMB icon and
+      background), otherwise from the
       <a href="https://github.com/Monk1mmmmm/ftl-psp/releases/latest">latest release</a>,</li>
       <li><code>FTLPSP.PAK</code> from this page,</li>
       <li>the same game executable you picked above, <strong>with the same file name</strong>.

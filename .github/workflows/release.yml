@@ -85,6 +85,7 @@ jobs:
           cp .github/release/PSP_README.txt dist/psp/PSP/GAME/FTLPSP/README.txt
           (cd dist/psp && zip -r9 ../FTLPSP-$tag-psp.zip PSP)
           cp -r art/converter dist/ftlpsp-converter
+          cp art/eboot/EBOOT.PBP dist/ftlpsp-converter/  # the converter writes a copy with the XMB art
           chmod +x dist/ftlpsp-converter/convert.sh
           (cd dist && zip -r9 FTLPSP-$tag-converter.zip ftlpsp-converter)
           cp art/eboot/EBOOT.PBP dist/EBOOT.PBP

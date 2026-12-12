@@ -1,7 +1,7 @@
 // Converter worker: runs tools/convert.py under Pyodide on the user's own files.
 // The files are mounted read-only (WORKERFS: read on demand, never copied whole into memory)
-// and never leave the browser. Messages in:  {cmd: "convert", dat: File, exe: File, rate, music}
-// Messages out: {type: "log", text} | {type: "stage", text} | {type: "done", pak: Blob, report, rc}
+// and never leave the browser. Messages in:  {cmd: "convert", dat: File, exe: File, eboot: File|null, rate, music}
+// Messages out: {type: "log", text} | {type: "stage", text} | {type: "done", pak: Blob, eboot: Blob|null, report, rc}
 //               | {type: "error", text}
 import { PYODIDE_URL } from "./config.js";
 
@@ -29,11 +29,15 @@ async function boot() {
   return py;
 }
 
-function mountInputs(dat, exe) {
+// The EBOOT goes into its own folder: its name may equal neither of the others' but needn't be EBOOT.PBP.
+function mountInputs(dat, exe, eboot) {
   if (dat.name === exe.name) throw new Error("ftl.dat and the game executable have the same file name");
-  try { py.FS.unmount("/in"); } catch (_) { /* not mounted */ }
-  py.FS.mkdirTree("/in");
+  for (const d of ["/in", "/eb"]) {
+    try { py.FS.unmount(d); } catch (_) { /* not mounted */ }
+    py.FS.mkdirTree(d);
+  }
   py.FS.mount(py.FS.filesystems.WORKERFS, { files: [dat, exe] }, "/in");
+  if (eboot) py.FS.mount(py.FS.filesystems.WORKERFS, { files: [eboot] }, "/eb");
 }
 
 // Reads a MEMFS file into a Blob in chunks (no single huge copy), then deletes it.
@@ -57,11 +61,12 @@ self.onmessage = async (ev) => {
   if (m.cmd !== "convert") return;
   try {
     await boot();
-    mountInputs(m.dat, m.exe);
+    mountInputs(m.dat, m.exe, m.eboot);
     py.FS.mkdirTree("/out");
     const args = ["--ftl-dat", "/in/" + m.dat.name, "--game-exe", "/in/" + m.exe.name,
       "--out", "/out/FTLPSP.PAK", "--audio-rate", String(m.rate)];
     if (!m.music) args.push("--no-music");
+    if (m.eboot) args.push("--eboot", "/eb/" + m.eboot.name);
     post({ type: "stage", text: "Converting..." });
     py.globals.set("_args", py.toPy(args));
     const rc = py.runPython(`
@@ -71,7 +76,8 @@ try:
 except SystemExit as e:  # argparse / usage errors
     _rc = e.code if isinstance(e.code, int) else 2
 _rc`);
-    let pak = null, report = null;
+    let pak = null, report = null, eboot = null;
+    if (py.FS.analyzePath("/out/EBOOT.PBP").exists) eboot = takeFile("/out/EBOOT.PBP", "application/octet-stream");
     if (py.FS.analyzePath("/out/FTLPSP.PAK").exists) {
       post({ type: "stage", text: "Preparing the download..." });
       pak = takeFile("/out/FTLPSP.PAK", "application/octet-stream");
@@ -81,7 +87,8 @@ _rc`);
     }
     py.runPython("import gc; gc.collect()");
     py.FS.unmount("/in");
-    post({ type: "done", pak, report, rc });
+    if (m.eboot) py.FS.unmount("/eb");
+    post({ type: "done", pak, eboot, report, rc });
   } catch (e) {
     post({ type: "error", text: String(e && e.message || e) });
   }
