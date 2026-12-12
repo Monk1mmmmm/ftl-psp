@@ -28,7 +28,10 @@ import tempfile
 from PIL import Image
 
 TITLE_TRACK = "audio/music/bp_MUS_TitleScreen.ogg"
-TITLE_ART = "img/main_menus/main_base.png"  # the title screen art (1280x720), source of the converter's XMB art
+# The title screen art (1280x720: planet, ships, "FTL" logo top right), source of the converter's XMB art.
+TITLE_ART = "img/main_menus/main_base2.png"
+# ICON0 crop of it in 1280x720 coordinates: the white logo on the starfield (~144:80).
+ICON_BOX = (760, 0, 1280, 289)
 # The XMB loads SND0 into a small buffer. Reported limits (psp-game-preview-crop, MIT): a 25 s /
 # ~414 KB clip did not play, 16 s / ~265 KB did; keep it under ~400 KB. ATRAC3 LP2 is
 # 132 kbit/s = 16.5 KB/s, so 20 s ~ 330 KB.
@@ -61,7 +64,7 @@ def png_bytes(im: Image.Image) -> bytes:
 
 
 def art_from_dat(dat) -> dict[str, bytes]:
-    """XMB icon + background made from the title screen art of the user's ftl.dat (no subprocesses,
+    """XMB icon (the logo) + background (the whole screen) made from the title screen art of the user's ftl.dat (no subprocesses,
     Pyodide-safe). Keys as tools/pbp.py replace() takes them; empty if the art is missing."""
     try:
         im = Image.open(io.BytesIO(dat.read(TITLE_ART)))
@@ -71,7 +74,9 @@ def art_from_dat(dat) -> dict[str, bytes]:
     if im.mode in ("RGBA", "LA", "P"):
         bg = Image.new("RGBA", im.size, (0, 0, 0, 255))
         im = Image.alpha_composite(bg, im.convert("RGBA"))
-    return {"ICON0": png_bytes(fit(im, 144, 80)), "PIC1": png_bytes(fit(im, 480, 272))}
+    sx, sy = im.width / 1280, im.height / 720
+    box = (round(ICON_BOX[0] * sx), round(ICON_BOX[1] * sy), round(ICON_BOX[2] * sx), round(ICON_BOX[3] * sy))
+    return {"ICON0": png_bytes(fit(im.crop(box), 144, 80)), "PIC1": png_bytes(fit(im, 480, 272))}
 
 
 def find_atracdenc(given: str | None) -> str:

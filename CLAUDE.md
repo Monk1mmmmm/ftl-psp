@@ -106,7 +106,7 @@ docs/              outline, mechanics notes, format notes (formats/ftl-dat.md, f
   The XMB title ("FTL: Faster Than Light") is set in CMakeLists.txt.
   Release EBOOTs carry no art (CI has no `local/`). Players get it from the converter: `--eboot EBOOT.PBP`
   (default: `EBOOT.PBP` next to `tools/`, as in the converter zip, which bundles it) writes `EBOOT.PBP` next to
-  the PAK with ICON0 / PIC1 from `img/main_menus/main_base.png`, keeping sections the EBOOT already has;
+  the PAK with ICON0 (logo crop) / PIC1 from `img/main_menus/main_base2.png`, keeping sections the EBOOT already has;
   `--xmb-music` adds SND0 (offline only, ffmpeg + atracdenc). The web converter takes an optional EBOOT.
   `tools/pbp.py info|set` reads / replaces PBP sections.
 
