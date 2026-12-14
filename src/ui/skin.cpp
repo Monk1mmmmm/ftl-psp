@@ -12,6 +12,20 @@ namespace ui {
 
 using namespace col;
 
+std::string clampLines(const gfx::Font& f, const std::string& s, int w, int maxLines) {
+    if (maxLines <= 0) return std::string();
+    if (f.drawWrapped(0, 0, w, s.c_str(), 0, 0, 1 << 20, true) <= maxLines) return s;
+    std::string best = "...";
+    for (size_t sp = s.find(' '); sp != std::string::npos; sp = s.find(' ', sp + 1)) {
+        size_t e = sp;
+        while (e > 0 && (s[e - 1] == ',' || s[e - 1] == ';' || s[e - 1] == ':')) --e;  // "their,..." -> "their..."
+        const std::string t = s.substr(0, e) + "...";
+        if (f.drawWrapped(0, 0, w, t.c_str(), 0, 0, 1 << 20, true) > maxLines) break;
+        best = t;
+    }
+    return best;
+}
+
 bool Skin::art(const char* name, float x, float y, float scale, uint32_t tint) const {
     const gfx::Texture* t = tex(name);
     if (!t) return false;

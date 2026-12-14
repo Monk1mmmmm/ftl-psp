@@ -4,6 +4,8 @@
 #pragma once
 #include <stdint.h>
 
+#include <string>
+
 #include "gfx/button_icons.h"
 #include "gfx/debug_text.h"
 #include "gfx/font.h"
@@ -30,6 +32,10 @@ constexpr uint32_t kDim = rgba(150, 150, 150);
 constexpr uint32_t kRed = rgba(255, 110, 100);
 constexpr uint32_t kGreen = rgba(120, 255, 120);
 }  // namespace col
+
+// s cut at a word so that it wraps to at most maxLines lines of width w in f, with "..." at the
+// end; s itself when it already fits.
+std::string clampLines(const gfx::Font& f, const std::string& s, int w, int maxLines);
 
 struct Skin {
     gfx::TextureCache* tc = nullptr;

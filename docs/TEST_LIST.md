@@ -2,6 +2,18 @@
 
 Newest first. Each item: commit, what to check. Copy `build/psp/EBOOT.PBP` (and `out/FTLPSP.PAK` when noted).
 
+## UI fixes: hint bar width, controls scroll, crew skills text, store card, PAUSED, developer menu — copy EBOOT.PBP (untested on hardware)
+
+- Hover a Crystal crew member (or one renamed to a 14-letter name): the bottom hint fits the screen; it drops
+  "{SELECT} Menu" / "{L}{R} More" instead of running off the right edge.
+- Controls page (pause menu or Options > Button layout): holding DOWN stops when the last line ("POWER" block)
+  is above the footer; UP scrolls back at once.
+- Ship screen, crew tab: "Increases repair speed" / "Increases crew damage" are shown whole.
+- Store, hire crew card: a cut description ends in "...", and there is a gap above the skill rows.
+- Pause menu: the faint PAUSED sits under the info boxes, not on the weapon bar; hidden while an achievement
+  tooltip is open.
+- Developer page: the list starts below the "DEVELOPER" heading.
+
 ## Lockdown art, target icons, Zoltan death blast, Mantis escapes — copy EBOOT.PBP + reconvert the PAK (untested on hardware, made without game data)
 
 - Crystal lockdown (L + Select with a Crystal, or a lockdown bomb): crystal shards from the game's art
