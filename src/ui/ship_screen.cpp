@@ -90,10 +90,12 @@ constexpr int kPitch = 10;  // JustinFont8 lines on the ship screen
 int wrap(const gfx::Font& f, float x, float y, int maxW, const std::string& s, uint32_t c, int maxLines,
          bool measureOnly = false, int pitch = kPitch) {
     if (s.empty() || maxLines <= 0) return 0;
-    int n = f.drawWrapped(0, 0, maxW, s.c_str(), 0, 0, 1 << 20, true);
-    if (n > maxLines) n = maxLines;
-    if (!measureOnly)
-        for (int k = 0; k < n; ++k) f.drawWrapped(x, y + float(k * pitch), maxW, s.c_str(), c, k, 1);
+    const int total = f.drawWrapped(0, 0, maxW, s.c_str(), 0, 0, 1 << 20, true);
+    const int n = total > maxLines ? maxLines : total;
+    if (!measureOnly) {  // text that does not fit pages through (autoPageSkip)
+        const int skip = autoPageSkip(s, total, n);
+        for (int k = 0; k < n && skip + k < total; ++k) f.drawWrapped(x, y + float(k * pitch), maxW, s.c_str(), c, skip + k, 1);
+    }
     return n;
 }
 

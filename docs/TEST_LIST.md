@@ -9,7 +9,9 @@ Newest first. Each item: commit, what to check. Copy `build/psp/EBOOT.PBP` (and 
 - Controls page (pause menu or Options > Button layout): holding DOWN stops when the last line ("POWER" block)
   is above the footer; UP scrolls back at once.
 - Ship screen, crew tab: "Increases repair speed" / "Increases crew damage" are shown whole.
-- Store, hire crew card: a cut description ends in "...", and there is a gap above the skill rows.
+- Text that does not fit its box pages through by itself: the first lines, then the next ones every 3.5 s,
+  looping (store / ship screen / hangar cards and tooltips, the event item card, the game over text). Store,
+  hire crew card: the Rockman description shows its first 2 lines, then the rest; a gap above the skill rows.
 - Pause menu: the faint PAUSED sits under the info boxes, not on the weapon bar; hidden while an achievement
   tooltip is open.
 - Developer page: the list starts below the "DEVELOPER" heading.

@@ -467,8 +467,9 @@ int Hangar::lines(const gfx::Font& f, int x, int y, int w, const std::string& s,
     if (s.empty() || maxLines <= 0) return 0;
     const int n = f.drawWrapped(0, 0, w, s.c_str(), 0, 0, 1 << 20, true);
     const int shown = n < maxLines ? n : maxLines;
-    for (int i = 0; i < shown; ++i)
-        f.drawWrapped(float(x), f.inkCenterY("Ax", float(y + i * lh) + float(lh) / 2), w, s.c_str(), c, i, 1);
+    const int skip = autoPageSkip(s, n, shown);  // text that does not fit pages through
+    for (int i = 0; i < shown && skip + i < n; ++i)
+        f.drawWrapped(float(x), f.inkCenterY("Ax", float(y + i * lh) + float(lh) / 2), w, s.c_str(), c, skip + i, 1);
     return shown;
 }
 

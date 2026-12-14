@@ -671,9 +671,10 @@ void RunUi::drawStore(const game::Run& run, gfx::QuadBatch& qb, const game::Ship
                     bool measure) {
         const int n = f.drawWrapped(0, 0, w, s.c_str(), 0, 0, 1 << 20, true);
         const int shown = n < maxLines ? n : maxLines;
-        if (!measure) {  // cut text ends in "..." (a description stopping mid-sentence reads as a bug)
-            const std::string t = shown < n ? clampLines(f, s, w, shown) : s;
-            for (int k = 0; k < shown; ++k) f.drawWrapped(float(x), float(y + k * pitch), w, t.c_str(), c, k, 1);
+        if (!measure) {  // text that does not fit pages through (autoPageSkip)
+            const int skip = autoPageSkip(s, n, shown);
+            for (int k = 0; k < shown && skip + k < n; ++k)
+                f.drawWrapped(float(x), float(y + k * pitch), w, s.c_str(), c, skip + k, 1);
         }
         return shown;
     };

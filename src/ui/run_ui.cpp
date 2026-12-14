@@ -282,7 +282,7 @@ void RunUi::drawCard(gfx::QuadBatch& qb, const ItemCard& c, int x, int y, int w,
     const int titleH = shown * tf.lineHeight();
     float ty = float(y + pad) + (tx > x + pad ? floorf((float(iconBox) - float(titleH)) / 2) : 0.0f);
     if (ty < float(y + pad)) ty = float(y + pad);
-    tf.drawWrapped(float(tx), ty, tw, c.title.c_str(), rgba(255, 210, 60), 0, 3);
+    tf.drawWrapped(float(tx), ty, tw, c.title.c_str(), rgba(255, 210, 60), autoPageSkip(c.title, tl, shown), shown);
     int cy = y + pad + (tx > x + pad ? iconBox : titleH) + 4;
     const int iw = w - 2 * pad;
     // Stats: consecutive ones share a line while they fit.
@@ -319,7 +319,7 @@ void RunUi::drawCard(gfx::QuadBatch& qb, const ItemCard& c, int x, int y, int w,
     const int full = c.desc.empty() ? 0 : small->drawWrapped(0, 0, iw, c.desc.c_str(), 0, 0, 1 << 20, true);
     if (full > 0 && descLines > 0) {
         const int n = full < descLines ? full : descLines;
-        small->drawWrapped(float(x + pad), float(cy), iw, c.desc.c_str(), rgba(190, 200, 215), 0, n);
+        small->drawWrapped(float(x + pad), float(cy), iw, c.desc.c_str(), rgba(190, 200, 215), autoPageSkip(c.desc, full, n), n);
         cy += n * lh + 4;
     }
     for (const std::string& st : lines) {

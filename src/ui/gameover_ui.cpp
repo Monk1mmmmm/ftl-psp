@@ -73,10 +73,11 @@ void RunUi::drawGameOver(const game::Run& run, gfx::QuadBatch& qb) const {
                 col::kHeadText);
     // Text: the run's end text (game text by cause), wrapped in the brown area.
     const int tx = sx(34), tw = sx(447) - tx;
-    int lines = body->drawWrapped(0, 0, tw, run.eventText().c_str(), 0, 0, 1 << 20, true);
-    if (lines > 5) lines = 5;
+    const int total = body->drawWrapped(0, 0, tw, run.eventText().c_str(), 0, 0, 1 << 20, true);
+    const int lines = total > 5 ? 5 : total;
     int y = sy(78);
-    body->drawWrapped(float(tx), float(y), tw, run.eventText().c_str(), col::rgba(240, 240, 240), 0, 5);
+    body->drawWrapped(float(tx), float(y), tw, run.eventText().c_str(), col::rgba(240, 240, 240),
+                      autoPageSkip(run.eventText(), total, lines), lines);
     y += lines * body->lineHeight();
     char buf[64];
     const std::string fmt = run.uiText("gameover_score", "SCORE: \\1");

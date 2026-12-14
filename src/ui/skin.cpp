@@ -12,18 +12,34 @@ namespace ui {
 
 using namespace col;
 
-std::string clampLines(const gfx::Font& f, const std::string& s, int w, int maxLines) {
-    if (maxLines <= 0) return std::string();
-    if (f.drawWrapped(0, 0, w, s.c_str(), 0, 0, 1 << 20, true) <= maxLines) return s;
-    std::string best = "...";
-    for (size_t sp = s.find(' '); sp != std::string::npos; sp = s.find(' ', sp + 1)) {
-        size_t e = sp;
-        while (e > 0 && (s[e - 1] == ',' || s[e - 1] == ';' || s[e - 1] == ':')) --e;  // "their,..." -> "their..."
-        const std::string t = s.substr(0, e) + "...";
-        if (f.drawWrapped(0, 0, w, t.c_str(), 0, 0, 1 << 20, true) > maxLines) break;
-        best = t;
+int autoPageSkip(const std::string& s, int total, int room) {
+    if (room <= 0 || total <= room) return 0;
+    // When each paged text was first seen: a text gone for a moment (another item selected) starts
+    // again at page 1 when it comes back. A few slots: only a handful of boxes page at once.
+    struct Slot {
+        uint32_t key;
+        uint64_t start, seen;
+    };
+    static Slot slots[16] = {};
+    uint32_t key = 2166136261u;
+    for (unsigned char ch : s) key = (key ^ ch) * 16777619u;
+    key ^= uint32_t(room) * 2654435761u;
+    const uint64_t now = plat::timeUs();
+    Slot* hit = nullptr;
+    Slot* oldest = &slots[0];
+    for (Slot& sl : slots) {
+        if (sl.key == key && sl.seen && now - sl.seen < 250000) hit = &sl;
+        if (sl.seen < oldest->seen) oldest = &sl;
     }
-    return best;
+    if (!hit) {
+        hit = oldest;
+        hit->key = key;
+        hit->start = now;
+    }
+    hit->seen = now;
+    const int pages = (total + room - 1) / room;
+    const int page = int((now - hit->start) / uint64_t(kPageSeconds * 1e6f) % uint64_t(pages));
+    return page * room;
 }
 
 bool Skin::art(const char* name, float x, float y, float scale, uint32_t tint) const {
