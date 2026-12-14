@@ -952,6 +952,7 @@ struct ShipViewer {
         return achDb->forShip(game::Profile::family(fam).base);
     }
     int controlsScroll = 0;
+    int controlsMax = 1 << 20;  // scroll limit: set by drawControls (content height - visible height)
     int wantMode = 0;  // dev: 1 textures, 2 fonts
     // D-pad mode cue: flash all targets of the new mode + toast for a moment after switching.
     int lastDpadMode = 0;
@@ -2563,6 +2564,7 @@ struct ShipViewer {
         if (controlsOpen) {
             if (in.held & BTN_DOWN) controlsScroll += 2;
             if (in.held & BTN_UP) controlsScroll -= 2;
+            if (controlsScroll > controlsMax) controlsScroll = controlsMax;
             if (controlsScroll < 0) controlsScroll = 0;
             if (in.pressed & (BTN_CIRCLE | BTN_SELECT)) controlsOpen = false;
             return;
@@ -2842,6 +2844,36 @@ struct ShipViewer {
         snprintf(out, n, "%s", tail + 2);
     }
 
+    // Hint lines wider than the screen (a long crew name, a Crystal's lockdown) lose their last
+    // "  "-separated parts ("{SELECT} Menu", then "{L}{R} More") until they fit. nl: line break or null.
+    void fitHint(char* hint, char*& nl) const {
+        const int maxW = plat::kScreenW - 8;
+        auto fit = [&](char* line, char* end) {  // [line, end) without the '\n'
+            const char saved = *end;
+            *end = 0;
+            while (icons->measureRich(*small, line) > maxW) {
+                char* cut = nullptr;
+                for (char* q = strstr(line, "  "); q; q = strstr(q + 2, "  ")) cut = q;
+                if (!cut) break;
+                *cut = 0;
+            }
+            const size_t len = strlen(line);
+            *end = saved;
+            return len;
+        };
+        if (!nl) {
+            fit(hint, hint + strlen(hint));
+            return;
+        }
+        const size_t l1 = fit(hint, nl);
+        char* second = nl + 1;
+        const size_t l2 = fit(second, second + strlen(second));
+        memmove(hint + l1 + 1, second, l2);  // close the gaps left by trimmed parts
+        hint[l1] = '\n';
+        hint[l1 + 1 + l2] = 0;
+        nl = hint + l1;
+    }
+
     void drawMenu() {
         const uint32_t white = rgba(240, 240, 240), dim = rgba(150, 155, 170), hi = rgba(255, 200, 60);
         batch.rect(0, 0, plat::kScreenW, plat::kScreenH, rgba(0, 0, 0, controlsOpen ? 235 : 205));
@@ -2878,7 +2910,7 @@ struct ShipViewer {
             if (first < 0) first = 0;
             if (first > n - rows) first = n - rows;
         }
-        int y = 30;
+        int y = 56;  // below the page title (y 30)
         for (int i = first; i < n && i < first + rows; ++i) {
             lf->draw(float(x0), float(y), items[i].label, i == sel ? hi : items[i].dim ? dim : white);
             if (items[i].kind == Item::Sub)
@@ -3000,8 +3032,9 @@ struct ShipViewer {
             sk.tooltip(rx, ay + ah + 4, 214, d.name.c_str(), t.c_str());
         }
         // PAUSED, faint, like the original's background text.
+        // Under the info boxes (clear of the weapon bar), hidden while the achievement tooltip is up.
         const char* pz = "PAUSED";
-        sk.head->draw(float(240 - sk.head->measure(pz) / 2 + 60), 236, pz, rgba(110, 116, 116));
+        if (pauseFocus == 0) sk.head->draw(float(rx + (214 - sk.head->measure(pz)) / 2), 196, pz, rgba(110, 116, 116));
         icons->drawRich(*small, 8, 256,
                         pauseFocus ? "{LEFTRIGHT} Achievements  {O} Back  {START} Close"
                                    : "{UPDOWN} Choose  {X} Select  {RIGHT} Ship achievements  {START} Close",
@@ -3106,6 +3139,9 @@ struct ShipViewer {
                 y += small->lineHeight() - 3;
             }
         }
+        // Stop when the last line is just above the footer bar (y 256).
+        const int contentH = int(y) + controlsScroll - 8;
+        controlsMax = contentH + 8 + 4 > 256 ? contentH + 8 + 4 - 256 : 0;
         batch.rect(0, 256, plat::kScreenW, 16, rgba(0, 0, 0, 220));
         batch.flush();
         icons->drawRich(*small, 160, 256, "{UPDOWN} Scroll   {O} Back", dim);
@@ -4521,6 +4557,7 @@ struct ShipViewer {
             char hint[256];
             hintText(hint, sizeof hint);
             char* nl = strchr(hint, '\n');
+            fitHint(hint, nl);
             const int lines = nl ? 2 : 1;
             batch.rect(0, plat::kScreenH - 16 * lines, plat::kScreenW, 16 * lines, rgba(0, 0, 0, 200));
             batch.flush();

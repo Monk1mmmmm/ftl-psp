@@ -671,8 +671,11 @@ void RunUi::drawStore(const game::Run& run, gfx::QuadBatch& qb, const game::Ship
                     bool measure) {
         const int n = f.drawWrapped(0, 0, w, s.c_str(), 0, 0, 1 << 20, true);
         const int shown = n < maxLines ? n : maxLines;
-        if (!measure)
-            for (int k = 0; k < shown; ++k) f.drawWrapped(float(x), float(y + k * pitch), w, s.c_str(), c, k, 1);
+        if (!measure) {  // text that does not fit pages through (autoPageSkip)
+            const int skip = autoPageSkip(s, n, shown);
+            for (int k = 0; k < shown && skip + k < n; ++k)
+                f.drawWrapped(float(x), float(y + k * pitch), w, s.c_str(), c, skip + k, 1);
+        }
         return shown;
     };
     const int pS = 10, pB = 12;
@@ -685,7 +688,7 @@ void RunUi::drawStore(const game::Run& run, gfx::QuadBatch& qb, const game::Ship
         qb.flush();
         y += 4;
         const int skillH = card.skills.empty() ? 0 : 3 * 14 + 2;
-        const int bottom = kInfoY + kInfoH - pad - skillH;
+        const int bottom = kInfoY + kInfoH - pad - skillH - (skillH ? 3 : 0);  // a gap above the skill rows
         // Stats: short ones share a line; they get room first, the description takes the rest.
         std::vector<std::string> lines;
         for (const std::string& st2 : card.stats) {

@@ -90,10 +90,12 @@ constexpr int kPitch = 10;  // JustinFont8 lines on the ship screen
 int wrap(const gfx::Font& f, float x, float y, int maxW, const std::string& s, uint32_t c, int maxLines,
          bool measureOnly = false, int pitch = kPitch) {
     if (s.empty() || maxLines <= 0) return 0;
-    int n = f.drawWrapped(0, 0, maxW, s.c_str(), 0, 0, 1 << 20, true);
-    if (n > maxLines) n = maxLines;
-    if (!measureOnly)
-        for (int k = 0; k < n; ++k) f.drawWrapped(x, y + float(k * pitch), maxW, s.c_str(), c, k, 1);
+    const int total = f.drawWrapped(0, 0, maxW, s.c_str(), 0, 0, 1 << 20, true);
+    const int n = total > maxLines ? maxLines : total;
+    if (!measureOnly) {  // text that does not fit pages through (autoPageSkip)
+        const int skip = autoPageSkip(s, total, n);
+        for (int k = 0; k < n && skip + k < total; ++k) f.drawWrapped(x, y + float(k * pitch), maxW, s.c_str(), c, skip + k, 1);
+    }
     return n;
 }
 
@@ -800,7 +802,8 @@ void RunUi::drawShipCrew(const game::Run& run, const game::Ship& ship, const Shi
                 t = lv ? replaceArg(T("combat_skilled", "\\1% more crew damage"), "\\1", fmtInt(10 * lv)) : T("combat_0", "Increases crew damage");
                 break;
         }
-        const int tx = kRX + 23, tw = kRW - 23 - 6;
+        // Text right after the 13 px icon, to 3 px from the rim: "Increases repair speed" (143 px) fits.
+        const int tx = kRX + 21, tw = kRW - 21 - 3;
         small->draw(float(tx), float(ry - 2), fit(*small, t, tw).c_str(), lv >= 2 ? rgba(255, 220, 60) : lv ? rgba(150, 240, 130) : kText);
         // XP bar: green toward level 1, then yellow toward mastery.
         const int step = game::skillStep(cr.race, k) > 0 ? game::skillStep(cr.race, k) : 1;

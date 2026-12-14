@@ -4,6 +4,8 @@
 #pragma once
 #include <stdint.h>
 
+#include <string>
+
 #include "gfx/button_icons.h"
 #include "gfx/debug_text.h"
 #include "gfx/font.h"
@@ -30,6 +32,12 @@ constexpr uint32_t kDim = rgba(150, 150, 150);
 constexpr uint32_t kRed = rgba(255, 110, 100);
 constexpr uint32_t kGreen = rgba(120, 255, 120);
 }  // namespace col
+
+// Text that wraps to `total` lines but has room for only `room`: shown a page of `room` lines at a
+// time, the next page every kPageSeconds, looping. Returns the lines to skip now (0 when it fits).
+// The first page shows whenever this text appears (again).
+constexpr float kPageSeconds = 3.5f;
+int autoPageSkip(const std::string& s, int total, int room);
 
 struct Skin {
     gfx::TextureCache* tc = nullptr;

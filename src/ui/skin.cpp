@@ -12,6 +12,36 @@ namespace ui {
 
 using namespace col;
 
+int autoPageSkip(const std::string& s, int total, int room) {
+    if (room <= 0 || total <= room) return 0;
+    // When each paged text was first seen: a text gone for a moment (another item selected) starts
+    // again at page 1 when it comes back. A few slots: only a handful of boxes page at once.
+    struct Slot {
+        uint32_t key;
+        uint64_t start, seen;
+    };
+    static Slot slots[16] = {};
+    uint32_t key = 2166136261u;
+    for (unsigned char ch : s) key = (key ^ ch) * 16777619u;
+    key ^= uint32_t(room) * 2654435761u;
+    const uint64_t now = plat::timeUs();
+    Slot* hit = nullptr;
+    Slot* oldest = &slots[0];
+    for (Slot& sl : slots) {
+        if (sl.key == key && sl.seen && now - sl.seen < 250000) hit = &sl;
+        if (sl.seen < oldest->seen) oldest = &sl;
+    }
+    if (!hit) {
+        hit = oldest;
+        hit->key = key;
+        hit->start = now;
+    }
+    hit->seen = now;
+    const int pages = (total + room - 1) / room;
+    const int page = int((now - hit->start) / uint64_t(kPageSeconds * 1e6f) % uint64_t(pages));
+    return page * room;
+}
+
 bool Skin::art(const char* name, float x, float y, float scale, uint32_t tint) const {
     const gfx::Texture* t = tex(name);
     if (!t) return false;
