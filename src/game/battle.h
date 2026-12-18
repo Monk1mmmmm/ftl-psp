@@ -193,6 +193,7 @@ private:
                    const BeamLine* line = nullptr);
     void resolve(Projectile& p);
     void setApproach(Projectile& p);         // entry direction + shield crossing (no rng_ use)
+    void bombRim(Projectile& p) const;      // bombs: where a Zoltan shield catches them
     bool shieldStops(const Projectile& p) const;
     std::vector<Projectile> fake_;
     uint32_t fakeSeq_ = 0;                   // cosmetic RNG for fake flak (never rng_)

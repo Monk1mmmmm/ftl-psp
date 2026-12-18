@@ -184,6 +184,7 @@ struct WeaponState {
     bool targetOwn = false, volleyOwn = false;  // support bombs: target room is on the firing ship
     bool autoOff = false;   // depowered by damage / ion (not by the player): re-powered when it can
     int sys = -1;           // artillery gun: index of its system in Ship::systems(), -1 = normal weapon
+    uint32_t shotsFired = 0;  // render only (not saved): shots launched, so the art plays its fire frames per shot
     float cooldown() const {
         if (!bp) return 1;
         float c = bp->cooldown - bp->boostAmount * float(boost);

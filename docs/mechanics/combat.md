@@ -28,7 +28,7 @@ Sources: weapon/drone/ship XML (stats), public FTL wiki / modding docs (rules), 
 | Chain (`<boost>` cooldown): cooldown −`amount` per volley, up to `count` volleys; reset when depowered | XML |
 | Chain (`<boost>` damage): each consecutive volley adds `amount` × boost (up to `count`) to ion for ion weapons (Chain Ion), else to damage; applies to shield ionization and the Zoltan shield too | XML + wiki |
 | Charge (`chargeLevels` > 1): stores up to N volleys. Aimed with ≥ 1 stored: fires the stored volleys now. Aimed while empty: waits for a full charge | XML; partial charge can be fired early: wiki "Laser (Weapons)". Aimed-while-empty wait UNVERIFIED |
-| Bombs: teleport (0.8 s), no evasion roll, ignore normal shields, blocked by Zoltan shield | wiki |
+| Bombs: teleport (0.8 s), no evasion roll, ignore normal shields, blocked by Zoltan shield (shown caught on the bubble where the line from its centre through the room meets it, flash there; drawing UNVERIFIED) | wiki (GOG forum "Do all bombs bypass shields", vigaroe "FTL Weapon Analysis: Bombs") |
 | Lockdown (`<lockdown>`, `BOMB_LOCK`): a hit seals the room for 12 s (wiki "Bomb (Weapons)", ftl.fandom.com (web.archive.org copy); same as the Crystal power) (docs/mechanics/crew.md); can also be aimed at the own ship (docs/controls.md); a hacking drone attached to a system seals its room too | XML + game tooltip, time from wiki |
 | Heal / repair bombs (bomb with `damage` ≤ 0, `ion` ≤ 0 and negative `persDamage` or `sysDamage`): aimed at a room on the own ship (green marker), land after 0.8 s, no flight | XML + wiki |
 
@@ -45,7 +45,7 @@ ones). Weapons the player turned off stay off. UNVERIFIED.
 | Crewless (AUTO) ships count all stations as manned |
 | Zoltan shield (`ENERGY_SHIELD` aug) | 5 points (flagship stage 3: 12), absorbs weapon and hazard damage; fully recharged by a jump (augment gained since the last jump: full from the next fight); enemy ships are rebuilt full when met again (wiki "Zoltan Shield", ftl.fandom.com (web.archive.org copy)) |
 | Zoltan shield vs boarding | blocks teleporting, mind control and hacking; boarding and hacking drones are destroyed on contact, shield unharmed. `ZOLTAN_BYPASS`: crew / bomb teleport and mind control go through. Event boarding parties start aboard (wiki "Zoltan Shield"). Teleport recall is not blocked (UNVERIFIED) |
-| Zoltan shield hit (`superShieldHit`; wiki "Zoltan Shield") | damage + chain boost; ion weapons (ion, no damage) 2 × (ion + boost); bombs that work out to 0 (Fire, Lockdown, Healing Burst, Repair Burst) take nothing and do nothing; any other hit at least 1 (healing non-bombs 0) |
+| Zoltan shield hit (`superShieldHit`; wiki "Zoltan Shield") | damage + chain boost; ion weapons (ion, no damage) 2 × (ion + boost); bombs with no hull damage take their system damage (Small Bomb 2, Breach Bomb I 1 / II 3: amount UNVERIFIED, the wiki only lists Fire, Lockdown, Healing Burst and Repair Burst as having no effect), those four take nothing; any other hit at least 1 (healing non-bombs 0) |
 | Zoltan shield vs beams (wiki "Zoltan Shield", "Drone Control") | 2 × damage once per swipe, whatever the rooms; Anti-Bio / Fire / Artillery 2. Drone beams not doubled: Beam I and Fire Drone 1, Beam II 2 (by blueprint name `DRONE_BEAM2`, its damage is 1). If the shield breaks, that room is spared and the swipe goes on against regular shields / hull. Both beam ticks at first room contact: UNVERIFIED |
 | Zoltan shield vs ion resist (wiki "Zoltan Shield") | Reverse Ion Field: 50 % per copy (2 = always) that an ion hit / pulse does nothing to the super shield. Game bug reproduced: a resisted ion shot (not bomb) with no regular layer up goes through and hits the room |
 | Shield Overcharger (`SHIELD`) | +1 Zoltan point after 8 / 10 / 13 / 16 / 20 s at 0..4 points, up to 5; timer resets when unpowered; points beyond the augment are lost on a jump (wiki "Drone Control", "Zoltan Shield"). Blueprint `cooldown` unused |
@@ -62,7 +62,7 @@ shots of a volley can come from other directions.
 | Out leg | `outTime` along the mount's barrel (rotated mount: right, else up) to the edge of the shooter's view |
 | In leg | from `inAngle` (uniform 0..2π, counter hash, not the sim RNG) at `inDist` = 2·max(a,b)+120 grid px, straight to the aim point in `inTime` (UNVERIFIED angle range / speed) |
 | Shield ellipse | ELLIPSE semi-axes (a,b); centre = room-bounds centre + ELLIPSE (x, y) + (0, VERTICAL) (UNVERIFIED fit: enemy layouts have ELLIPSE y ≈ −VERTICAL) |
-| Shield check | at the ellipse crossing (`shieldF` of `inTime`): blocked there if shields would stop it (evasion rolled first, as before); otherwise resolved at the aim point. Aim points outside the bubble: checked at arrival |
+| Shield check | at the ellipse crossing (`shieldF` of `inTime`): blocked there if shields would stop it (evasion rolled first, as before); otherwise resolved at the aim point. Aim points outside the bubble: checked at arrival. A shot that crossed while the bubble was down is stopped where it is as soon as a layer (or a Zoltan shield) comes up before it lands (UNVERIFIED: the original may only test at the crossing) |
 | Sprites | rotated to the flight direction (free-angle sprites); missed shots fly on along the same line |
 | Not changed | drone shots (from the drone), beams (sweep), bombs (teleport) |
 

@@ -113,8 +113,9 @@ private:
         data::WeaponAnim anim;
         data::Mount mount;
         int idx = 0;  // weapon index (= mount index); artillery gun k: -1 - k
-        bool wasCharged = false;  // render: charged at the last tick
-        float fireT = -1.0f;      // render: s since the last shot (fire frames), -1 = idle
+        bool seen = false;        // render: shotsSeen holds the weapon's counter
+        uint32_t shotsSeen = 0;   // render: WeaponState::shotsFired at the last tick
+        float fireT = -1.0f;      // render: s since the last shot (fire frames from fireFrame), -1 = idle
     };
     static const WeaponState* weaponState(const WeaponGfx& g, const Ship& ship);
     void addWeaponGfx(const data::WeaponBlueprint* wb, int mount, int idx);
