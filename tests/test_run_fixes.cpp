@@ -46,6 +46,20 @@ int quests(const game::Run& run) {
     return n;
 }
 
+// Breadth-first first step from the current beacon towards a quest beacon.
+int towardQuest(const game::Run& run) {
+    const auto& bs = run.beacons();
+    std::vector<int> first(bs.size(), -1), queue{run.current()};
+    for (size_t i = 0; i < queue.size(); ++i)
+        for (int l : bs[size_t(queue[i])].links) {
+            if (l == run.current() || first[size_t(l)] >= 0) continue;
+            first[size_t(l)] = queue[i] == run.current() ? l : first[size_t(queue[i])];
+            if (bs[size_t(l)].quest) return first[size_t(l)];
+            queue.push_back(l);
+        }
+    return -1;
+}
+
 // Breadth-first first step from the current beacon towards the exit.
 int towardExit(const game::Run& run) {
     const auto& bs = run.beacons();
@@ -1030,4 +1044,17 @@ void testRunFixes() {
         FCHECK(!run3.overtaken(i) && !b.visited && !b.exit && !b.store && !b.nebula && i != run3.current());
         FCHECK(b.x > run3.beacons()[size_t(run3.current())].x);
     }
+    // Arriving at the quest beacon plays its event and takes the QUEST tag off the map (FTL).
+    run3.fuel = 100;
+    while (run3.phase() == game::Run::Phase::Event) run3.choose(0);  // the sector's start event
+    for (int step = 0; step < 60 && quests(run3) > 0; ++step) {
+        const int next = towardQuest(run3);
+        FCHECK(next >= 0);
+        if (next < 0) break;
+        FCHECK(run3.jump(next));
+        while (run3.phase() == game::Run::Phase::Event) run3.choose(0);
+        if (run3.phase() == game::Run::Phase::Store) run3.leaveStore();
+    }
+    FCHECK(quests(run3) == 0);
+    FCHECK(run3.beacons()[size_t(run3.current())].visited);
 }
