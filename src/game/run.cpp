@@ -293,7 +293,7 @@ bool Run::restore(const std::string& blob, const data::Blueprints& bps, const da
             b.store = r.i(5) != 0;
             b.nebula = r.i(6) != 0;
             b.distress = r.i(7) != 0;
-            b.quest = r.i(8) != 0;
+            b.quest = r.i(8) != 0 && !b.visited;  // saves from before quest tags cleared on arrival
             b.env = r.s(9);
             b.envTarget = r.s(10);
             if (r.count() > 13) {
@@ -961,6 +961,7 @@ void Run::arrive() {
     enemyStatus_.clear();
     Beacon& b = beacons_[size_t(cur_)];
     b.distress = false;  // answered by visiting it: the marker goes away
+    b.quest = false;     // the same for a quest: arriving plays its event, and the QUEST tag is gone (FTL)
     if (finalSector() && cur_ == flagship_ && bossPhase_ <= 3) {
         b.visited = true;
         startBoss();
