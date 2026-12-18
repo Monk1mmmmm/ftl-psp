@@ -46,10 +46,9 @@ bool interceptable(const Projectile& p, const std::string& target) {
 
 // Points a hit takes off a Zoltan super shield (wiki "Zoltan Shield"): its damage; ion weapons
 // deal double. Beams deal double once per swipe (2 even without hull damage: anti-bio, fire,
-// artillery). Drone beams are not doubled: 1, Beam Drone II 2. Bombs with no hull damage take
-// their system damage (Small Bomb 2, Breach Bomb I 1 / II 3, UNVERIFIED amount: the wiki only says
-// that the Fire, Lockdown, Heal and Repair bombs have no effect on it); those take nothing.
-// Other weapons at least 1. Chain boost adds before doubling.
+// artillery). Drone beams are not doubled: 1, Beam Drone II 2. Bombs with no hull damage (Small,
+// Breach, Fire, Lockdown, heal / repair) are stopped but take nothing, like boarding drones (user
+// decision); the Ion Bomb counts as ion. Other weapons at least 1. Chain boost adds before doubling.
 int Battle::superShieldHit(const data::WeaponBlueprint& w, int boost, bool drone) {
     if (w.kind == data::WeaponType::Beam) {
         const int d = w.damage + boost > 0 ? w.damage + boost : 1;
@@ -58,7 +57,7 @@ int Battle::superShieldHit(const data::WeaponBlueprint& w, int boost, bool drone
     }
     const int d = ionOnly(w) ? 2 * (w.ion + boost) : w.damage + boost;
     if (d > 0) return d;
-    if (w.kind == data::WeaponType::Bomb) return w.sysDamage > 0 ? w.sysDamage : 0;
+    if (w.kind == data::WeaponType::Bomb) return 0;
     return w.persDamage < 0 || w.sysDamage < 0 ? 0 : 1;
 }
 
@@ -210,6 +209,10 @@ void Battle::spawnShot(int s, const data::WeaponBlueprint* bp, int room, int roo
     }
     if (bp->kind == data::WeaponType::Beam) {
         p.kind = ProjKind::Beam;
+        // Beams have no flight: the beam appears and starts its sweep the tick the gun fires, with its
+        // launch sound and fire frames (FTL beams are instant; a 1.1 s flight left the sound early).
+        p.outTime = 0;
+        p.inTime = 0;
         if (line && line->set) {  // aimed segment: exactly where the player drew it
             p.tx = line->x0;
             p.ty = line->y0;
