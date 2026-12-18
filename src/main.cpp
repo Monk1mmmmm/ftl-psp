@@ -3919,6 +3919,14 @@ struct ShipViewer {
                 y = tv.sy(target.gridToWorldY(p.ty + uy * d));
                 vx = -ux;
                 vy = -uy;
+                // A bomb meeting a Zoltan shield is caught on the bubble, not inside the room (Battle::bombRim).
+                const game::Ship& tsim = fromPlayer ? enemy : sim;
+                const game::Ship& ssim = fromPlayer ? sim : enemy;
+                if (p.bp && p.bp->kind == data::WeaponType::Bomb && tsim.superShield() > 0 &&
+                    !ssim.hasAugment("ZOLTAN_BYPASS")) {
+                    x = tv.sx(target.gridToWorldX(p.hx));
+                    y = tv.sy(target.gridToWorldY(p.hy));
+                }
                 if (p.inDist > 0 && !dstRc.has(x, y)) continue;
             }
             const float flyAngle = atan2f(vy, vx);

@@ -647,10 +647,15 @@ plat::Sprite ShipView::weaponSprite(const View& v, const WeaponGfx& w, uint32_t 
 }
 
 // Charge look (weaponAnim frames 0..chargedFrame, docs/mechanics/ship-rendering.md): frame 0 idle,
-// the charge walks the frames up to chargedFrame (ready). After a shot the frames chargedFrame+1..end
-// play once (kFireFrameS each, UNVERIFIED pacing), so a gun that fires as soon as it is charged
-// (artillery, autofire) still shows its ready / firing look.
+// the charge walks the frames up to chargedFrame (ready). Each shot (every shot of a burst, in step
+// with its launch sound and projectile) plays the frames fireFrame..end once (kFireFrameS each,
+// UNVERIFIED pacing): fireFrame is the launch frame in the data, so the muzzle flash shows when the
+// sound plays. 4 frames = 0.24 s, inside the 0.25 s between shots of a volley.
 static constexpr float kFireFrameS = 0.06f;
+
+static int fireStart(const data::WeaponAnim& a) {
+    return a.fireFrame > a.chargedFrame && a.fireFrame < a.length ? a.fireFrame : a.chargedFrame + 1;
+}
 
 const WeaponState* ShipView::weaponState(const WeaponGfx& w, const Ship& ship) {
     const std::vector<WeaponState>& list = w.idx >= 0 ? ship.weapons() : ship.artillery();
@@ -661,14 +666,15 @@ const WeaponState* ShipView::weaponState(const WeaponGfx& w, const Ship& ship) {
 void ShipView::tickWeapons(float dt, const Ship& ship) {
     for (WeaponGfx& w : weapons_) {
         const WeaponState* ws = weaponState(w, ship);
-        const bool charged = ws && ws->charged();
         if (w.fireT >= 0.0f) {
             w.fireT += dt;
-            if (w.fireT >= kFireFrameS * float(w.anim.length - w.anim.chargedFrame)) w.fireT = -1.0f;
+            if (w.fireT >= kFireFrameS * float(w.anim.length - fireStart(w.anim))) w.fireT = -1.0f;
         }
-        // Charged last tick, not now, still powered: it fired (a depowered gun just loses its charge).
-        if (w.wasCharged && !charged && ws && ws->powered && w.anim.length > w.anim.chargedFrame + 1) w.fireT = 0.0f;
-        w.wasCharged = charged;
+        if (!ws) continue;
+        // A shot left this gun since the last tick (the sim's Fired event, which plays the launch sound).
+        if (w.seen && ws->shotsFired != w.shotsSeen && w.anim.length > fireStart(w.anim)) w.fireT = 0.0f;
+        w.shotsSeen = ws->shotsFired;
+        w.seen = true;
     }
 }
 
@@ -676,7 +682,7 @@ int ShipView::weaponFrame(const WeaponGfx& w, const Ship& ship) {
     const WeaponState* ws = weaponState(w, ship);
     if (!ws || w.anim.chargedFrame <= 0) return 0;
     if (w.fireT >= 0.0f) {
-        const int f = w.anim.chargedFrame + 1 + int(w.fireT / kFireFrameS);
+        const int f = fireStart(w.anim) + int(w.fireT / kFireFrameS);
         if (f < w.anim.length) return f;
     }
     if (ws->charged()) return w.anim.chargedFrame;

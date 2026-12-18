@@ -1222,6 +1222,91 @@ void testCombat() {
         data::WeaponBlueprint bomb = weapon(data::WeaponType::Bomb, 0);
         bomb.persDamage = -10;  // Healing / Repair Burst
         CCHECK(B::superShieldHit(bomb, 0, false) == 0);
+        bomb.persDamage = 2;  // Small Bomb: no hull damage, 2 system damage
+        bomb.sysDamage = 2;
+        CCHECK(B::superShieldHit(bomb, 0, false) == 0);  // stopped, shield unharmed (as boarding drones)
+    }
+    {  // beams have no flight: the beam is out (sweeping) on the tick it fires, with its launch sound
+        static data::WeaponBlueprint beam = weapon(data::WeaponType::Beam, 1, 3);
+        Fight f;
+        f.init(0);
+        f.addWeapon(f.a, &beam);
+        f.a.setWeaponTarget(0, 0, 1);
+        bool fired = false;
+        for (int i = 0; i < 60 * 5 && !fired; ++i) {
+            f.run(1.0f / 60);
+            for (const game::Battle::Event& e : f.battle.events()) fired = fired || e.kind == game::Battle::Event::Fired;
+            f.battle.events().clear();
+        }
+        CCHECK(fired && f.battle.projectiles().size() == 1 && f.battle.projectiles()[0].resolved);
+    }
+    {  // Small Bomb vs Zoltan shield: caught on the bubble, no room damage, shield unharmed
+        static data::WeaponBlueprint bomb = weapon(data::WeaponType::Bomb, 0, 3);
+        bomb.sysDamage = 2;
+        bomb.persDamage = 2;
+        bomb.missiles = 1;
+        Fight f;
+        f.ellW = 200;
+        f.ellH = 100;
+        f.init(2);
+        f.run(5);
+        f.b.setSuperShield(5, 5);
+        f.a.addMissiles(10);
+        f.addWeapon(f.a, &bomb);
+        f.a.setWeaponTarget(0, 1);
+        int hull = 0, caught = 0;
+        bool onRim = true;
+        for (int i = 0; i < 60 * 5; ++i) {
+            f.run(1.0f / 60);
+            for (const game::Battle::Event& e : f.battle.events()) {
+                hull += e.kind == game::Battle::Event::HullHit;
+                if (e.kind == game::Battle::Event::ShieldHit) {
+                    ++caught;
+                    const float u = (e.gx - 140.0f) / 200.0f, v = (e.gy - 35.0f) / 100.0f;
+                    onRim = onRim && fabsf(u * u + v * v - 1.0f) < 0.01f;
+                }
+            }
+            f.battle.events().clear();
+        }
+        int dmg = 0;
+        for (const game::SystemState& s : f.b.systems()) dmg += s.damage;
+        CCHECK(caught == 1 && hull == 0 && dmg == 0 && onRim && f.b.superShield() == 5);
+    }
+    {  // a shield layer that comes up while a shot is already inside the bubble stops it there
+        static data::WeaponBlueprint laser = weapon(data::WeaponType::Laser, 1, 4);
+        int blockedLate = 0;
+        for (int k = 0; k <= 30; ++k) {
+            const float off = 1.6f + 0.05f * float(k);  // layer back 2 s after the pop
+            Fight f;
+            f.ellW = 200;
+            f.ellH = 100;
+            f.init(2);
+            f.addWeapon(f.a, &laser);
+            f.a.setWeaponTarget(0, 1);
+            f.a.setAutofire(true);
+            float t = 0, fired = -1;
+            bool popped = false, done = false;
+            for (int i = 0; i < 60 * 7 && !done; ++i) {
+                if (!popped && t >= off) popped = f.b.popShield() || true;
+                f.run(1.0f / 60);
+                t += 1.0f / 60;
+                for (const game::Battle::Event& e : f.battle.events()) {
+                    if (e.kind == game::Battle::Event::Fired && fired < 0) fired = t;
+                    if (fired < 0 || done) continue;
+                    if (e.kind == game::Battle::Event::HullHit) {
+                        CCHECK(f.b.shieldLayers() == 0);  // never through an up layer
+                        done = true;
+                    } else if (e.kind == game::Battle::Event::ShieldHit) {
+                        const float u = (e.gx - 140.0f) / 200.0f, v = (e.gy - 35.0f) / 100.0f;
+                        blockedLate += u * u + v * v < 0.98f;  // stopped inside the bubble
+                        done = true;
+                    }
+                }
+                f.battle.events().clear();
+            }
+            CCHECK(done);
+        }
+        CCHECK(blockedLate > 0);
     }
     {  // beam: damage once per swipe; once the shield breaks the swipe goes on (that room is spared)
         static data::WeaponBlueprint beam = weapon(data::WeaponType::Beam, 1, 3);
