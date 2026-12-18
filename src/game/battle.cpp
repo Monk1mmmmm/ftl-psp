@@ -46,8 +46,9 @@ bool interceptable(const Projectile& p, const std::string& target) {
 
 // Points a hit takes off a Zoltan super shield (wiki "Zoltan Shield"): its damage; ion weapons
 // deal double. Beams deal double once per swipe (2 even without hull damage: anti-bio, fire,
-// artillery). Drone beams are not doubled: 1, Beam Drone II 2. Bombs that do no damage (fire,
-// lockdown, heal / repair) take nothing; others at least 1. Chain boost adds before doubling.
+// artillery). Drone beams are not doubled: 1, Beam Drone II 2. Bombs with no hull damage (Small,
+// Breach, Fire, Lockdown, heal / repair) are stopped but take nothing, like boarding drones (user
+// decision); the Ion Bomb counts as ion. Other weapons at least 1. Chain boost adds before doubling.
 int Battle::superShieldHit(const data::WeaponBlueprint& w, int boost, bool drone) {
     if (w.kind == data::WeaponType::Beam) {
         const int d = w.damage + boost > 0 ? w.damage + boost : 1;
@@ -208,6 +209,10 @@ void Battle::spawnShot(int s, const data::WeaponBlueprint* bp, int room, int roo
     }
     if (bp->kind == data::WeaponType::Beam) {
         p.kind = ProjKind::Beam;
+        // Beams have no flight: the beam appears and starts its sweep the tick the gun fires, with its
+        // launch sound and fire frames (FTL beams are instant; a 1.1 s flight left the sound early).
+        p.outTime = 0;
+        p.inTime = 0;
         if (line && line->set) {  // aimed segment: exactly where the player drew it
             p.tx = line->x0;
             p.ty = line->y0;
@@ -275,6 +280,7 @@ void Battle::spawnShot(int s, const data::WeaponBlueprint* bp, int room, int roo
         return;
     }
     if (bp->kind != data::WeaponType::Bomb) setApproach(p);
+    else bombRim(p);
     proj_.push_back(p);
 }
 
@@ -311,10 +317,33 @@ void Battle::setApproach(Projectile& p) {
     p.hy = p.ty + uy * s;
 }
 
+// Bombs teleport straight into the room, but a Zoltan shield catches them at the bubble (wiki
+// "Zoltan Shield", Shield Bypass aside): (hx, hy) = where the line from the bubble centre through
+// the target room meets the ellipse. The bomb is shown there while the shield is up (main.cpp) and
+// the shield flash happens there. No ellipse: the room itself.
+void Battle::bombRim(Projectile& p) const {
+    p.hx = p.tx;
+    p.hy = p.ty;
+    const data::ShipLayout& L = side(1 - p.fromSide)->layout();
+    const float a = float(L.ellipseW), b = float(L.ellipseH);
+    if (a <= 0 || b <= 0) return;
+    const float cx = float(L.imgX) + float(L.imgW) * 0.5f, cy = float(L.imgY) + float(L.imgH) * 0.5f;
+    float ux = p.tx - cx, uy = p.ty - cy;
+    float q = (ux / a) * (ux / a) + (uy / b) * (uy / b);
+    if (q < 1e-6f) {
+        ux = 0;
+        uy = -b;
+        q = 1;
+    }
+    const float s = 1.0f / sqrtf(q);
+    p.hx = cx + ux * s;
+    p.hy = cy + uy * s;
+}
+
 bool Battle::shieldStops(const Projectile& p) const {
     if (p.kind != ProjKind::Shot || !p.bp || p.targetRoom < 0 || p.bypass) return false;
     const Ship* target = side(1 - p.fromSide);
-    if (target->superShield() > 0) return true;
+    if (target->superShield() > 0 && !p.superPassed) return true;
     return target->shieldLayers() > 0 && !pierces(*p.bp, target->shieldLayers());
 }
 
@@ -327,6 +356,7 @@ void Battle::spawnVolleyShots(int s, float dt) {
         if (w.shotTimer > 0) continue;
         w.shotTimer = kShotSpacing;
         --w.shotsLeft;
+        ++w.shotsFired;
         SideStats& st = stats_[s];
         ++st.weaponShots;
         if (w.bp->missiles > 0 || w.bp->kind == data::WeaponType::Missile || w.bp->kind == data::WeaponType::Bomb)
@@ -353,6 +383,7 @@ void Battle::spawnVolleyShots(int s, float dt) {
         if (a.shotTimer > 0) continue;
         a.shotTimer = kShotSpacing;
         --a.shotsLeft;
+        ++a.shotsFired;
         ++stats_[s].weaponShots;
         ++stats_[s].artilleryShots;
         if (a.bp->kind == data::WeaponType::Missile) ++stats_[s].missileShots;
@@ -1621,6 +1652,15 @@ void Battle::tickProjectiles(float dt) {
         if (!p.resolved && !p.shieldChecked && p.shieldF < 1.0f && p.t >= p.outTime + p.inTime * p.shieldF) {
             p.shieldChecked = true;
             if (shieldStops(p)) resolve(p);
+        } else if (!p.resolved && p.shieldChecked && p.t < p.outTime + p.inTime && shieldStops(p)) {
+            // Past the bubble while it was down, and a layer (or a Zoltan shield) came up before the
+            // shot reached the hull: stopped at once where it is, so a shield that is up never lets a
+            // shot land (UNVERIFIED: the original may only test at the bubble).
+            const float f = p.inTime > 0 ? (p.t - p.outTime) / p.inTime : 1.0f;
+            const float d = p.inDist * (1.0f - f);
+            p.hx = p.tx + cosf(p.inAngle) * d;
+            p.hy = p.ty + sinf(p.inAngle) * d;
+            resolve(p);
         }
         if (!p.resolved && p.t >= p.outTime + p.inTime) {
             if (p.kind == ProjKind::Beam) {
