@@ -391,6 +391,14 @@ static void testBeamStick() {
     in.held = in.pressed = plat::BTN_CROSS;  // X off the enemy rooms confirms
     hi.update(in, t, q);
     CHECK(q.count == 1 && q.items[0].type == ui::Cmd::TargetRoom && q.items[0].a == -1);
+    hi.setBeamStickEnabled(false);  // option off: the nub moves the cursor freely
+    q.clear();
+    in = plat::InputState{};
+    in.ax = 127;
+    hi.setCursor(400, 100);
+    hi.update(in, t, q);
+    CHECK(hi.cursorX() > 400 && !hi.beamStick());
+    hi.setBeamStickEnabled(true);
     hi.setBeamAim(false);
     hi.setTargeting(false);
     in = plat::InputState{};

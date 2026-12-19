@@ -74,7 +74,9 @@ public:
         beamPx_ = px;
         beamPy_ = py;
     }
-    bool beamStick() const { return beamAim_ && beamStick_; }  // direction set by the nub
+    bool beamStick() const { return beamAim_ && beamStick_; }
+    // Option (Settings: "Nub aims beams"); off = the nub moves the cursor freely here too, as elsewhere.
+    void setBeamStickEnabled(bool on) { beamStickOn_ = on; }  // direction set by the nub
     static constexpr float kBeamPush = 0.6f;     // fraction of full deflection that aims
     static constexpr float kBeamNeutral = 0.3f;  // below this the stick counts as centred
     static constexpr float kBeamRadius = 44.0f;
@@ -114,6 +116,7 @@ private:
     bool enemyFocus_ = false;  // D-pad on enemy rooms to order our boarders (R tap)  // rOpened_: R+Start opened the ship screen
     bool targeting_ = false;
     bool beamAim_ = false;
+    bool beamStickOn_ = true;
     bool beamNeutral_ = false;  // stick seen centred since the direction pick started
     bool beamStick_ = false;    // the cursor sits on the stick-aimed beam line
     float beamPx_ = 0, beamPy_ = 0, beamDx_ = 1, beamDy_ = 0;  // start (screen px), smoothed direction

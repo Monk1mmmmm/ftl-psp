@@ -553,7 +553,7 @@ Verified so far only on desktop (ASan) + PPSSPP headless (60 fps emulated). Noth
 
 ### 1. Nested settings menu
 - Select tap → Menu: Resume / Settings ▸ / Controls help ▸ / Developer ▸.
-- Settings ▸ Controls ▸: Cursor speed, Hint bar, Button layout ▸.
+- Settings ▸ Controls ▸: Cursor speed, Hint bar, Nub aims beams, Button layout ▸.
 - ✕ or → opens a section, ○ / Select goes back one level, Start closes the whole menu.
 - Changing values persists across restarts (`settings.ini`).
 - Hovering a system room highlights only its power column (no longer a tall box).

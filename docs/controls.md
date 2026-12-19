@@ -119,6 +119,7 @@ button hints (or the last message) bottom-right. The game is paused.
 - Menu → CONTROLS lists every mapping with icons.
 - Menu → OPTIONS: CONTROLS panel (cursor speed, select power bars, button layout), INTERFACE (hint bar, debug
   info), AUDIO sliders (←→ change), CLOSE. ↑↓ choose, ←→ change, ✕ select / step, ○ back.
+- Menu → Options → Controls → Nub aims beams: On (default) = the nub points the beam in the beam direction pick (above); Off = the nub moves the cursor there as everywhere else and the beam points at the cursor. Saved to `settings.ini` (`nub_beam_aim`).
 - Menu → Cursor speed: slow / normal / fast (1.5 / 2.5 / 4 px per frame at full tilt). Saved to `settings.ini`.
 - Button icons are original pixel art generated in code (`src/gfx/button_icons.cpp`).
 
