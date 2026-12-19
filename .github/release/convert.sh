@@ -9,6 +9,8 @@ dat="$1"; shift
 [ -x .venv/bin/python ] || python3 -m venv .venv
 .venv/bin/python -m pip install -q -r requirements.txt
 mkdir -p output
+# Mods: every .ftl / .zip in the mods folder, in file name order (see mods/README.txt).
+if [ -d mods ]; then set -- --mods-dir mods "$@"; fi
 .venv/bin/python -I tools/convert.py --ftl-dat "$dat" --out output/FTLPSP.PAK "$@"
 exe=""; prev=""
 for a in "$@"; do [ "$prev" = "--game-exe" ] && exe="$a"; case "$a" in --game-exe=*) exe="${a#--game-exe=}";; esac; prev="$a"; done

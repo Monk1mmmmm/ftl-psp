@@ -40,6 +40,13 @@ if they can't be fetched, both come from your game's title screen. The page show
 under "Use your own pictures" you can pick others. The hover music is 20 s of the game's
 title theme. To use another EBOOT than the latest release, pick it on the page.
 
+## Mods
+
+Slipstream mods (`.ftl` / `.zip`) can be built into the PAK: add them under "Mods" on the converter page,
+put them in the converter zip's `mods/` folder, or pass `--mod FILE`. They apply in list / file name order.
+Mods that need Hyperspace (Multiverse, Fishier Than Light and others) are not supported, and the converter
+says so. Details and the list of mods tried: [docs/formats/mods.md](docs/formats/mods.md).
+
 ## Install with the offline converter (Python)
 
 1. Download `FTLPSP-vX.Y.Z-converter.zip` from the latest [release](../../releases/latest) and unzip it. It

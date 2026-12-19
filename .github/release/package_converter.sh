@@ -15,5 +15,6 @@ x86_64-w64-mingw32-gcc -O2 -shared -static-libgcc -o "$out/tools/ftlaudio.dll" t
 sh tools/native/at3/build.sh native "$out/tools"
 sh tools/native/at3/build.sh windows "$out/tools"
 cp .github/release/convert.bat .github/release/convert.sh .github/release/CONVERTER_README.txt "$out/"
+mkdir -p "$out/mods" && cp .github/release/MODS_README.txt "$out/mods/README.txt"
 chmod +x "$out/convert.sh"
 printf 'Pillow>=10\nnumpy>=1.24\n' > "$out/requirements.txt"

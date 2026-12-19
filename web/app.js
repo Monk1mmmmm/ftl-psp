@@ -10,10 +10,100 @@ function setStatus(text, cls) {
 }
 
 function refresh() {
-  go.disabled = busy || !dat.files.length || !exe.files.length;
+  go.disabled = busy || !dat.files.length || !exe.files.length || mods.some((m) => m.state !== "ok");
+  $("mods").disabled = busy;
+  $("modnote").textContent = mods.some((m) => m.state === "bad")
+    ? "Remove the unsupported mods (✕) to convert." : "";
 }
 dat.addEventListener("change", refresh);
 exe.addEventListener("change", refresh);
+
+// One worker for the mod checks and the conversion. `job` gets the conversion's messages.
+let job = null;
+function getWorker() {
+  if (!worker) {
+    worker = new Worker("worker.js", { type: "module" });
+    worker.onmessage = (ev) => {
+      if (ev.data.type === "mods") onModsChecked(ev.data);
+      else if (job) job(ev.data);
+    };
+    worker.onerror = (ev) => {
+      const text = `Worker error: ${ev.message || ev}`;
+      if (job) job({ type: "error", text });
+      else onModsChecked({ id: -1, error: text });
+    };
+  }
+  return worker;
+}
+
+// Mods: Slipstream .ftl / .zip files, applied in list order. Each is checked by tools/mods.py in the
+// worker when added (Hyperspace and Lua mods are refused there, with the reason).
+const mods = [];  // {file, state: "checking" | "ok" | "bad", label, problems, notes}
+let modCheckId = 0;
+const modChecks = new Map();  // id -> entries waiting for that check
+
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+
+function renderMods() {
+  const ol = $("modlist");
+  ol.textContent = "";
+  mods.forEach((m, i) => {
+    const li = el("li");
+    li.append(el("span", "name", m.label || m.file.name), " ");
+    if (m.state === "checking") li.append(el("span", "note", "checking..."));
+    else if (m.state === "ok") li.append(el("span", "ok", "supported"));
+    else li.append(el("span", "bad", "not supported: " + m.problems.join("; ")));
+    const btn = (label, title, fn, off) => {
+      const b = el("button", "small", label);
+      b.type = "button";
+      b.title = title;
+      b.disabled = off || busy;
+      b.addEventListener("click", () => { fn(); renderMods(); refresh(); });
+      li.append(b);
+    };
+    btn("↑", "Load earlier", () => mods.splice(i - 1, 0, mods.splice(i, 1)[0]), i === 0);
+    btn("↓", "Load later", () => mods.splice(i + 1, 0, mods.splice(i, 1)[0]), i === mods.length - 1);
+    btn("✕", "Remove", () => mods.splice(i, 1));
+    for (const n of m.notes || []) li.append(el("div", "note", n));
+    ol.append(li);
+  });
+}
+
+function onModsChecked(m) {
+  const batch = m.id >= 0 ? modChecks.get(m.id) : [...modChecks.values()].flat();
+  if (m.id >= 0) modChecks.delete(m.id);
+  else modChecks.clear();
+  (batch || []).forEach((entry, i) => {
+    const r = m.results && m.results[i];
+    if (r) Object.assign(entry, { state: r.supported ? "ok" : "bad", label: r.label, problems: r.problems,
+      notes: r.notes });
+    else Object.assign(entry, { state: "bad", problems: [`couldn't be checked (${m.error || "no answer"})`] });
+  });
+  renderMods();
+  refresh();
+}
+
+$("mods").addEventListener("change", (e) => {
+  const added = [];
+  for (const f of e.target.files) {
+    if (mods.some((m) => m.file.name === f.name)) continue;  // same name: the same mod picked twice
+    const entry = { file: f, state: "checking", problems: [], notes: [] };
+    mods.push(entry);
+    added.push(entry);
+  }
+  e.target.value = "";
+  renderMods();
+  refresh();
+  if (!added.length) return;
+  const id = ++modCheckId;
+  modChecks.set(id, added);
+  getWorker().postMessage({ cmd: "checkMods", id, mods: added.map((m) => m.file) });
+});
 
 // XMB art the EBOOT gets when these can be fetched (Steam store header for the icon, the FTL wiki's
 // title art for the background); otherwise the converter uses the title screen from ftl.dat.
@@ -174,9 +264,8 @@ go.addEventListener("click", async () => {
   bar.hidden = false;
   bar.value = 0;
   const t0 = performance.now();
-  worker = worker || new Worker("worker.js", { type: "module" });
-  worker.onmessage = (ev) => {
-    const m = ev.data;
+  renderMods();  // reorder / remove buttons off while converting
+  job = (m) => {
     if (m.type === "log") onLog(m.text);
     else if (m.type === "stage") setStatus(m.text);
     else if (m.type === "error") finish(`Failed: ${m.text}`, "err");
@@ -230,14 +319,13 @@ go.addEventListener("click", async () => {
       bar.value = 1;
     }
   }
-  worker.onerror = (ev) => finish(`Worker error: ${ev.message || ev}`, "err");
   if (!eb) {
     setStatus("Fetching the latest EBOOT.PBP...");
     eb = await fetchReleaseEboot();
     if (!eb) onLog("No release EBOOT.PBP on this site: making the PAK only.");
   }
-  worker.postMessage({ cmd: "convert", dat: d, exe: e, eboot: eb, art: { ...art }, rate: +$("rate").value,
-    music: $("music").checked, xmbMusic: $("xmbmusic").checked });
+  getWorker().postMessage({ cmd: "convert", dat: d, exe: e, eboot: eb, art: { ...art }, rate: +$("rate").value,
+    music: $("music").checked, xmbMusic: $("xmbmusic").checked, mods: mods.map((m) => m.file) });
 });
 
 function finish(text, cls) {
@@ -248,6 +336,8 @@ function finish(text, cls) {
     if (worker) worker.terminate();
     worker = null;
   }
+  job = null;
   busy = false;
+  renderMods();
   refresh();
 }
