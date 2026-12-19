@@ -67,7 +67,7 @@ void AchTracker::give(const char* id) {
 }
 
 void AchTracker::onSector(Run& run, int n) {
-    if (prof_) prof_->reachedSector(run.shipName, n);
+    if (prof_) prof_->reachedSector(run.shipName, n, run.advanced);
     const RunStats& s = run.stats;
     if (n == 5) {
         give("ACH_SECTOR_5");

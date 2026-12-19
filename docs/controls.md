@@ -86,7 +86,7 @@ The game is paused while any of these is open. Menu ▸ RESTART restarts with th
 
 ## Hangar (main menu NEW GAME, pause menu HANGAR, game over HANGAR)
 `src/ui/hangar.cpp`. The original's customize screen at 480x272: ship with rooms and crew in the middle, SHIP / LAYOUT /
-achievements on the left, difficulty / START / Advanced Edition (always ENABLED) / ship description on the right,
+achievements on the left, difficulty / START / Advanced Edition (DISABLED / ENABLED) / ship description on the right,
 systems under the ship, CREW / WEAPONS / DRONES / AUGMENTATIONS at the bottom. Every new run starts here
 (RESTART keeps the current ship and skips it).
 

@@ -66,6 +66,7 @@ docs/              outline, mechanics notes, format notes (formats/ftl-dat.md, f
   `FTLPSP_SENSORS=n` (force the effective sensor level),
   `FTLPSP_TEXBUDGET_KB=n` (texture cache budget; 1024 under ASan = trim stress test),
   `FTLPSP_HANGAR=1` (boot into the hangar; `FTLPSP_SHIP` = ship shown),
+  `FTLPSP_ADVANCED=0|1` (new runs without / with Advanced Edition content; default: the hangar setting),
   `FTLPSP_CREDITS=1|2` (menu / victory credits screen, `FTLPSP_CREDITS_AT=px` scrolls ahead; use >= 20 frames),
   `FTLPSP_ENV=PDS[:player|enemy|all]` (sandbox fight with that hazard; needs `FTLPSP_SANDBOX=1`),
   `FTLPSP_GAMEOVER=1|2` (end the first run at once: defeat / victory dialog, records it; victory rolls the credits first),

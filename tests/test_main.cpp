@@ -21,6 +21,7 @@ void testMeta();
 void testOwner();
 void testProgression();
 void testScore();
+void testAdvanced();
 void testAudioClock();
 #define CHECK(cond)                                                       \
     do {                                                                  \
@@ -367,6 +368,7 @@ int main() {
     testOwner();
     testProgression();
     testScore();
+    testAdvanced();
     testAudioClock();
     testStr();
     testPcgReference();

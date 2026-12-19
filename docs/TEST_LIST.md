@@ -2,6 +2,18 @@
 
 Newest first. Each item: commit, what to check. Copy `build/psp/EBOOT.PBP` (and `out/FTLPSP.PAK` when noted).
 
+## Advanced Edition content on / off — copy EBOOT.PBP (PAK unchanged; untested on hardware)
+
+- Hangar: under START, "Advanced Edition" DISABLED / ENABLED can be selected (X); the choice survives a restart.
+- DISABLED: the Lanius and every Type C ship show a dark hull with "ENABLE ADVANCED EDITION CONTENT TO ACCESS";
+  START refuses them; L / R and RANDOM SHIP skip them. Other ships start normally.
+- A run with DISABLED: pause menu says "AE Content DISABLED"; no Lanius sector on the sector map; stores sell no
+  clone bay / hacking / mind control / backup battery, no Lanius crew, no AE weapons (e.g. Flak, Charge Laser),
+  drones or augments; no pulsar / PDS beacons; the flagship has no hacking.
+- A run with ENABLED now also meets AE enemy ships (with hacking / clone bay) and AE events in every sector,
+  not only in the Lanius sector.
+- Save, quit, CONTINUE: the run keeps its setting. Score list: runs without AE have no "Advanced" tag.
+
 ## UI fixes: hint bar width, controls scroll, crew skills text, store card, PAUSED, developer menu — copy EBOOT.PBP (untested on hardware)
 
 - Hover a Crystal crew member (or one renamed to a 14-letter name): the bottom hint fits the screen; it drops

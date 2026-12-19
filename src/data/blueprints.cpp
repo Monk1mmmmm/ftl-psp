@@ -1,5 +1,6 @@
 #include "data/blueprints.h"
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -18,7 +19,7 @@ const char* const kSystemNames[SYS_COUNT] = {
 };
 
 // Load order. Later files override earlier blueprints with the same name.
-// UNVERIFIED: exact AE override semantics (see docs/mechanics/blueprints.md).
+// AE lists OVERRIDE_<name> replace <name> in list() when AE content is on (docs/mechanics/advanced-edition.md).
 const char* const kFiles[] = {
     "data/blueprints.xml",
     "data/autoBlueprints.xml",
@@ -239,8 +240,18 @@ void Blueprints::parseDrone(const core::XmlNode* n) {
 }
 
 const std::vector<std::string>* Blueprints::list(const char* name) const {
+    if (advanced_ && strncmp(name, "OVERRIDE_", 9) != 0) {  // AE: OVERRIDE_<name> replaces <name>
+        char o[96];
+        snprintf(o, sizeof o, "OVERRIDE_%s", name);
+        auto it = lists_.find(o);
+        if (it != lists_.end()) return &it->second;
+    }
     auto it = lists_.find(name);
     return it == lists_.end() ? nullptr : &it->second;
+}
+
+bool Blueprints::advancedSystem(SystemId id) {
+    return id == SYS_CLONEBAY || id == SYS_HACKING || id == SYS_MIND || id == SYS_BATTERY;
 }
 
 const ItemInfo* Blueprints::augment(const char* name) const {
@@ -267,10 +278,16 @@ float Blueprints::augValue(const char* name) const {
 }
 
 bool Blueprints::load(const core::Pak& pak) {
+    std::unordered_set<std::string> base;  // names the base game's files define
     for (const char* f : kFiles) {
         core::XmlDoc doc;
         if (!doc.load(pak, f)) continue;
         const core::XmlNode* r = doc.ftl();
+        // AE-only names: defined by dlcBlueprints / dlcBlueprintsOverwrite and not by a base file.
+        // (dlcPirateBlueprints holds the pirate ships the base lists use too.)
+        const bool dlc = strstr(f, "/dlcBlueprints") != nullptr;
+        for (const core::XmlNode* n = r->first(); n; n = n->next)
+            if (const char* nm = n->attr("name")) (dlc ? dlcNames_ : base).insert(nm);
         for (const core::XmlNode* n = r->first("shipBlueprint"); n; n = n->nextNamed("shipBlueprint")) parseShip(n);
         for (const core::XmlNode* n = r->first("weaponBlueprint"); n; n = n->nextNamed("weaponBlueprint")) parseWeapon(n);
         for (const core::XmlNode* n = r->first("droneBlueprint"); n; n = n->nextNamed("droneBlueprint")) parseDrone(n);
@@ -320,6 +337,7 @@ bool Blueprints::load(const core::Pak& pak) {
         for (const core::XmlNode* n = r->first("crewBlueprint"); n; n = n->nextNamed("crewBlueprint")) info(n, crewInfo_);
         for (const core::XmlNode* n = r->first("systemBlueprint"); n; n = n->nextNamed("systemBlueprint")) info(n, sysInfo_);
     }
+    for (const std::string& n : base) dlcNames_.erase(n);
     std::sort(playerShips_.begin(), playerShips_.end());
     for (const auto& kv : ships_)
         if (kv.first.compare(0, 12, "PLAYER_SHIP_") != 0 && !kv.second.layout.empty()) enemyShips_.push_back(kv.first);
@@ -334,8 +352,11 @@ bool Blueprints::load(const core::Pak& pak) {
     std::sort(lootWeapons_.begin(), lootWeapons_.end(), [](auto a, auto b) { return a->name < b->name; });
     std::sort(lootDrones_.begin(), lootDrones_.end(), [](auto a, auto b) { return a->name < b->name; });
     std::sort(lootAugs_.begin(), lootAugs_.end(), [](auto a, auto b) { return a->name < b->name; });
-    plat::log("blueprints: %u ships (%u player), %u weapons, %u drones", unsigned(ships_.size()),
-              unsigned(playerShips_.size()), unsigned(weapons_.size()), unsigned(drones_.size()));
+    for (const WeaponBlueprint* w : lootWeapons_) if (!isAdvancedOnly(w->name.c_str())) baseWeapons_.push_back(w);
+    for (const DroneBlueprint* d : lootDrones_) if (!isAdvancedOnly(d->name.c_str())) baseDrones_.push_back(d);
+    for (const ItemInfo* a : lootAugs_) if (!isAdvancedOnly(a->name.c_str())) baseAugs_.push_back(a);
+    plat::log("blueprints: %u ships (%u player), %u weapons, %u drones, %u AE-only names", unsigned(ships_.size()),
+              unsigned(playerShips_.size()), unsigned(weapons_.size()), unsigned(drones_.size()), unsigned(dlcNames_.size()));
     return !ships_.empty();
 }
 

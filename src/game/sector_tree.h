@@ -46,7 +46,7 @@ public:
     // Old saves / special jumps: put the current node in column `col` with the given sector name
     // (reuses a node of that name if the column has one, else renames the first reachable one).
     void place(int col, const std::string& name, const data::EventDb& ev);
-    // Sector type of a sector name (lists CIVILIAN / OVERRIDE_HOSTILE / HOSTILE / NEBULA).
+    // Sector type of a sector name (lists CIVILIAN / HOSTILE (AE: OVERRIDE_HOSTILE) / NEBULA).
     static SectorNode::Kind kindOf(const data::EventDb& ev, const std::string& name);
 
     void save(core::SaveWriter& w) const;

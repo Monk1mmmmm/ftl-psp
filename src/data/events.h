@@ -136,6 +136,11 @@ public:
     const ShipEventDef* ship(const char* name) const;
     const SectorDesc* sector(const char* name) const;
     const std::vector<core::Str>* sectorType(const char* name) const;
+    // Advanced Edition content (docs/mechanics/advanced-edition.md). On (the default): an event or
+    // list X, or sector type X, is replaced by OVERRIDE_X where the AE files define one. Off: the base
+    // game's. A lookup mode for the run being played, not data: game::Run sets it on start / restore.
+    void setAdvanced(bool on) const { advanced_ = on; }
+    bool advanced() const { return advanced_; }
     // <imageList> by name (BACKGROUND, PLANET, BG_DARK, ...); the iPad variants are skipped.
     const std::vector<ListImage>* imageList(const char* name) const;
     // Text: literal, id lookup or random textList entry.
@@ -146,6 +151,9 @@ private:
     TextRef parseText(const core::XmlNode* n) const;
     EventRef parseRef(const core::XmlNode* n);  // <event load=> or inline <event>
     void linkRef(EventRef& r) const;
+    // AE on: the OVERRIDE_<name> event / list as a reference (kind None if there is none).
+    EventRef overrideOf(const core::Str& name) const;
+    mutable bool advanced_ = true;
 
     std::vector<EventDef> pool_;
     std::unordered_map<const char*, int, core::PtrHash> byName_;                    // event name -> pool

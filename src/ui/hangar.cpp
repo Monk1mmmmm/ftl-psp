@@ -154,6 +154,11 @@ bool Hangar::unlocked(int fam, int layout) const {
     return exists(fam, layout) && profile->unlocked(game::Profile::blueprint(fam, layout));
 }
 
+bool Hangar::aeBlocked(int fam, int layout) const {
+    return settings && !settings->advanced && exists(fam, layout) &&
+           bps->isAdvancedOnly(game::Profile::blueprint(fam, layout).c_str());
+}
+
 void Hangar::select(int fam, int layout) {
     if (!exists(fam, layout)) return;
     fam_ = fam;
@@ -234,6 +239,7 @@ void Hangar::layoutWidgets() {
         }
     }
     set(wStart, kRX, 23, kRW, 30);
+    set(wAeOff, kRX + 4, 69, kRW / 2 - 5, 15);
     set(wAeOn, kRX + kRW / 2 + 1, 69, kRW / 2 - 5, 15);
     if (!previewOk_) return;
     const int cy = kBY + 13, ch = kBH - 16;
@@ -289,14 +295,14 @@ void Hangar::move(int dx, int dy) {
 }
 
 void Hangar::cycle(int dir) {
-    // Next / previous ship with an unlocked layout (locked ships are only reachable from the LIST);
-    // lands on its first unlocked layout.
+    // Next / previous ship with a playable layout (locked ships, and AE ships with AE content off, are
+    // only reachable from the LIST); lands on its first playable layout.
     const int n = game::Profile::familyCount();
     int f = fam_;
     for (int k = 0; k < n - 1; ++k) {
         f = (f + dir + n) % n;
         for (int l = 0; l < 3; ++l)
-            if (unlocked(f, l)) {
+            if (playable(f, l)) {
                 select(f, l);
                 sound = "hoverBeep";
                 return;
@@ -309,7 +315,7 @@ void Hangar::randomShip() {
     int opts[32], n = 0;
     for (int f = 0; f < game::Profile::familyCount(); ++f)
         for (int l = 0; l < 3 && n < 32; ++l)
-            if (unlocked(f, l)) opts[n++] = f * 4 + l;
+            if (playable(f, l)) opts[n++] = f * 4 + l;
     if (n == 0) return;
     int pick = opts[xorshift(rng_) % uint64_t(n)];
     if (n > 1 && pick == fam_ * 4 + layout_) pick = opts[(xorshift(rng_) % uint64_t(n - 1) + 1 + 0) % uint64_t(n)];
@@ -342,6 +348,14 @@ void Hangar::activate(int w) {
         case wHard:
             if (settings) {
                 settings->difficulty = w - wEasy;
+                settings->save();
+            }
+            sound = "hoverBeep";
+            break;
+        case wAeOff:
+        case wAeOn:
+            if (settings) {
+                settings->advanced = w == wAeOn;
                 settings->save();
             }
             sound = "hoverBeep";
@@ -447,7 +461,7 @@ Hangar::Result Hangar::update(const plat::InputState& in) {
     if (in.pressed & BTN_SQUARE) activate(wHide);
     const bool start = (in.pressed & BTN_START) || ((in.pressed & BTN_CROSS) && focus_ == wStart);
     if (start) {
-        if (unlocked(fam_, layout_) && previewOk_) {
+        if (playable(fam_, layout_) && previewOk_) {
             sound = "hoverBeep";
             return Result::Start;
         }
@@ -512,9 +526,9 @@ void Hangar::drawPreview() {
     v.scale = viewScale_;
     v.ox = viewOx_;
     v.oy = viewOy_;
-    const bool open = unlocked(fam_, layout_);
+    const bool open = playable(fam_, layout_);
     const data::ShipBlueprint* bp = bps->ship(bp_.c_str());
-    if (hideRooms_ || !open) {  // the hull alone (locked ships: a dark silhouette)
+    if (hideRooms_ || !open) {  // the hull alone (locked ships, AE ships with AE off: a dark silhouette)
         char p[96];
         snprintf(p, sizeof p, "img/ship/%s_base.png", bp ? bp->img.c_str() : "");
         if (const gfx::Texture* t = tc_->get(p)) {
@@ -529,8 +543,12 @@ void Hangar::drawPreview() {
         view_->draw(v, q, *sim_);
         q.flush();
     }
-    if (!open) {  // unlock hint over the ship
-        const std::string h = shipUnlockHint(*text, *bps, *profile, achievements, fam_, layout_);
+    if (!open) {  // unlock hint over the ship (AE ships with AE content off: the game's AE warning)
+        const bool ae = unlocked(fam_, layout_);
+        std::string h = ae ? tx("hangar_advanced_warning", "ENABLE ADVANCED EDITION CONTENT TO ACCESS")
+                           : shipUnlockHint(*text, *bps, *profile, achievements, fam_, layout_);
+        for (size_t k; (k = h.find("\\n")) != std::string::npos;) h.replace(k, 2, " ");
+        for (char& c : h) if (c == '\n') c = ' ';
         const gfx::Font& f = *skin.small;
         const int w = kPX1 - kPX0 - 16, lh = 10;
         int n = f.drawWrapped(0, 0, w - 10, h.c_str(), 0, 0, 1 << 20, true);
@@ -540,7 +558,7 @@ void Hangar::drawPreview() {
         q.rect(kPX0 + 8, by, w, bh, rgba(0, 0, 0, 215));
         outline(q, kPX0 + 8, by, w, bh, rgba(150, 150, 150));
         q.flush();
-        const char* l = "LOCKED";
+        const char* l = ae ? "ADVANCED EDITION" : "LOCKED";
         skin.head->draw(float(kPX0 + 8 + (w - skin.head->measure(l)) / 2), skin.head->inkCenterY(l, float(by + 9)), l, kRed);
         lines(f, kPX0 + 13, by + 17, w - 10, h, kText, n, lh);
     }
@@ -665,19 +683,19 @@ void Hangar::drawRight() const {
     static const char* const kFb[3] = {"EASY", "NORMAL", "HARD"};
     const int diff = settings ? settings->difficulty : 1;
     for (int d = 0; d < 3; ++d) choice(r_[wEasy + d], tx(kId[d], kFb[d]).c_str(), d == diff, true, focus_ == wEasy + d);
-    // START (disabled for a locked ship)
+    // START (disabled for a locked ship, or an AE ship with AE content off)
     {
-        const bool ok = unlocked(fam_, layout_) && previewOk_;
+        const bool ok = playable(fam_, layout_) && previewOk_;
         choice(r_[wStart], tx("start_button", "START").c_str(), focus_ == wStart && ok, ok, focus_ == wStart, skin.title);
     }
-    // Advanced Edition Content: always enabled in this port.
+    // Advanced Edition Content: DISABLED / ENABLED for the next run.
     // Compact (one title line) so the ship description below gets the room.
     skin.window(kRX, 56, kRW, 31);
     lines(*skin.small, kRX + 5, 57, kRW - 10, "Advanced Edition", kHeadText, 1, 9);
     {
-        const Rect off{kRX + 4, 69, kRW / 2 - 5, 15, true};
-        choice(off, tx("advanced_off_button", "DISABLED").c_str(), false, false, false);
-        choice(r_[wAeOn], tx("advanced_on_button", "ENABLED").c_str(), true, true, focus_ == wAeOn);
+        const bool ae = !settings || settings->advanced;
+        choice(r_[wAeOff], tx("advanced_off_button", "DISABLED").c_str(), !ae, true, focus_ == wAeOff);
+        choice(r_[wAeOn], tx("advanced_on_button", "ENABLED").c_str(), ae, true, focus_ == wAeOn);
     }
     // Ship class, layout and description.
     skin.panel(kRX, 90, kRW, kBY - 2 - 90);
@@ -797,8 +815,12 @@ void Hangar::drawTooltip() const {
         title = c.title;
         body = c.desc;
     } else if (focus_ == wAeOn) {
-        title = tx("hangar_advanced_title", "Advanced Edition Content");
-        body = "Always enabled in this version.";
+        title = tx("advanced_on_title", "Advanced Content");
+        body = tx("advanced_on_text", "New systems, weapons, alien race, and more! Recommended for experienced players.");
+    } else if (focus_ == wAeOff) {
+        title = tx("advanced_off_title", "Default Content");
+        body = tx("advanced_off_text", "The default Faster Than Light experience.") +
+               " No Lanius, no Type C ships, no AE systems, weapons, drones, augments or events.";
     }
     if (title.empty()) return;
     gfx::QuadBatch& q = *skin.qb;
@@ -904,6 +926,7 @@ void Hangar::drawGrid() const {
         std::string info;
         if (!ex) info = std::string("This ship has no Type ") + char('A' + gridType_) + " layout.";
         else if (!unlocked(gridSel_, gridType_)) info = "LOCKED: " + shipUnlockHint(*text, *bps, *profile, achievements, gridSel_, gridType_);
+        else if (aeBlocked(gridSel_, gridType_)) info = "Unlocked. Advanced Edition ship: set Advanced Edition content to ENABLED to play it.";
         else info = "Unlocked.";
         lines(*skin.small, x0, iy + 13, iw, info, kText, 4, 10);
     }

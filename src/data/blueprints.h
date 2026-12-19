@@ -4,6 +4,7 @@
 
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace core { class Pak; struct XmlNode; }
@@ -130,9 +131,21 @@ public:
     const ItemInfo* crew(const char* race) const;
     const ItemInfo* systemInfo(const char* name) const;  // system blueprint (install cost, etc.)
     // All weapons / drones / augments that can appear as rewards or in stores (rarity > 0), sorted by name.
-    const std::vector<const WeaponBlueprint*>& lootWeapons() const { return lootWeapons_; }
-    const std::vector<const DroneBlueprint*>& lootDrones() const { return lootDrones_; }
-    const std::vector<const ItemInfo*>& lootAugments() const { return lootAugs_; }
+    // Without Advanced Edition content: only those of the base game's files.
+    const std::vector<const WeaponBlueprint*>& lootWeapons() const { return advanced_ ? lootWeapons_ : baseWeapons_; }
+    const std::vector<const DroneBlueprint*>& lootDrones() const { return advanced_ ? lootDrones_ : baseDrones_; }
+    const std::vector<const ItemInfo*>& lootAugments() const { return advanced_ ? lootAugs_ : baseAugs_; }
+
+    // Advanced Edition content (docs/mechanics/advanced-edition.md). On (the default): list(X) gives
+    // the AE list OVERRIDE_X where there is one. Off: the base lists and loot only. A lookup mode for
+    // the run being played, not data: game::Run sets it on start / restore.
+    void setAdvanced(bool on) const { advanced_ = on; }
+    bool advanced() const { return advanced_; }
+    // Defined only by the AE files (dlcBlueprints.xml / dlcBlueprintsOverwrite.xml): the Lanius,
+    // the Type C ships, the AE weapons / drones / augments / systems and their lists.
+    bool isAdvancedOnly(const char* name) const { return dlcNames_.count(name) != 0; }
+    // A system that exists only with AE content: clone bay, hacking, mind control, backup battery.
+    static bool advancedSystem(SystemId id);
     // Augment "value" (e.g. ENERGY_SHIELD = 2 layers); 0 if unknown.
     float augValue(const char* name) const;
     // Player ship names in stable order (base game, then AE variants).
@@ -154,6 +167,11 @@ private:
     std::vector<const WeaponBlueprint*> lootWeapons_;
     std::vector<const DroneBlueprint*> lootDrones_;
     std::vector<const ItemInfo*> lootAugs_;
+    std::vector<const WeaponBlueprint*> baseWeapons_;
+    std::vector<const DroneBlueprint*> baseDrones_;
+    std::vector<const ItemInfo*> baseAugs_;
+    std::unordered_set<std::string> dlcNames_;
+    mutable bool advanced_ = true;
     void parseWeapon(const core::XmlNode* n);
     void parseDrone(const core::XmlNode* n);
     std::vector<std::string> playerShips_;

@@ -4,8 +4,9 @@
 //   Centre: the selected ship with its rooms and crew (own ShipView + Ship, own texture cache).
 //   Left:   RENAME + ship name, SHIP box (< LIST >, RANDOM SHIP), LAYOUT A / B / C, HIDE ROOMS,
 //           the ship's 3 achievements ("Complete 2 for Layout B") and the victory trophy.
-//   Right:  EASY / NORMAL / HARD, START, Advanced Edition Content (always ENABLED here), ship class
-//           and description.
+//   Right:  EASY / NORMAL / HARD, START, Advanced Edition Content DISABLED / ENABLED (remembered in
+//           the settings; without it the Lanius and the Type C ships can't start), ship class and
+//           description.
 //   Bottom: system icons with their levels; CREW (CUSTOMIZE = rename), WEAPONS, DRONES, AUGMENTATIONS.
 //   CHOOSE YOUR SHIP (LIST / TRIANGLE): grid of the 10 ship families, TYPE A / B / C tabs.
 // Controls: D-pad moves the selection, X activates, L / R previous / next ship, TRIANGLE list,
@@ -45,7 +46,7 @@ public:
     const data::TextDb* text = nullptr;
     const game::Profile* profile = nullptr;
     const data::AchievementDb* achievements = nullptr;
-    Settings* settings = nullptr;  // difficulty (saved when changed)
+    Settings* settings = nullptr;  // difficulty, AE content (saved when changed)
     const char* sound = nullptr;   // UI sound requested this frame (main.cpp plays and clears it)
 
     enum class Result : uint8_t { None, Back, Start };
@@ -67,7 +68,7 @@ public:
 private:
     enum Widget : int {
         wRename, wPrev, wList, wNext, wRandom, wLayA, wLayB, wLayC, wHide, wAch0, wAch1, wAch2, wTrophy,
-        wEasy, wNormal, wHard, wStart, wAeOn,
+        wEasy, wNormal, wHard, wStart, wAeOff, wAeOn,
         wCrew0, wWeap0 = wCrew0 + 8, wDrone0 = wWeap0 + 4, wAug0 = wDrone0 + 4, kWidgets = wAug0 + 3
     };
     struct Rect {
@@ -82,6 +83,9 @@ private:
     void cycle(int dir);
     void randomShip();
     bool unlocked(int fam, int layout) const;
+    // An Advanced Edition ship (Lanius, Type C) while AE content is set to DISABLED.
+    bool aeBlocked(int fam, int layout) const;
+    bool playable(int fam, int layout) const { return unlocked(fam, layout) && !aeBlocked(fam, layout); }
     bool exists(int fam, int layout) const;
     void startRename(int target);  // -1 ship name, else crew index
     void finishRename(const std::string& s);
