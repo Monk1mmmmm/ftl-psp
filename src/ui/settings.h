@@ -13,7 +13,8 @@ struct Settings {
     bool advanced = true;  // new runs: Advanced Edition content (hangar choice, remembered)
     char language[12] = "en";  // game text language: en, de, es, fr, it, pl, pt, ru, ja, zh-Hans
 
-    float cursorPxPerFrame() const { return cursorSpeed == 0 ? 1.5f : cursorSpeed == 2 ? 4.0f : 2.5f; }
+    // Normal = the old Slow (1.5); Slow / Fast keep the old ratios to Normal (0.6x / 1.6x).
+    float cursorPxPerFrame() const { return cursorSpeed == 0 ? 0.9f : cursorSpeed == 2 ? 2.4f : 1.5f; }
     bool load();
     bool save() const;
 };
