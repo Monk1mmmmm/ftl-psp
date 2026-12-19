@@ -23,6 +23,19 @@ constexpr int kBuf = 256;
 }  // namespace
 
 const char* (*Font::translate_)(const char*) = nullptr;
+bool Font::checks_ = false, Font::checkEnglish_ = false;
+
+void Font::report(const char* what, const char* s, float x, float w) {
+    static uint32_t seen[512];
+    static int nSeen = 0;
+    uint32_t h = 2166136261u;
+    for (const char* p = what; *p; ++p) h = (h ^ uint8_t(*p)) * 16777619u;
+    for (const char* p = s; *p; ++p) h = (h ^ uint8_t(*p)) * 16777619u;
+    for (int i = 0; i < nSeen; ++i)
+        if (seen[i] == h) return;
+    if (nSeen < 512) seen[nSeen++] = h;
+    plat::log("textcheck: %s x=%d w=%d \"%.120s\"", what, int(x), int(w), s);
+}
 
 uint32_t utf8Next(const char*& s) {
     const uint8_t* p = reinterpret_cast<const uint8_t*>(s);
@@ -120,6 +133,23 @@ const Glyph* Font::lookup(uint32_t cp, const Font** owner) const {
 
 const Glyph* Font::find(uint32_t cp, const Font** owner) const {
     if (const Glyph* g = lookup(cp, owner)) return g;
+    // Typographic marks the game's translations use (pl en dashes, quotes) that a font may not have.
+    uint32_t alt = 0;
+    switch (cp) {
+        case 0x2010: case 0x2011: case 0x2012: case 0x2013: case 0x2014: case 0x2015: case 0x2212: alt = '-'; break;
+        case 0x2018: case 0x2019: case 0x201A: case 0x2032: alt = '\''; break;
+        case 0x201C: case 0x201D: case 0x201E: case 0x00AB: case 0x00BB: alt = '"'; break;
+        case 0x00A0: case 0x2009: case 0x202F: alt = ' '; break;
+        case 0x2026: alt = '.'; break;
+        default: break;
+    }
+    if (alt)
+        if (const Glyph* g = lookup(alt, owner)) return g;
+    if (checks_ && cp > ' ') {
+        char b[16];
+        snprintf(b, sizeof b, "U+%04X", unsigned(cp));
+        report("missing glyph", b, 0, 0);
+    }
     *owner = this;
     return glyph('?');
 }
@@ -151,7 +181,27 @@ float Font::inkCenterY(const char* s, float cy) const {
 
 int Font::draw(float x, float y, const char* s, uint32_t abgr) const {
     if (!valid()) return int(x);
+    const char* orig = s;
     s = translated(s);
+    if (checks_ && s && *s) {
+        int w = 0;  // widest line
+        for (const char* p = s; *p;) {
+            const int lw = measure(p);
+            if (lw > w) w = lw;
+            p = strchr(p, '\n');
+            if (!p) break;
+            ++p;
+        }
+        if (x < 0 || x + float(w) > float(plat::kScreenW)) report("off screen", s, x, float(w));
+        if (checkEnglish_ && s == orig) {
+            int run = 0, best = 0;
+            for (const char* p = s; *p; ++p) {
+                run = ((*p | 0x20) >= 'a' && (*p | 0x20) <= 'z') ? run + 1 : 0;
+                if (run > best) best = run;
+            }
+            if (best >= 3) report("untranslated?", s, x, float(w));
+        }
+    }
     plat::Sprite buf[kBuf];
     int n = 0, page = -1;
     const Font* pf = this;  // font of `page`

@@ -72,6 +72,7 @@ docs/              outline, mechanics notes, format notes (formats/ftl-dat.md, f
   `FTLPSP_ENV=PDS[:player|enemy|all]` (sandbox fight with that hazard; needs `FTLPSP_SANDBOX=1`),
   `FTLPSP_GAMEOVER=1|2` (end the first run at once: defeat / victory dialog, records it; victory rolls the credits first),
   `FTLPSP_LANG=de|es|fr|it|pl|pt|ru|ja|zh-Hans` (language for this run, overrides settings.ini),
+  `FTLPSP_TEXTCHECK=1` (log `textcheck:` lines: text past the screen edge, missing glyphs, untranslated Latin text),
   `FTLPSP_STATS=1` (open the stats screen as from the main menu; use `FTLPSP_PROFILE=<scratch file>` for fake records),
   `FTLPSP_STORE=1|crew,systems,weapons,drones,augments` (run mode: open a fresh store at the start beacon, sections in
   that order or random with `1`; `FTLPSP_STORE_SCRAP=n` sets scrap, `FTLPSP_STORE_DAMAGE=n` damages the hull first)

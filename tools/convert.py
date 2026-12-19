@@ -406,7 +406,7 @@ def main(argv: list[str]) -> int:
         n = f"data/ui_text-{lang}.txt"
         if f"data/text-{lang}.xml" in dat.by_name and (not a.only or fnmatch.fnmatch(n, a.only)):
             w.add(n, pak.TYPE_DATA, ui_text.ui_text_file(lang), compress=True)
-    for n in sorted(_SYNTHETIC):
+    for n in sorted(menu_art.synthetic_names(dat)):  # translations: only languages whose buttons the game has
         if not a.only or fnmatch.fnmatch(n, a.only):
             img_jobs.append((n, _scale_for(n), None, a.preview))
 

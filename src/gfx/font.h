@@ -22,6 +22,9 @@ public:
     // Our own UI text in the player's language: every string drawn or measured is passed through `fn`
     // (an exact-match lookup of English labels, data::TextDb::ui) first. nullptr = as is.
     static void setTranslator(const char* (*fn)(const char*)) { translate_ = fn; }
+    // Test hook (FTLPSP_TEXTCHECK=1): log, once per string, text drawn past the screen edges, characters no
+    // font has, and (other languages) Latin text the translator left as it was.
+    static void setChecks(bool on, bool untranslated) { checks_ = on; checkEnglish_ = untranslated; }
     static const char* translated(const char* s) { return translate_ && s && *s ? translate_(s) : s; }
 
     ~Font() { unload(); }
@@ -56,6 +59,8 @@ private:
     const Glyph* lookup(uint32_t cp, const Font** owner) const;  // nullptr if no font in the chain has it
 
     static const char* (*translate_)(const char*);
+    static bool checks_, checkEnglish_;
+    static void report(const char* what, const char* s, float x, float w);
     const Font* fallback_ = nullptr;
     Glyph* glyphs_ = nullptr;
     int count_ = 0;

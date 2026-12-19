@@ -293,6 +293,13 @@ void RunUi::drawStore(const game::Run& run, gfx::QuadBatch& qb, const game::Ship
     };
     // Number with its ink centred on cy.
     auto numAt = [&](const gfx::Font& f, int x, int cy, const char* s, uint32_t c) { f.draw(float(x), f.inkCenterY(s, float(cy)), s, c); };
+    auto cut = [](const gfx::Font& f, std::string s, int maxW) {  // ends in "." when shortened
+        if (f.measure(s.c_str()) <= maxW) return s;
+        if (s.size() > 1 && s.back() == '.' && f.measure(s.substr(0, s.size() - 1).c_str()) <= maxW)
+            return s.substr(0, s.size() - 1);  // ru "МАКС." -> "МАКС"
+        while (s.size() > 1 && f.measure((s + ".").c_str()) > maxW) gfx::utf8PopBack(s);
+        return s + ".";
+    };
     char b[96];
 
     // Selected item's info, filled while drawing the boxes.
@@ -320,10 +327,39 @@ void RunUi::drawStore(const game::Run& run, gfx::QuadBatch& qb, const game::Ship
                 snprintf(b, sizeof b, "img/storeUI/store_repair_%s.png", state);
                 if (!sk.art(b, float(bx.x), float(bx.y))) sk.box(bx.x, bx.y, bx.w, bx.h, s);
                 const std::string lb = it.kind == SI::Repair ? txt("repair_one_button", "FIX 1") : txt("repair_all_button", "FIX ALL");
-                numAt(bd.measure(lb.c_str()) > 44 ? sm : bd, bx.x + 4, bx.y + 11, lb.c_str(), s ? rgba(60, 40, 0) : off ? col::kDim : num);
-                if (missing <= 0) snprintf(b, sizeof b, "%s", txt("repair_max", "MAX").c_str());
-                else snprintf(b, sizeof b, "%d", price);
-                numAt(missing <= 0 ? sm : bd, bx.x + (missing <= 0 ? 58 : 64), bx.y + 11, b, s ? rgba(60, 40, 0) : off ? col::kDim : num);
+                // Label left of the art's price cell (x 55..80): body font, else small, else cut.
+                const gfx::Font& lf = bd.measure(lb.c_str()) > 48 ? sm : bd;
+                numAt(lf, bx.x + 4, bx.y + 11, cut(lf, lb, 48).c_str(), s ? rgba(60, 40, 0) : off ? col::kDim : num);
+                const uint32_t pc = s ? rgba(60, 40, 0) : off ? col::kDim : num;
+                if (missing <= 0) {
+                    // Centred in the price cell (x 55..83). ru "МАКС." / pl "MAKS." are wider: without the
+                    // period and 1 px tighter per letter, then cut.
+                    std::string mx = txt("repair_max", "MAX");
+                    int track = 0;
+                    if (sm.measure(mx.c_str()) > 26) {
+                        if (mx.size() > 1 && mx.back() == '.') mx.pop_back();
+                        if (sm.measure(mx.c_str()) > 26) track = -1;
+                    }
+                    int n = 0;
+                    for (const char* p = mx.c_str(); *p; gfx::utf8Next(p)) ++n;
+                    if (sm.measure(mx.c_str()) + track * (n - 1) > 29) mx = cut(sm, mx, 26), track = 0, n = 0;
+                    const int mw = sm.measure(mx.c_str()) + track * (n > 0 ? n - 1 : 0);
+                    float px = float(bx.x + 69 - mw / 2);
+                    const float py = sm.inkCenterY(mx.c_str(), float(bx.y + 11));
+                    if (!track) sm.draw(px, py, mx.c_str(), pc);
+                    else
+                        for (const char* p = mx.c_str(); *p;) {  // letter by letter
+                            const char* q = p;
+                            gfx::utf8Next(q);
+                            const std::string ch(p, size_t(q - p));
+                            sm.draw(px, py, ch.c_str(), pc);
+                            px += float(sm.measure(ch.c_str()) + track);
+                            p = q;
+                        }
+                } else {
+                    snprintf(b, sizeof b, "%d", price);
+                    numAt(bd, bx.x + 64, bx.y + 11, b, pc);
+                }
             } else {
                 const int r = it.kind == SI::Fuel ? 0 : it.kind == SI::Missiles ? 1 : 2;
                 snprintf(b, sizeof b, "img/storeUI/store_items_%s_%s.png", kResArt[r], state);
@@ -375,10 +411,14 @@ void RunUi::drawStore(const game::Run& run, gfx::QuadBatch& qb, const game::Ship
             std::string ch = txt("store_current_hull", "CURRENT\nHULL");
             for (size_t q; (q = ch.find("\\n")) != std::string::npos;) ch.replace(q, 2, "\n");
             const size_t nl = ch.find('\n');
-            numAt(sm, hx + 5, hy + 7, ch.substr(0, nl).c_str(), num);
-            if (nl != std::string::npos) numAt(sm, hx + 5, hy + 17, ch.substr(nl + 1).c_str(), num);
+            const std::string l1 = ch.substr(0, nl), l2 = nl == std::string::npos ? "" : ch.substr(nl + 1);
             snprintf(b, sizeof b, "%d", ship.hull());
-            const gfx::Font& tf = *title;
+            // Long labels (ru "СОСТОЯНИЕ / КОРПУСА") get the hull in the body font instead of the title one.
+            const int lw = std::max(sm.measure(l1.c_str()), sm.measure(l2.c_str()));
+            const gfx::Font& tf = 5 + lw + 3 + title->measure(b) <= hw - 8 ? *title : bd;
+            const int room = hw - 8 - tf.measure(b) - 3 - 5;
+            numAt(sm, hx + 5, hy + 7, cut(sm, l1, room).c_str(), num);
+            if (!l2.empty()) numAt(sm, hx + 5, hy + 17, cut(sm, l2, room).c_str(), num);
             numAt(tf, hx + hw - 8 - tf.measure(b), hy + hh / 2, b, ship.hull() * 4 <= ship.hullMax() ? red : num);
         }
         // ---- Sections of this page ----
@@ -729,7 +769,8 @@ void RunUi::drawStore(const game::Run& run, gfx::QuadBatch& qb, const game::Ship
                 const ItemCard::SkillRow& r = card.skills[size_t(k)];
                 const int sx = kInfoX + pad + (k / 3) * (iw / 2), sy = sy0 + (k % 3) * 14;
                 const int w = sk.skillIcon(k, r.level, float(sx), float(sy));
-                sm.draw(float(sx + (w ? w : 13) + 3), sm.inkCenterY(r.name.c_str(), float(sy) + 6.5f), r.name.c_str(),
+                const std::string nm = cut(sm, tl(r.name.c_str()), iw / 2 - (w ? w : 13) - 6);  // it "Combattimento"
+                sm.draw(float(sx + (w ? w : 13) + 3), sm.inkCenterY(nm.c_str(), float(sy) + 6.5f), nm.c_str(),
                         r.level >= 2 ? rgba(255, 220, 60) : r.level == 1 ? rgba(140, 245, 110) : rgba(190, 185, 180));
             }
         }
@@ -751,9 +792,19 @@ void RunUi::drawStore(const game::Run& run, gfx::QuadBatch& qb, const game::Ship
     }
     // Key hints + toast.
     {  // right edge of the screen at most (translations run longer): start further left if needed
+        // Too long for the column (de / es / ru): two lines, the tab hint on the second, when no toast
+        // needs that line; else the line starts further left.
         const char* h = sell ? "{L}{R} Tab  {X} Sell  {O} Close" : "{L}{R} Tab  {X} Buy  {O} Close";
-        const int hw = icons->measureRich(sm, h), hx = std::min(kInfoX, plat::kScreenW - 2 - hw);
-        icons->drawRich(sm, float(hx), float(kHintY + 1), h, rgba(200, 205, 215));
+        const std::string th = tl(h);
+        const size_t cutAt = th.find("  ");
+        const int room = plat::kScreenW - 2 - kInfoX;
+        if (icons->measureRich(sm, th.c_str()) > room && run.toast.empty() && cutAt != std::string::npos) {
+            icons->drawRich(sm, float(kInfoX), float(kHintY + 1), th.substr(cutAt + 2).c_str(), rgba(200, 205, 215));
+            icons->drawRich(sm, float(kInfoX), float(kHintY + 14), th.substr(0, cutAt).c_str(), rgba(200, 205, 215));
+        } else {
+            const int hw = icons->measureRich(sm, th.c_str()), hx = std::min(kInfoX, plat::kScreenW - 2 - hw);
+            icons->drawRich(sm, float(hx), float(kHintY + 1), th.c_str(), rgba(200, 205, 215));
+        }
     }
     if (!run.toast.empty())
         sm.drawWrapped(float(kInfoX), float(kHintY + 14), kInfoW, run.toast.c_str(), rgba(255, 220, 120), 0, 1);

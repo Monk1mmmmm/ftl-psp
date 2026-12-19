@@ -1,6 +1,7 @@
 #include "ui/score_ui.h"
 
 #include <stdio.h>
+#include <string.h>
 
 #include <vector>
 
@@ -37,6 +38,33 @@ std::string collapse(const std::string& s) {
     for (char c : s)
         if (!(c == ' ' && !r.empty() && r.back() == ' ')) r += c;
     return r;
+}
+
+// s cut (ending in ".") to maxW.
+std::string fitTo(const gfx::Font& f, std::string s, int maxW) {
+    if (f.measure(s.c_str()) <= maxW) return s;
+    while (s.size() > 1 && f.measure((s + ".").c_str()) > maxW) gfx::utf8PopBack(s);
+    while (!s.empty() && s.back() == ' ') s.pop_back();
+    return s + ".";
+}
+
+// First letter to upper case: ASCII, Latin-1 (U+00E0..U+00FE) and Cyrillic (U+0430..U+044F).
+std::string capitalise(std::string s) {
+    const unsigned char c0 = s.empty() ? 0 : (unsigned char)s[0];
+    if (c0 >= 'a' && c0 <= 'z') s[0] = char(c0 - 32);
+    else if (s.size() >= 2) {
+        const unsigned cp = ((c0 & 0x1Fu) << 6) | ((unsigned char)s[1] & 0x3Fu);
+        unsigned up = 0;
+        if (c0 >= 0xC0 && c0 < 0xE0) {
+            if (cp >= 0xE0 && cp <= 0xFE && cp != 0xF7) up = cp - 0x20;
+            else if (cp >= 0x430 && cp <= 0x44F) up = cp - 0x20;
+        }
+        if (up) {
+            s[0] = char(0xC0 | (up >> 6));
+            s[1] = char(0x80 | (up & 0x3F));
+        }
+    }
+    return s;
 }
 
 void outline(gfx::QuadBatch& q, int x, int y, int w, int h, uint32_t c) {
@@ -163,8 +191,10 @@ void ScoreUi::draw() const {
         const gfx::Texture* tt = skin.tex(p);
         int w = tt ? int(float(tt->w) * 0.75f) : 100;
         if (!skin.art(p, float(x), float(y), 0.75f)) skin.tab(x, y, w, 18, "", t.active, t.active && t.focus);
-        const std::string l = tx(t.id, t.def);
-        const gfx::Font& f = *skin.head;
+        const std::string l0 = tx(t.id, t.def);
+        // Long translations ("MEILLEURS SCORES"): the small font, then cut.
+        const gfx::Font& f = skin.head->measure(l0.c_str()) <= w - 8 ? *skin.head : *skin.small;
+        const std::string l = fitTo(f, l0, w - 8);
         const uint32_t c = t.active ? kHeadText : rgba(60, 66, 66);
         f.draw(float(x + (w - f.measure(l.c_str())) / 2), f.inkCenterY(l.c_str(), float(y) + 10.5f), l.c_str(), c);
     }
@@ -177,6 +207,11 @@ void ScoreUi::draw() const {
         const char* h = !focusRight_ && leftTab_ == 1 ? "{L}{R} Scores  {TRI} Stats  {LEFTRIGHT} Ship  {UPDOWN} Type"
                         : focusRight_ && rightTab_ == 1 ? "{L}{R} Scores  {TRI} Stats  {DPAD} Achievement  {SQ} Left side"
                                                          : "{L}{R} Scores  {TRI} Stats/Achievements";
+        // Over the backdrop's copyright line: a dark strip under the hint (long translations reach it).
+        q.clear();
+        const int hw = skin.icons->measureRich(*skin.small, tl(h)) + 8;
+        q.rect(0, plat::kScreenH - 18, hw > 222 ? 336 : hw, 18, rgba(10, 12, 16, 235));  // all of the line once it's reached
+        q.flush();
         skin.icons->drawRich(*skin.small, 4, float(plat::kScreenH - 16), h, rgba(225, 225, 230));
         const std::string c = "{O} Close";  // same case as the other hints
         const int cw = skin.icons->measureRich(*skin.small, c.c_str());
@@ -326,7 +361,7 @@ void ScoreUi::drawStats(int ox, int oy) const {
     auto line = [&](const std::string& label, int value, int indent = 6) {
         char v[16];
         snprintf(v, sizeof v, "%d", value);
-        f.draw(float(x0 + indent), float(y), label.c_str(), kText);
+        f.draw(float(x0 + indent), float(y), fitTo(f, label, x1 - f.measure(v) - 6 - (x0 + indent)).c_str(), kText);
         f.draw(float(x1 - f.measure(v)), float(y), v, kText);
         y += 10;
     };
@@ -343,16 +378,42 @@ void ScoreUi::drawStats(int ox, int oy) const {
                                         "most_crew_masteries"};
     static const char* const kDef[5] = {"Most Repairs", "Most Combat Kills", "Most Piloted Evasions", "Most Jumps Survived",
                                         "Most Skill Masteries Earned"};
+    // Room for the crew name: the words all five labels start with ("Most", de "Meiste", fr "Plus de" /
+    // "Plus d'", ru "Максимум") go, so "Most Repairs" shows "Repairs".
+    std::string labels[game::Profile::kCrewRecs];
+    size_t common = std::string::npos;
+    for (int k = 0; k < game::Profile::kCrewRecs; ++k) {
+        labels[k] = tx(kIds[k], kDef[k]);
+        if (k == 0) common = labels[0].size();
+        size_t i = 0;
+        while (i < common && i < labels[k].size() && labels[k][i] == labels[0][i]) ++i;
+        common = i;
+    }
+    while (common > 0 && labels[0][common - 1] != ' ') --common;  // whole words only
+    for (std::string& l : labels) {
+        l = l.substr(common);
+        for (const char* p : {"de ", "d'", "d\u2019"})  // fr / es / pt "Plus de" / "Máx de": the article goes too
+            if (common > 0 && l.compare(0, strlen(p), p) == 0) l = l.substr(strlen(p));
+        l = capitalise(l);
+    }
     for (int k = 0; k < game::Profile::kCrewRecs; ++k) {
         const game::CrewRecord& r = profile->crewRecord(k);
-        std::string label = tx(kIds[k], kDef[k]);
-        if (label.compare(0, 5, "Most ") == 0) label = label.substr(5);  // room for the crew name
+        std::string label = labels[k];
         const int nx = x0 + 110;  // crew icon + name column
-        while (f.measure(label.c_str()) > nx - x0 - 10) {  // drop words that don't fit ("Skill Masteries")
+        char vb[16];
+        snprintf(vb, sizeof vb, "%d", r.value);
+        // The whole label when no crew name stands beside it (no record yet).
+        const int maxL = r.value > 0 ? nx - x0 - 10 : x1 - f.measure(vb) - 6 - (x0 + 6);
+        bool dropped = false;
+        while (f.measure(label.c_str()) > maxL) {  // drop words that don't fit ("Skill Masteries")
             const size_t sp = label.rfind(' ');
             if (sp == std::string::npos) break;
             label.resize(sp);
+            dropped = true;
         }
+        // and a short word left dangling (es "Bajas en", pl "Zabitych w", fr "Esquives avec")
+        for (size_t sp; dropped && (sp = label.rfind(' ')) != std::string::npos && label.size() - sp - 1 <= 4;) label.resize(sp);
+        label = fitTo(f, label, maxL);
         f.draw(float(x0 + 6), float(y), label.c_str(), kText);
         char v[16];
         snprintf(v, sizeof v, "%d", r.value);
