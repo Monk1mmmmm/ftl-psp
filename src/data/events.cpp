@@ -1,6 +1,7 @@
 #include "data/events.h"
 
 #include <ctype.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -289,6 +290,19 @@ bool EventDb::load(const core::Pak& pak) {
     return !pool_.empty();
 }
 
+EventRef EventDb::overrideOf(const core::Str& name) const {
+    EventRef o;
+    if (!advanced_ || name.empty() || strncmp(name.c_str(), "OVERRIDE_", 9) == 0) return o;
+    char buf[96];
+    snprintf(buf, sizeof buf, "OVERRIDE_%s", name.c_str());
+    const char* k = key(buf);  // never interned: no file defines it
+    if (!k || (!byName_.count(k) && !lists_.count(k))) return o;
+    o.kind = EventRef::Named;
+    o.name = k;
+    linkRef(o);
+    return o;
+}
+
 EventRef EventDb::find(const char* name) const {
     EventRef r;
     r.kind = EventRef::Named;
@@ -301,6 +315,10 @@ int EventDb::resolve(const EventRef& r0, core::Rng& rng) const {
     EventRef r = r0;
     for (int depth = 0; depth < 8; ++depth) {
         if (r.kind == EventRef::Named) linkRef(r);
+        if (advanced_ && !r.name.empty()) {  // AE: OVERRIDE_<name> replaces a named event / list
+            const EventRef o = overrideOf(r.name);
+            if (o.kind == EventRef::Event || o.kind == EventRef::List) r = o;
+        }
         if (r.kind == EventRef::Event) return r.index;
         if (r.kind != EventRef::List) return -1;
         auto it = lists_.find(r.name.c_str());
@@ -321,6 +339,12 @@ const SectorDesc* EventDb::sector(const char* name) const {
 }
 
 const std::vector<core::Str>* EventDb::sectorType(const char* name) const {
+    if (advanced_ && strncmp(name, "OVERRIDE_", 9) != 0) {  // AE: OVERRIDE_HOSTILE (adds the Lanius sector)
+        char buf[96];
+        snprintf(buf, sizeof buf, "OVERRIDE_%s", name);
+        auto o = sectorTypes_.find(key(buf));
+        if (o != sectorTypes_.end() && !o->second.empty()) return &o->second;
+    }
     auto it = sectorTypes_.find(key(name));
     return it == sectorTypes_.end() ? nullptr : &it->second;
 }

@@ -10,6 +10,17 @@
 #include <string>
 
 #include "ui/run_ui.h"
+#include "data/text_db.h"
+
+namespace {
+// The item card's "Cost %d" line (item_info), in the player's language: the store shows the price itself.
+bool isCostLine(const std::string& l) {
+    const char* f = tl("Cost %d");
+    const char* pc = strchr(f, '%');
+    const size_t n = pc ? size_t(pc - f) : strlen(f);
+    return n > 0 && l.compare(0, n, f, n) == 0;
+}
+}  // namespace
 
 namespace ui {
 
@@ -236,17 +247,25 @@ void RunUi::drawStore(const game::Run& run, gfx::QuadBatch& qb, const game::Ship
     const std::string buyT = txt("store_tab_buy", "BUY"), sellT = txt("store_tab_sell", "SELL");
     auto tabLabel = [&](const std::string& t, int cx, bool active) {  // letter-spaced like the LOADING art
         constexpr int kTrack = 2;
+        char one[8];
+        auto nextChar = [&](const char*& p) {  // one UTF-8 character into `one`
+            const char* q = p;
+            gfx::utf8Next(q);
+            const size_t n = size_t(q - p) < sizeof one ? size_t(q - p) : sizeof one - 1;
+            memcpy(one, p, n);
+            one[n] = 0;
+            p = q;
+        };
         int w = 0;
-        char one[2] = {0, 0};
-        for (char ch : t) {
-            one[0] = ch;
+        for (const char* p = t.c_str(); *p;) {
+            nextChar(p);
             w += tf.measure(one) + kTrack;
         }
         w -= kTrack;
         float x = float(cx - w / 2);
         const float y = tf.inkCenterY(t.c_str(), float(oy(23)));
-        for (char ch : t) {
-            one[0] = ch;
+        for (const char* p = t.c_str(); *p;) {
+            nextChar(p);
             tf.draw(x, y, one, active ? col::kHeadText : rgba(80, 88, 88));
             x += float(tf.measure(one) + kTrack);
         }
@@ -274,7 +293,7 @@ void RunUi::drawStore(const game::Run& run, gfx::QuadBatch& qb, const game::Ship
     };
     // Number with its ink centred on cy.
     auto numAt = [&](const gfx::Font& f, int x, int cy, const char* s, uint32_t c) { f.draw(float(x), f.inkCenterY(s, float(cy)), s, c); };
-    char b[64];
+    char b[96];
 
     // Selected item's info, filled while drawing the boxes.
     ItemCard card;
@@ -338,15 +357,15 @@ void RunUi::drawStore(const game::Run& run, gfx::QuadBatch& qb, const game::Ship
                     break;
             }
             if (repair) {
-                snprintf(b, sizeof b, "Cost %d per hull point", it.price);
+                snprintf(b, sizeof b, tl("Cost %d per hull point"), it.price);
                 card.stats.push_back(b);
                 if (it.kind == SI::RepairAll && missing > 0) {
-                    snprintf(b, sizeof b, "Missing hull %d: %d scrap", missing, price);
+                    snprintf(b, sizeof b, tl("Missing hull %d: %d scrap"), missing, price);
                     card.stats.push_back(b);
                     if (run.scrap < price) tip = "Not enough scrap for all of it: repairs as much as you can pay for.";
                 }
             } else {
-                snprintf(b, sizeof b, "In stock: %d", it.count);
+                snprintf(b, sizeof b, tl("In stock: %d"), it.count);
                 card.stats.push_back(b);
             }
         }
@@ -439,7 +458,7 @@ void RunUi::drawStore(const game::Run& run, gfx::QuadBatch& qb, const game::Ship
                         }
                     }
                     std::string nm;
-                    if (it.soldOut) nm = "SOLD";
+                    if (it.soldOut) nm = tl("SOLD");
                     else if (it.kind == SI::Crew) nm = !it.hire.name.empty() ? it.hire.name : c.title;
                     else if (it.kind == SI::Weapon) {
                         const data::WeaponBlueprint* w = is.bps ? is.bps->weapon(it.name.c_str()) : nullptr;
@@ -449,7 +468,7 @@ void RunUi::drawStore(const game::Run& run, gfx::QuadBatch& qb, const game::Ship
                         nm = d && !d->shortId.empty() && is.text ? is.text->get(d->shortId.c_str()) : d && !d->shortText.empty() ? d->shortText : c.title;
                     }
                     if (sm.measure(nm.c_str()) > bx.w - 10) {  // cut with a dot; the info card has the full name
-                        while (nm.size() > 2 && sm.measure((nm + ".").c_str()) > bx.w - 10) nm.pop_back();
+                        while (nm.size() > 2 && sm.measure((nm + ".").c_str()) > bx.w - 10) gfx::utf8PopBack(nm);
                         while (nm.size() > 1 && nm.back() == ' ') nm.pop_back();
                         nm += ".";
                     }
@@ -483,8 +502,8 @@ void RunUi::drawStore(const game::Run& run, gfx::QuadBatch& qb, const game::Ship
                             plat::drawSprites(t->handle, &sp, 1, false);
                         }
                     }
-                    std::string nm = it.soldOut ? std::string("SOLD OUT") : sys ? systemTitle(is, id) : c.title;
-                    while (nm.size() > 2 && bd.measure(nm.c_str()) > 128) nm.pop_back();
+                    std::string nm = it.soldOut ? std::string(tl("SOLD OUT")) : sys ? systemTitle(is, id) : c.title;
+                    while (nm.size() > 2 && bd.measure(nm.c_str()) > 128) gfx::utf8PopBack(nm);
                     numAt(bd, bx.x + 24, bx.y + 10, nm.c_str(), tcol);
                     snprintf(b, sizeof b, "%d", it.price);
                     if (!it.soldOut) {  // body font if it fits right of the gear, else the small one
@@ -495,7 +514,7 @@ void RunUi::drawStore(const game::Run& run, gfx::QuadBatch& qb, const game::Ship
                 if (!s) continue;
                 card = c;
                 card.stats.erase(std::remove_if(card.stats.begin(), card.stats.end(),
-                                                [](const std::string& l) { return l.compare(0, 5, "Cost ") == 0; }),
+                                                [](const std::string& l) { return isCostLine(l); }),
                                  card.stats.end());
                 if (it.kind == SI::Crew) {
                     if (!it.hire.name.empty()) card.title = it.hire.name + " (" + c.title + ")";
@@ -521,7 +540,7 @@ void RunUi::drawStore(const game::Run& run, gfx::QuadBatch& qb, const game::Ship
                 }
                 if (sys) {
                     const data::SystemId old = id == data::SYS_MEDBAY ? data::SYS_CLONEBAY : id == data::SYS_CLONEBAY ? data::SYS_MEDBAY : data::SYS_NONE;
-                    if (old != data::SYS_NONE && ship.system(old)) card.stats.push_back("Replaces your " + systemTitle(is, old));
+                    if (old != data::SYS_NONE && ship.system(old)) card.stats.push_back(tl("Replaces your ") + systemTitle(is, old));
                 }
                 if (it.soldOut) {
                     tip = "Sold out.";
@@ -565,7 +584,7 @@ void RunUi::drawStore(const game::Run& run, gfx::QuadBatch& qb, const game::Ship
             }
             std::string nm = name;
             if (sm.measure(nm.c_str()) > w - 6) {  // cut with a dot (full name on the info card)
-                while (nm.size() > 2 && sm.measure((nm + ".").c_str()) > w - 6) nm.pop_back();
+                while (nm.size() > 2 && sm.measure((nm + ".").c_str()) > w - 6) gfx::utf8PopBack(nm);
                 while (nm.size() > 1 && nm.back() == ' ') nm.pop_back();
                 nm += ".";
             }
@@ -641,7 +660,7 @@ void RunUi::drawStore(const game::Run& run, gfx::QuadBatch& qb, const game::Ship
                 const bool s = isSel(SB::SellAug, k);
                 sk.box(x, y, 137, 24, s);
                 std::string nm = run.itemTitle(n);
-                while (nm.size() > 2 && bd.measure(nm.c_str()) > 129) nm.pop_back();
+                while (nm.size() > 2 && bd.measure(nm.c_str()) > 129) gfx::utf8PopBack(nm);
                 numAt(bd, x + 5, y + 12, nm.c_str(), s ? col::kSel : num);
                 if (s) {
                     card = cardByName(is, n);
@@ -653,7 +672,7 @@ void RunUi::drawStore(const game::Run& run, gfx::QuadBatch& qb, const game::Ship
         }
         if (selBox && selBox->kind != SB::Close) {
             card.stats.erase(std::remove_if(card.stats.begin(), card.stats.end(),
-                                            [](const std::string& l) { return l.compare(0, 5, "Cost ") == 0; }),
+                                            [](const std::string& l) { return isCostLine(l); }),
                              card.stats.end());
         }
         if (selBox && selBox->kind == SB::SellCargo) {
@@ -731,8 +750,11 @@ void RunUi::drawStore(const game::Run& run, gfx::QuadBatch& qb, const game::Ship
         }
     }
     // Key hints + toast.
-    icons->drawRich(sm, float(kInfoX), float(kHintY + 1), sell ? "{L}{R} Tab  {X} Sell  {O} Close" : "{L}{R} Tab  {X} Buy  {O} Close",
-                    rgba(200, 205, 215));
+    {  // right edge of the screen at most (translations run longer): start further left if needed
+        const char* h = sell ? "{L}{R} Tab  {X} Sell  {O} Close" : "{L}{R} Tab  {X} Buy  {O} Close";
+        const int hw = icons->measureRich(sm, h), hx = std::min(kInfoX, plat::kScreenW - 2 - hw);
+        icons->drawRich(sm, float(hx), float(kHintY + 1), h, rgba(200, 205, 215));
+    }
     if (!run.toast.empty())
         sm.drawWrapped(float(kInfoX), float(kHintY + 14), kInfoW, run.toast.c_str(), rgba(255, 220, 120), 0, 1);
     (void)dark;

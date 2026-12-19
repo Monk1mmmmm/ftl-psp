@@ -65,12 +65,14 @@ std::string shipUnlockHint(const data::TextDb& text, const data::Blueprints& bps
     if (layout == 0) snprintf(id, sizeof id, "ship_%s_unlock", f.base);
     else snprintf(id, sizeof id, "ship_PLAYER_SHIP_%s_%d_unlock", f.alias, layout + 1);
     std::string h = text.has(id) ? text.get(id) : "";
-    if (layout == 0 && f.quest >= 0 && h.empty()) h = "Complete this ship's quest.";
+    if (layout == 0 && f.quest >= 0 && h.empty()) h = tl("Complete this ship's quest.");
     // Flagship win with the previous ship of the chain (alt unlock, the game's "Alt Unlock: \1" line).
     for (int i = 0; i < game::Profile::familyCount() && layout == 0; ++i)
         if (game::Profile::family(i).winUnlocks == fam) {
-            std::string alt = std::string("Defeat the Flagship with any layout of the ") +
-                              shipClassName(text, bps, game::Profile::family(i).base) + ".";
+            char altBuf[192];
+            snprintf(altBuf, sizeof altBuf, tl("Defeat the Flagship with any layout of the %s."),
+                     shipClassName(text, bps, game::Profile::family(i).base).c_str());
+            std::string alt = altBuf;
             std::string pre = text.has("alt_unlock") ? text.get("alt_unlock") : "Alt Unlock: \\1";
             const size_t k = pre.find("\\1");
             if (k != std::string::npos) pre.replace(k, 2, alt);
@@ -88,21 +90,21 @@ std::string shipUnlockHint(const data::TextDb& text, const data::Blueprints& bps
             else missing += (missing.empty() ? "" : ", ") + d.name;
         }
         if (total > 0) {
-            char p[48];
-            snprintf(p, sizeof p, " (%d/%d done)", got, total);
+            char p[192];
+            snprintf(p, sizeof p, tl(" (%d/%d done)"), got, total);
             h += p;
-            if (!missing.empty()) h += " To do: " + missing + ".";
+            if (!missing.empty()) h += tl(" To do: ") + missing + ".";
         }
     } else if (layout == 2) {  // Type C needs Type B first
-        if (!profile.unlocked(game::Profile::blueprint(fam, 1))) h += " (Type B is still locked.)";
+        if (!profile.unlocked(game::Profile::blueprint(fam, 1))) h += tl(" (Type B is still locked.)");
     } else if (layout == 0 && std::string(f.base) == "PLAYER_SHIP_ANAEROBIC") {  // Lanius: 4 other ships
         int n = 0;
         for (int i = 1; i < game::Profile::familyCount(); ++i)
             if (std::string(game::Profile::family(i).base) != "PLAYER_SHIP_ANAEROBIC" &&
                 profile.unlocked(game::Profile::blueprint(i, 0)))
                 ++n;
-        char p[48];
-        snprintf(p, sizeof p, " (%d/4 unlocked)", n > 4 ? 4 : n);
+        char p[192];
+        snprintf(p, sizeof p, tl(" (%d/4 unlocked)"), n > 4 ? 4 : n);
         h += p;
     }
     return h;
@@ -154,6 +156,11 @@ bool Hangar::unlocked(int fam, int layout) const {
     return exists(fam, layout) && profile->unlocked(game::Profile::blueprint(fam, layout));
 }
 
+bool Hangar::aeBlocked(int fam, int layout) const {
+    return settings && !settings->advanced && exists(fam, layout) &&
+           bps->isAdvancedOnly(game::Profile::blueprint(fam, layout).c_str());
+}
+
 void Hangar::select(int fam, int layout) {
     if (!exists(fam, layout)) return;
     fam_ = fam;
@@ -199,7 +206,7 @@ std::string Hangar::tx(const char* id, const char* fallback) const {
 std::string Hangar::fit(const gfx::Font& f, const std::string& s, int w) const {
     if (f.measure(s.c_str()) <= w) return s;
     std::string t = s;
-    while (!t.empty() && f.measure((t + "..").c_str()) > w) t.pop_back();
+    while (!t.empty() && f.measure((t + "..").c_str()) > w) gfx::utf8PopBack(t);
     while (!t.empty() && t.back() == ' ') t.pop_back();
     return t + "..";
 }
@@ -234,6 +241,7 @@ void Hangar::layoutWidgets() {
         }
     }
     set(wStart, kRX, 23, kRW, 30);
+    set(wAeOff, kRX + 4, 69, kRW / 2 - 5, 15);
     set(wAeOn, kRX + kRW / 2 + 1, 69, kRW / 2 - 5, 15);
     if (!previewOk_) return;
     const int cy = kBY + 13, ch = kBH - 16;
@@ -289,14 +297,14 @@ void Hangar::move(int dx, int dy) {
 }
 
 void Hangar::cycle(int dir) {
-    // Next / previous ship with an unlocked layout (locked ships are only reachable from the LIST);
-    // lands on its first unlocked layout.
+    // Next / previous ship with a playable layout (locked ships, and AE ships with AE content off, are
+    // only reachable from the LIST); lands on its first playable layout.
     const int n = game::Profile::familyCount();
     int f = fam_;
     for (int k = 0; k < n - 1; ++k) {
         f = (f + dir + n) % n;
         for (int l = 0; l < 3; ++l)
-            if (unlocked(f, l)) {
+            if (playable(f, l)) {
                 select(f, l);
                 sound = "hoverBeep";
                 return;
@@ -309,7 +317,7 @@ void Hangar::randomShip() {
     int opts[32], n = 0;
     for (int f = 0; f < game::Profile::familyCount(); ++f)
         for (int l = 0; l < 3 && n < 32; ++l)
-            if (unlocked(f, l)) opts[n++] = f * 4 + l;
+            if (playable(f, l)) opts[n++] = f * 4 + l;
     if (n == 0) return;
     int pick = opts[xorshift(rng_) % uint64_t(n)];
     if (n > 1 && pick == fam_ * 4 + layout_) pick = opts[(xorshift(rng_) % uint64_t(n - 1) + 1 + 0) % uint64_t(n)];
@@ -342,6 +350,14 @@ void Hangar::activate(int w) {
         case wHard:
             if (settings) {
                 settings->difficulty = w - wEasy;
+                settings->save();
+            }
+            sound = "hoverBeep";
+            break;
+        case wAeOff:
+        case wAeOn:
+            if (settings) {
+                settings->advanced = w == wAeOn;
                 settings->save();
             }
             sound = "hoverBeep";
@@ -447,7 +463,7 @@ Hangar::Result Hangar::update(const plat::InputState& in) {
     if (in.pressed & BTN_SQUARE) activate(wHide);
     const bool start = (in.pressed & BTN_START) || ((in.pressed & BTN_CROSS) && focus_ == wStart);
     if (start) {
-        if (unlocked(fam_, layout_) && previewOk_) {
+        if (playable(fam_, layout_) && previewOk_) {
             sound = "hoverBeep";
             return Result::Start;
         }
@@ -512,10 +528,10 @@ void Hangar::drawPreview() {
     v.scale = viewScale_;
     v.ox = viewOx_;
     v.oy = viewOy_;
-    const bool open = unlocked(fam_, layout_);
+    const bool open = playable(fam_, layout_);
     const data::ShipBlueprint* bp = bps->ship(bp_.c_str());
-    if (hideRooms_ || !open) {  // the hull alone (locked ships: a dark silhouette)
-        char p[96];
+    if (hideRooms_ || !open) {  // the hull alone (locked ships, AE ships with AE off: a dark silhouette)
+        char p[192];
         snprintf(p, sizeof p, "img/ship/%s_base.png", bp ? bp->img.c_str() : "");
         if (const gfx::Texture* t = tc_->get(p)) {
             float x0, y0, x1, y1;
@@ -529,8 +545,12 @@ void Hangar::drawPreview() {
         view_->draw(v, q, *sim_);
         q.flush();
     }
-    if (!open) {  // unlock hint over the ship
-        const std::string h = shipUnlockHint(*text, *bps, *profile, achievements, fam_, layout_);
+    if (!open) {  // unlock hint over the ship (AE ships with AE content off: the game's AE warning)
+        const bool ae = unlocked(fam_, layout_);
+        std::string h = ae ? tx("hangar_advanced_warning", "ENABLE ADVANCED EDITION CONTENT TO ACCESS")
+                           : shipUnlockHint(*text, *bps, *profile, achievements, fam_, layout_);
+        for (size_t k; (k = h.find("\\n")) != std::string::npos;) h.replace(k, 2, " ");
+        for (char& c : h) if (c == '\n') c = ' ';
         const gfx::Font& f = *skin.small;
         const int w = kPX1 - kPX0 - 16, lh = 10;
         int n = f.drawWrapped(0, 0, w - 10, h.c_str(), 0, 0, 1 << 20, true);
@@ -540,7 +560,7 @@ void Hangar::drawPreview() {
         q.rect(kPX0 + 8, by, w, bh, rgba(0, 0, 0, 215));
         outline(q, kPX0 + 8, by, w, bh, rgba(150, 150, 150));
         q.flush();
-        const char* l = "LOCKED";
+        const char* l = ae ? "ADVANCED EDITION" : "LOCKED";
         skin.head->draw(float(kPX0 + 8 + (w - skin.head->measure(l)) / 2), skin.head->inkCenterY(l, float(by + 9)), l, kRed);
         lines(f, kPX0 + 13, by + 17, w - 10, h, kText, n, lh);
     }
@@ -665,19 +685,19 @@ void Hangar::drawRight() const {
     static const char* const kFb[3] = {"EASY", "NORMAL", "HARD"};
     const int diff = settings ? settings->difficulty : 1;
     for (int d = 0; d < 3; ++d) choice(r_[wEasy + d], tx(kId[d], kFb[d]).c_str(), d == diff, true, focus_ == wEasy + d);
-    // START (disabled for a locked ship)
+    // START (disabled for a locked ship, or an AE ship with AE content off)
     {
-        const bool ok = unlocked(fam_, layout_) && previewOk_;
+        const bool ok = playable(fam_, layout_) && previewOk_;
         choice(r_[wStart], tx("start_button", "START").c_str(), focus_ == wStart && ok, ok, focus_ == wStart, skin.title);
     }
-    // Advanced Edition Content: always enabled in this port.
+    // Advanced Edition Content: DISABLED / ENABLED for the next run.
     // Compact (one title line) so the ship description below gets the room.
     skin.window(kRX, 56, kRW, 31);
     lines(*skin.small, kRX + 5, 57, kRW - 10, "Advanced Edition", kHeadText, 1, 9);
     {
-        const Rect off{kRX + 4, 69, kRW / 2 - 5, 15, true};
-        choice(off, tx("advanced_off_button", "DISABLED").c_str(), false, false, false);
-        choice(r_[wAeOn], tx("advanced_on_button", "ENABLED").c_str(), true, true, focus_ == wAeOn);
+        const bool ae = !settings || settings->advanced;
+        choice(r_[wAeOff], tx("advanced_off_button", "DISABLED").c_str(), !ae, true, focus_ == wAeOff);
+        choice(r_[wAeOn], tx("advanced_on_button", "ENABLED").c_str(), ae, true, focus_ == wAeOn);
     }
     // Ship class, layout and description.
     skin.panel(kRX, 90, kRW, kBY - 2 - 90);
@@ -771,7 +791,7 @@ void Hangar::drawTooltip() const {
         const int i = focus_ - wAch0;
         if (i < int(ach.size())) {
             title = ach[size_t(i)]->name;
-            body = ach[size_t(i)]->desc + (profile->hasAchievement(ach[size_t(i)]->id) ? " (Earned)" : " (Not earned yet)");
+            body = ach[size_t(i)]->desc + (profile->hasAchievement(ach[size_t(i)]->id) ? tl(" (Earned)") : tl(" (Not earned yet)"));
         }
     } else if (focus_ == wTrophy) {
         title = profile->won(bp_) ? "Victory" : "No victory yet";
@@ -783,7 +803,7 @@ void Hangar::drawTooltip() const {
         const int i = focus_ - wCrew0;
         const ItemCard card = crewCard(src, sim_->crew(i).race);
         title = i < int(crewNames_.size()) ? crewNames_[size_t(i)] : sim_->crew(i).name;
-        body = (card.valid() ? card.title + ". " : std::string()) + tx("crewbox_customize", "CUSTOMIZE") + ": press X to rename.";
+        body = (card.valid() ? card.title + ". " : std::string()) + tx("crewbox_customize", "CUSTOMIZE") + tl(": press X to rename.");
     } else if (focus_ >= wWeap0 && focus_ < wWeap0 + 4 && previewOk_ && focus_ - wWeap0 < int(sim_->weapons().size())) {
         const ItemCard c = weaponCard(src, *sim_->weapons()[size_t(focus_ - wWeap0)].bp);
         title = c.title;
@@ -797,8 +817,12 @@ void Hangar::drawTooltip() const {
         title = c.title;
         body = c.desc;
     } else if (focus_ == wAeOn) {
-        title = tx("hangar_advanced_title", "Advanced Edition Content");
-        body = "Always enabled in this version.";
+        title = tx("advanced_on_title", "Advanced Content");
+        body = tx("advanced_on_text", "New systems, weapons, alien race, and more! Recommended for experienced players.");
+    } else if (focus_ == wAeOff) {
+        title = tx("advanced_off_title", "Default Content");
+        body = tx("advanced_off_text", "The default Faster Than Light experience.") +
+               tl(" No Lanius, no Type C ships, no AE systems, weapons, drones, augments or events.");
     }
     if (title.empty()) return;
     gfx::QuadBatch& q = *skin.qb;
@@ -859,7 +883,7 @@ void Hangar::drawGrid() const {
         }
         if (ex) {
             const data::ShipBlueprint* bp = bps->ship(game::Profile::blueprint(f, gridType_).c_str());
-            char p[96];
+            char p[192];
             snprintf(p, sizeof p, "img/customizeUI/miniship_%s.png", bp ? bp->img.c_str() : "");
             const gfx::Texture* mt = skin.tex(p);
             if (!mt) {
@@ -883,7 +907,7 @@ void Hangar::drawGrid() const {
             achievements ? achievements->forShip(game::Profile::family(f).base) : std::vector<const data::AchievementDef*>();
         for (int i = 0; i < 3 && i < int(ach.size()); ++i, mx += 15) {
             const bool got = profile->hasAchievement(ach[size_t(i)]->id);
-            char p[48];
+            char p[192];
             snprintf(p, sizeof p, "img/achievements/S_%d_%s.png", i + 1, got ? "on" : "off");
             if (!skin.art(p, float(mx), float(my), 0.875f)) {
                 q.rect(mx, my, 12, 12, got ? kSel : kDim);
@@ -899,11 +923,15 @@ void Hangar::drawGrid() const {
         const int iy = y0 + 2 * rowH + 2, iw = ww - 2 * (x0 - wx);
         const bool ex = exists(gridSel_, gridType_);
         std::string name = shipClassName(*text, *bps, game::Profile::blueprint(gridSel_, 0));
-        name += std::string("  -  Type ") + char('A' + gridType_);
+        name += tl("  -  Type ") + std::string(1, char('A' + gridType_));
         lines(*skin.body, x0, iy, iw, name, kSel, 1, 12);
         std::string info;
-        if (!ex) info = std::string("This ship has no Type ") + char('A' + gridType_) + " layout.";
-        else if (!unlocked(gridSel_, gridType_)) info = "LOCKED: " + shipUnlockHint(*text, *bps, *profile, achievements, gridSel_, gridType_);
+        if (!ex) {
+            char b[128];
+            snprintf(b, sizeof b, tl("This ship has no Type %c layout."), char('A' + gridType_));
+            info = b;
+        } else if (!unlocked(gridSel_, gridType_)) info = tl("LOCKED: ") + shipUnlockHint(*text, *bps, *profile, achievements, gridSel_, gridType_);
+        else if (aeBlocked(gridSel_, gridType_)) info = tl("Unlocked. Advanced Edition ship: set Advanced Edition content to ENABLED to play it.");
         else info = "Unlocked.";
         lines(*skin.small, x0, iy + 13, iw, info, kText, 4, 10);
     }

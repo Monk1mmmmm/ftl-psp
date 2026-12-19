@@ -117,7 +117,7 @@ def entries() -> list[tuple[str, bytes, bool]]:
               b'<animSheet name="cr" w="140" h="35" fw="35" fh="35">people/human_base.png</animSheet>\n', False))
     e.append(("data/blueprints.xml", b"<shipBlueprint name=\"TEST\"><class>Test</class></shipBlueprint>\n" * 50, True))
     e.append(("data/text_misc.xml", "<text name=\"x\">café</text>\n".encode(), False))
-    e.append(("data/text-de.xml", b"<text/>", False))  # excluded
+    e.append(("data/text-de.xml", b"<text/>", False))  # a translation
     e.append(("img/ship/test_base.png", _noise_image(300, 200, 1), False))
     e.append(("img/ship/test_big.png", _noise_image(1500, 700, 2), True))  # shrunk to fit
     e.append(("img/main_menus/main_base2.png", _noise_image(1280, 720, 3), False))  # full screen
@@ -126,7 +126,7 @@ def entries() -> list[tuple[str, bytes, bool]]:
     e.append(("img/effects/fx_sheet.png", _noise_image(128, 32, 6), False))
     e.append(("img/effects/door_sheet.png", _flat_image(175, 70, 8, 7), False))
     e.append(("img/people/human_base.png", _noise_image(140, 35, 8), False))
-    e.append(("img/loc-de/x.png", _flat_image(8, 8, 2, 9), False))  # excluded
+    e.append(("img/loc-de/x.png", _flat_image(8, 8, 2, 9), False))  # translated art
     for word in ("tutorial", "options", "stats", "credits"):
         for st in ("on", "select2", "off"):
             e.append((f"img/main_menus/{word}_{st}.png", _menu_word(word, st), False))
@@ -163,6 +163,22 @@ def write_dat(path: str, items: list[tuple[str, bytes, bool]]) -> None:
         f.write(blobs)
 
 
+def write_mod(path: str) -> None:
+    """A small Slipstream mod for the converter's --mod (XML edits, a raw append, a new image)."""
+    import zipfile
+    files = {
+        "data/blueprints.xml.append": '<mod:findName type="shipBlueprint" name="TEST"><mod-append:modded/>'
+                                      '</mod:findName>\n<shipBlueprint name="FAKE_MOD_SHIP"/>\n',
+        "data/text_misc.xml.rawappend": '<text name="fake_mod">modded</text>\n',
+        "img/ship/fake_mod_base.png": _noise_image(48, 24, 7),
+        "mod-appendix/metadata.xml": "<metadata><title>Fake mod</title><version>1.0</version></metadata>",
+    }
+    with zipfile.ZipFile(path, "w") as z:
+        for k, v in files.items():
+            info = zipfile.ZipInfo(k, date_time=(2020, 1, 1, 0, 0, 0))
+            z.writestr(info, v)
+
+
 def main(argv: list[str]) -> int:
     if len(argv) != 1:
         print(__doc__, file=sys.stderr)
@@ -172,6 +188,7 @@ def main(argv: list[str]) -> int:
     write_dat(os.path.join(argv[0], "ftl.dat"), items)
     with open(os.path.join(argv[0], "FTLGame.exe"), "wb") as f:
         f.write(b"MZ" + bytes(range(256)) * 64)
+    write_mod(os.path.join(argv[0], "fake_mod.ftl"))
     print(f"wrote {argv[0]}/ftl.dat ({len(items)} entries, music {'yes' if any(n.startswith('audio/music') for n, _, _ in items) else 'no'})")
     return 0
 

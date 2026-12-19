@@ -22,7 +22,7 @@ PSP-1000 (32 MB, ~18 MB heap) is supported by the same EBOOT with smaller caches
 
 ## Decisions
 
-English only. Advanced Edition on. Binary-only release (EBOOT + packaged converter), repo private.
+All the game's languages (Options > Language, default English; docs/mechanics/language.md). Advanced Edition on. Binary-only release (EBOOT + packaged converter), repo private.
 
 ## Environment
 
@@ -57,7 +57,8 @@ docs/              outline, mechanics notes, format notes (formats/ftl-dat.md, f
   600 frames. Details + measurements: `docs/performance.md`.
 - Desktop run: `build/desktop/ftlpsp_desktop` (reads `out/FTLPSP.PAK`; env `FTLPSP_DATA=dir/` overrides)
   keys: arrows, Z=X, X=O, A=□, S=△, Q=L, W=R, Enter=Start, Backspace=Select, IJKL=nub
-  automation env: `FTLPSP_FRAMES=N FTLPSP_SCREENSHOT=x.bmp FTLPSP_PRESS="frame:mask,..."` (mask = plat::Button bits)
+  automation env: `FTLPSP_FRAMES=N FTLPSP_SCREENSHOT=x.bmp FTLPSP_PRESS="frame:mask,..."` (mask = plat::Button bits),
+  `FTLPSP_NUB="frame:x:y,..."` (nub held at x, y in -127..127 from that frame on)
   headless: `SDL_VIDEODRIVER=dummy` (software renderer; backend falls back to straight alpha, screenshots match)
   combat test hooks: `FTLPSP_AUTOPLAY=1` (AI plays the player ship, logs ship state every 5 s),
   `FTLPSP_SHIP=PLAYER_SHIP_HARD FTLPSP_ENEMY=REBEL_FAT FTLPSP_SECTOR=1..8`,
@@ -66,9 +67,11 @@ docs/              outline, mechanics notes, format notes (formats/ftl-dat.md, f
   `FTLPSP_SENSORS=n` (force the effective sensor level),
   `FTLPSP_TEXBUDGET_KB=n` (texture cache budget; 1024 under ASan = trim stress test),
   `FTLPSP_HANGAR=1` (boot into the hangar; `FTLPSP_SHIP` = ship shown),
+  `FTLPSP_ADVANCED=0|1` (new runs without / with Advanced Edition content; default: the hangar setting),
   `FTLPSP_CREDITS=1|2` (menu / victory credits screen, `FTLPSP_CREDITS_AT=px` scrolls ahead; use >= 20 frames),
   `FTLPSP_ENV=PDS[:player|enemy|all]` (sandbox fight with that hazard; needs `FTLPSP_SANDBOX=1`),
   `FTLPSP_GAMEOVER=1|2` (end the first run at once: defeat / victory dialog, records it; victory rolls the credits first),
+  `FTLPSP_LANG=de|es|fr|it|pl|pt|ru|ja|zh-Hans` (language for this run, overrides settings.ini),
   `FTLPSP_STATS=1` (open the stats screen as from the main menu; use `FTLPSP_PROFILE=<scratch file>` for fake records),
   `FTLPSP_STORE=1|crew,systems,weapons,drones,augments` (run mode: open a fresh store at the start beacon, sections in
   that order or random with `1`; `FTLPSP_STORE_SCRAP=n` sets scrap, `FTLPSP_STORE_DAMAGE=n` damages the hull first)
@@ -79,11 +82,19 @@ docs/              outline, mechanics notes, format notes (formats/ftl-dat.md, f
 - PSP emulator: build memstick dir `<scratch>/ms/PSP/GAME/FTLPSP/` with EBOOT + PAK, then
   `PPSSPPHeadless --memstick=<scratch>/ms --timeout-emulated=5 --press=SEC:PSPMASK:DUR,... --screenshot-at=SEC:<scratch>/p.png <scratch>/ms/PSP/GAME/FTLPSP/EBOOT.PBP`
   (PSP masks: 0x10 up, 0x40 down, 0x100 L, 0x200 R, 0x1000 △, 0x2000 ○, 0x4000 ✕, 0x8000 □)
-- Converter tests run in ctest (`tests/test_img.py`, `tests/test_owner.py`, synthetic data only). If `bin/` is a
+- Converter tests run in ctest (`tests/test_img.py`, `tests/test_owner.py`, synthetic data only; `tests/test_ui_text.py`
+  checks our own UI text translations in `tools/ui_text.py` against every `tl("...")` in `src/`). If `bin/` is a
   symlink (worktree), configure with `-DFTLPSP_PYTHON=<main repo>/bin/python` (a venv needs its own dir tree).
 - Extract game data for inspection (gitignored): `./bin/python -I tools/ftldat.py extract "<ftl.dat>" extracted --filter 'data/*'`
 - Assets: `./bin/python -I tools/convert.py --ftl-dat "<ftl.dat>" --out out/FTLPSP.PAK [--preview out/preview]
   [--audio-rate 22050|44100] [--no-music] [--game-exe PATH]` (~10 s, ~159 MB at 22 kHz, writes `out/FTLPSP_report.json`)
+- Mods (`docs/formats/mods.md`): Slipstream `.ftl` / `.zip` / folders via `--mod FILE` (repeat, load order) or
+  `--mods-dir DIR` (name order; the converter zip's `mods/` folder, the web page's mod list). `tools/mods.py` applies
+  `.xml.append` (`mod:` find tags incl. Blizz's fork), `.rawappend`, `.rawclobber` and file replacements in
+  the main process (workers only read replaced images / sounds); Hyperspace (`hyperspace.xml`, `.lua`) and
+  ftlman Lua mods are refused with the reason. `tools/mods.py check|patch` checks mods / writes patched files.
+  PAK gets `meta/mods.txt`. Tests: `tests/test_mods.py`; `make_fake_dat.py` also writes `fake_mod.ftl` (Pages CI
+  compares native vs Pyodide with it). User mods are never committed (same rule as game assets).
 - Browser converter (GitHub Pages, `web/`, details in `web/README.md`): the same `tools/*.py` under Pyodide in a
   Web Worker, the audio helper built with Emscripten (version must match Pyodide's) as a side module.
   `./bin/python -I web/build_site.py build/web [--pyodide-url ./pyodide/]` (needs `emcc` 5.0.3, emsdk in `~/emsdk`).

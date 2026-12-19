@@ -44,7 +44,9 @@ with tempfile.TemporaryDirectory() as d:
     for n in ("meta/owner.txt", "data/blueprints.xml", "img/ship/test_base.png", "img/people_ui/human_base.png",
               "img/main_menus/load_on.png", "fonts/test.font", "fonts/test.font#0", "audio/waves/ui/click.wav"):
         check(n in names, f"missing entry {n}")
-    for n in ("data/text-de.xml", "img/loc-de/x.png", "readme.txt"):
+    for n in ("data/text-de.xml", "img/loc-de/x.png"):  # translations (language switching)
+        check(n in names, f"translation entry {n} missing")
+    for n in ("readme.txt",):
         check(n not in names, f"excluded entry {n} present")
     check(rd.read("data/text_misc.xml") == "<text name=\"x\">café</text>\n".encode(), "data XML not verbatim")
     check(b"name=FTLGame.exe\n" in rd.read("meta/owner.txt"), "owner metadata")
@@ -111,6 +113,17 @@ with tempfile.TemporaryDirectory() as d:
     im = Image.open(io.BytesIO(sec["ICON0.PNG"]))
     check(im.size == (144, 80) and abs(im.getpixel((70, 40))[0] - 200) < 8 and im.getpixel((70, 40))[1] < 20, "--xmb-icon not used")
     check(Image.open(io.BytesIO(sec["PIC1.PNG"])).size == (480, 272), "--xmb-background fallback")
+
+# CJK fallback fonts (language switching): a .font cut down to the kept codepoints, repacked.
+import struct  # noqa: E402
+
+import font  # noqa: E402
+
+fnt, pages = font.subset_font(make_fake_dat._font(), {66, 0x65E5})
+cnt, npages = struct.unpack_from("<HH", fnt, 4)
+cp, gx, gy, gw, gh = struct.unpack_from("<IHHBB", fnt, font.FNT_HDR_SIZE)
+check(fnt[:2] == b"FN" and cnt == 1 and npages == 1 and len(pages) == 1, "subset_font: one glyph, one page")
+check((cp, gx, gy, gw, gh) == (66, 0, 0, 7, 10), f"subset_font: glyph record {(cp, gx, gy, gw, gh)}")
 
 print("convert tests:", "OK" if not fails else f"{fails} FAILED")
 sys.exit(1 if fails else 0)

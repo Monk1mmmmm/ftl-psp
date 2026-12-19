@@ -11,7 +11,7 @@ user supplies their own `ftl.dat`, a PC-side tool converts it to a PSP data pack
   docs (FTL wiki, modding docs for blueprints/events/ship layouts), and observation of the running game.
   No decompiling/disassembling `FTLGame.exe`, no copying code from leaked/decompiled sources.
 - Non-commercial fan project. Game logic driven by the original XML, so mods (Slipstream-style
-  `.ftl` patches) can be supported later almost for free.
+  `.ftl` patches) are applied by the converter (`docs/formats/mods.md`). Hyperspace mods (Multiverse) are out of scope.
 
 ## 2. Source data facts (verified on user install, v1.6.14)
 

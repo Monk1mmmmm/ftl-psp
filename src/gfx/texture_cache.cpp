@@ -1,12 +1,69 @@
 #include "gfx/texture_cache.h"
 
+#include <stdio.h>
+#include <string.h>
+
 namespace gfx {
+
+namespace {
+char g_lang[12] = "";  // "" = English
+constexpr int kMaxCaches = 8;
+TextureCache* g_caches[kMaxCaches] = {};
+}  // namespace
+
+TextureCache::TextureCache(const core::Pak& pak) : pak_(pak) {
+    for (TextureCache*& c : g_caches)
+        if (!c) {
+            c = this;
+            break;
+        }
+}
+
+TextureCache::~TextureCache() {
+    clear();
+    for (TextureCache*& c : g_caches)
+        if (c == this) c = nullptr;
+}
+
+void TextureCache::setLanguage(const char* lang) {
+    if (!lang || !strcmp(lang, "en")) lang = "";
+    if (!strcmp(lang, g_lang)) return;
+    snprintf(g_lang, sizeof g_lang, "%s", lang);
+    for (TextureCache* c : g_caches)
+        if (c) c->dropLocalized();
+}
+
+bool TextureCache::locName(const char* name, char* out, size_t n) const {
+    if (!g_lang[0] || strncmp(name, "img/", 4) != 0) return false;
+    snprintf(out, n, "img/loc-%s/%s", g_lang, name + 4);
+    return pak_.find(out) != nullptr;
+}
+
+void TextureCache::dropLocalized() {
+    char ln[256];
+    for (auto it = map_.begin(); it != map_.end();) {
+        Entry& e = it->second;
+        if (!e.pins && (e.loc || locName(it->first.c_str(), ln, sizeof ln))) {
+            bytes_ -= e.tex.bytes;
+            freeTexture(e.tex);
+            it = map_.erase(it);
+        } else {
+            ++it;
+        }
+    }
+}
 
 const Texture* TextureCache::get(const char* name) {
     auto it = map_.find(name);
     if (it == map_.end()) {
         Entry e;
-        if (pak_.find(name)) loadTexture(pak_, name, e.tex);
+        char ln[256];
+        if (locName(name, ln, sizeof ln)) {
+            loadTexture(pak_, ln, e.tex);
+            e.loc = true;
+        } else if (pak_.find(name)) {
+            loadTexture(pak_, name, e.tex);
+        }
         bytes_ += e.tex.bytes;
         it = map_.emplace(name, e).first;
     }

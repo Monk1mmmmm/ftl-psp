@@ -32,3 +32,10 @@ footer a { color: var(--dim); }
 .art figcaption { color: var(--dim); font-size: 0.85rem; margin-top: 4px; }
 details summary { cursor: pointer; color: var(--dim); margin: 6px 0; }
 button.small { padding: 5px 12px; font-size: 0.9rem; font-weight: 500; }
+ol.mods { padding-left: 1.4em; margin: 8px 0 0; }
+ol.mods li { margin: 6px 0; }
+ol.mods .name { font-weight: 600; overflow-wrap: anywhere; }
+ol.mods .ok { color: #7fd17f; }
+ol.mods .bad { color: #f07a6a; }
+ol.mods .note { color: var(--dim); font-size: 0.85rem; }
+ol.mods button { padding: 1px 8px; margin-left: 4px; font-size: 0.85rem; font-weight: 500; }

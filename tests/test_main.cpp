@@ -8,6 +8,7 @@
 #include "core/str.h"
 #include "core/xml.h"
 #include "ui/hybrid_input.h"
+#include <math.h>
 
 int g_fail = 0, g_pass = 0;
 void testSim();
@@ -21,6 +22,7 @@ void testMeta();
 void testOwner();
 void testProgression();
 void testScore();
+void testAdvanced();
 void testAudioClock();
 #define CHECK(cond)                                                       \
     do {                                                                  \
@@ -350,9 +352,65 @@ static void testJumpButton() {
     CHECK(q.count == 1 && q.items[0].type == ui::Cmd::RoomAction && q.items[0].a == 4);
 }
 
+// Beam direction pick: the nub points the beam (cursor on the line from the start), once it was centred.
+static void testBeamStick() {
+    ui::TargetSet t;
+    ui::HybridInput hi;
+    ui::CommandQueue q;
+    plat::InputState in{};
+    hi.setCursor(300, 100);
+    hi.setTargeting(true);
+    in.ax = 127;  // still held from moving to the start: ignored, the cursor stays
+    hi.setBeamAim(true, 300, 100);
+    hi.update(in, t, q);
+    CHECK(hi.cursorX() == 300 && hi.cursorY() == 100 && !hi.beamStick());
+    in.ax = 0;
+    hi.update(in, t, q);
+    in.ax = 0;
+    in.ay = -127;  // straight up
+    hi.update(in, t, q);
+    CHECK(hi.beamStick() && fabsf(hi.cursorX() - 300) < 0.01f && fabsf(hi.cursorY() - (100 - 44)) < 0.01f);
+    in.ax = 6;  // ~3 degrees off: snaps to straight up
+    hi.update(in, t, q);
+    CHECK(fabsf(hi.cursorX() - 300) < 0.01f);
+    in.ax = 90;  // up-right ~35 degrees from up, past the snap: follows (smoothed) and stays after release
+    in.ay = -90;
+    for (int i = 0; i < 30; ++i) hi.update(in, t, q);
+    in.ax = in.ay = 0;
+    hi.update(in, t, q);
+    CHECK(fabsf((hi.cursorX() - 300) + (hi.cursorY() - 100)) < 0.1f && hi.cursorX() > 320);
+    in.ax = 40;  // small push (below the aim threshold): no change, no free cursor drift
+    const float x = hi.cursorX();
+    hi.update(in, t, q);
+    CHECK(hi.cursorX() == x);
+    in.ax = 127;  // right, start near the screen edge: the radius shrinks to stay on screen
+    in.ay = 0;
+    hi.setBeamAim(true, 470, 100);
+    for (int i = 0; i < 30; ++i) hi.update(in, t, q);
+    CHECK(hi.cursorY() == 100 && hi.cursorX() > 470 && hi.cursorX() <= plat::kScreenW - 1);
+    in.held = in.pressed = plat::BTN_CROSS;  // X off the enemy rooms confirms
+    hi.update(in, t, q);
+    CHECK(q.count == 1 && q.items[0].type == ui::Cmd::TargetRoom && q.items[0].a == -1);
+    hi.setBeamStickEnabled(false);  // option off: the nub moves the cursor freely
+    q.clear();
+    in = plat::InputState{};
+    in.ax = 127;
+    hi.setCursor(400, 100);
+    hi.update(in, t, q);
+    CHECK(hi.cursorX() > 400 && !hi.beamStick());
+    hi.setBeamStickEnabled(true);
+    hi.setBeamAim(false);
+    hi.setTargeting(false);
+    in = plat::InputState{};
+    in.ax = 127;  // normal cursor again
+    hi.update(in, t, q);
+    CHECK(hi.cursorX() > x || hi.cursorX() >= plat::kScreenW - 1);
+}
+
 int main() {
     testWeaponPress();
     testJumpButton();
+    testBeamStick();
     testXml();
     testDpadSnap();
     testShipFocus();
@@ -367,6 +425,7 @@ int main() {
     testOwner();
     testProgression();
     testScore();
+    testAdvanced();
     testAudioClock();
     testStr();
     testPcgReference();

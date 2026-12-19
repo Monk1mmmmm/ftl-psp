@@ -34,6 +34,11 @@ constexpr int kBaseTurnsLost = 3;   // turns at the base until it falls
 constexpr int kWarnPerTurn = 2;     // beacons the Rebels mark per turn (UNVERIFIED)
 constexpr const char* kSecretSector = "CRYSTAL_HOME";  // <secretSector/> destination
 const char* const kRaces[] = {"human", "engi", "mantis", "rock", "energy", "slug", "anaerobic"};
+// A random crew race; the Lanius (last) only with Advanced Edition content.
+const char* randomRace(core::Rng& rng, bool advanced) {
+    const uint32_t n = sizeof kRaces / sizeof kRaces[0];
+    return kRaces[rng.below(advanced ? n : n - 1)];
+}
 Run::ChoiceView plainChoice(const char* text) {
     Run::ChoiceView v;
     v.text = text;
@@ -85,6 +90,8 @@ void Run::start(const data::Blueprints& bps, const data::EventDb& ev, const data
     seed_ = seed;
     rng_ = core::Rng(seed, 31);
     if (difficulty < kEasy || difficulty > kHard) difficulty = kNormal;
+    bps.setAdvanced(advanced);
+    ev.setAdvanced(advanced);
     scrap = difficulty == kEasy ? 30 : difficulty == kHard ? 0 : 10;  // FTL wiki "Score"
     fuel = kStartFuel;
     sector = 1;
@@ -140,6 +147,7 @@ void Run::snapshot(Pending p) {
     w.key("ship_bp").s(shipName);
     if (!shipDisplayName.empty()) w.key("ship_name").s(shipDisplayName);
     w.key("difficulty").i(difficulty);
+    w.key("advanced").i(advanced);
     w.key("run").u64(seed_).i(scrap).i(fuel).i(sector).i(jumps).i(cur_).f(fleetX_).i(int(p));
     w.key("rng").u64(rng_.state()).u64(rng_.increment());
     w.key("sector_name").s(sectorName_);
@@ -219,6 +227,7 @@ bool Run::restore(const std::string& blob, const data::Blueprints& bps, const da
     bossFight_ = bossAuto_ = won_ = false;
     devSkipped = false;
     difficulty = kNormal;  // saves from before difficulty select
+    advanced = true;       // saves from before the AE choice
     shipDisplayName.clear();  // saves without a hangar name use the blueprint's
     tree_.clear();
     Pending pend = Pending::None;
@@ -236,6 +245,8 @@ bool Run::restore(const std::string& blob, const data::Blueprints& bps, const da
         } else if (r.is("difficulty")) {
             difficulty = int(r.i(0));
             if (difficulty < kEasy || difficulty > kHard) difficulty = kNormal;
+        } else if (r.is("advanced")) {
+            advanced = r.i(0) != 0;
         } else if (r.is("run")) {
             seed_ = r.u64(0);
             scrap = int(r.i(1));
@@ -352,6 +363,8 @@ bool Run::restore(const std::string& blob, const data::Blueprints& bps, const da
             break;
         }
     }
+    bps.setAdvanced(advanced);
+    ev.setAdvanced(advanced);
     for (int b : legacyStock) beacons_[size_t(b)].stock.clear();
     const int n = int(beacons_.size());
     bool linksOk = n > 0;
@@ -672,8 +685,8 @@ void Run::waitForRescue() {
     fleetX_ += kFleetStep;
     int f = rng_.range(1, 3);
     fuel += f;
-    char m[96];
-    snprintf(m, sizeof m, "A passing trader answers your distress call: +%d fuel. The fleet draws closer.", f);
+    char m[256];
+    snprintf(m, sizeof m, tl("A passing trader answers your distress call: +%d fuel. The fleet draws closer."), f);
     toast = m;
     if (finalSector()) {
         finalTurn();
@@ -778,15 +791,16 @@ void Run::finalTurn() {
     // destroyed"): the turn it arrives on doesn't count, so the countdown starts at 3.
     if (!wasAtBase) {
         baseTurns_ = 0;
-        char m[96];
-        snprintf(m, sizeof m, "The flagship has reached the Federation base! %d turns until it falls.", kBaseTurnsLost);
+        char m[256];
+        snprintf(m, sizeof m, tl("The flagship has reached the Federation base! %d turns until it falls."), kBaseTurnsLost);
         toast = m;
         return;
     }
     if (++baseTurns_ < kBaseTurnsLost) {
         const int left = kBaseTurnsLost - baseTurns_;
-        char m[96];
-        snprintf(m, sizeof m, "The flagship is attacking the Federation base! %d turn%s left.", left, left == 1 ? "" : "s");
+        char m[256];
+        snprintf(m, sizeof m, left == 1 ? tl("The flagship is attacking the Federation base! %d turn left.")
+                                        : tl("The flagship is attacking the Federation base! %d turns left."), left);
         toast = m;
         return;
     }
@@ -873,17 +887,18 @@ void Run::startBoss() {
     static const char* const kText[] = {"BOSS_TEXT_1", "BOSS_TEXT_2", "BOSS_TEXT_3"};
     const int ph = bossPhase_ < 1 ? 1 : bossPhase_ > 3 ? 3 : bossPhase_;
     enterEvent(ev_->resolve(ev_->find(kText[ph - 1]), rng_));
-    // AE content: BOSS_<n>_<EASY|NORMAL|HARD>_DLC (Hard: weapon rooms joined to the hull).
+    // BOSS_<n>_<EASY|NORMAL|HARD>, with AE content the _DLC variant (adds the hacking system).
+    // Hard: weapon rooms joined to the hull.
     const char* dn = difficulty == kEasy ? "EASY" : difficulty == kHard ? "HARD" : "NORMAL";
     char bn[32];
     snprintf(bn, sizeof bn, "BOSS_%d_%s_DLC", ph, dn);
-    const data::ShipBlueprint* bp = bps_->ship(bn);
+    const data::ShipBlueprint* bp = advanced ? bps_->ship(bn) : nullptr;
     if (!bp) {
         snprintf(bn, sizeof bn, "BOSS_%d_%s", ph, dn);
         bp = bps_->ship(bn);
     }
     if (!bp) {
-        snprintf(bn, sizeof bn, "BOSS_%d_NORMAL_DLC", ph);
+        snprintf(bn, sizeof bn, advanced ? "BOSS_%d_NORMAL_DLC" : "BOSS_%d_NORMAL", ph);
         bp = bps_->ship(bn);
     }
     if (!bp) {
@@ -999,7 +1014,7 @@ void Run::arrive() {
     evIdx_ = -1;
     evText_ = b.store ? "The store is still here." : "There is nothing more of interest at this beacon.";
     pendingStore_ = b.store;
-    choices_.push_back(plainChoice("Continue."));
+    choices_.push_back(plainChoice(uiText("continue", "Continue...").c_str()));
     phase_ = Phase::Event;
 }
 
@@ -1158,7 +1173,7 @@ void Run::removeItem(const std::string& name, std::string& summary) {
         }
     if (!gone) return;
     shipChanged = true;
-    summary += "  Lost: " + itemTitle(name);
+    summary += tl("  Lost: ") + itemTitle(name);
 }
 
 void Run::giveItem(const std::string& what, char kind, std::string& summary) {
@@ -1172,16 +1187,16 @@ void Run::giveItem(const std::string& what, char kind, std::string& summary) {
         if (l->empty()) return;
         name = (*l)[rng_.below(uint32_t(l->size()))];
     }
-    char buf[160];
+    char buf[256];
     // No slot and a full cargo hold: sold for half its price. UNVERIFIED.
     auto stow = [&](bool fit, int cost) -> std::string {
         if (fit) return "";
         if (!cargoFull()) {
             cargo.push_back(name);
-            return " (cargo)";
+            return tl(" (cargo)");
         }
         scrap += cost / 2;
-        return " (cargo full, sold {SCRAP}+" + std::to_string(cost / 2) + ")";
+        return tl(" (cargo full, sold {SCRAP}+") + std::to_string(cost / 2) + ")";
     };
     if (kind == 'w') {
         const data::WeaponBlueprint* w = bps_->weapon(name.c_str());
@@ -1189,7 +1204,7 @@ void Run::giveItem(const std::string& what, char kind, std::string& summary) {
         const bool fit = player_->addWeapon(w);
         const std::string note = stow(fit, w->cost);
         shipChanged |= fit;
-        snprintf(buf, sizeof buf, "  Weapon: %s%s", !w->titleId.empty() ? text_->get(w->titleId.c_str()) : w->name.c_str(),
+        snprintf(buf, sizeof buf, tl("  Weapon: %s%s"), !w->titleId.empty() ? text_->get(w->titleId.c_str()) : w->name.c_str(),
                  note.c_str());
     } else if (kind == 'd') {
         const data::DroneBlueprint* d = bps_->drone(name.c_str());
@@ -1197,7 +1212,7 @@ void Run::giveItem(const std::string& what, char kind, std::string& summary) {
         const bool fit = player_->addDrone(d);
         const std::string note = stow(fit, d->cost);
         shipChanged |= fit;
-        snprintf(buf, sizeof buf, "  Drone: %s%s", !d->titleId.empty() ? text_->get(d->titleId.c_str()) : d->name.c_str(),
+        snprintf(buf, sizeof buf, tl("  Drone: %s%s"), !d->titleId.empty() ? text_->get(d->titleId.c_str()) : d->name.c_str(),
                  note.c_str());
     } else {
         const data::ItemInfo* a = bps_->augment(name.c_str());
@@ -1208,16 +1223,16 @@ void Run::giveItem(const std::string& what, char kind, std::string& summary) {
         if (ownsUnique(name) || (waiting && !a->stackable)) {  // before the slots: no slot needed for the scrap
             std::string armNote;
             const int got = collectScrap(kDuplicateAugScrap, armNote);
-            snprintf(buf, sizeof buf, "  Augment: %s (already owned, {SCRAP}+%d)", title, got);
+            snprintf(buf, sizeof buf, tl("  Augment: %s (already owned, {SCRAP}+%d)"), title, got);
             summary += buf + armNote;
             return;
         }
         if (player_->augments().size() < 3) {
             player_->augments().push_back(name);
-            snprintf(buf, sizeof buf, "  Augment: %s", title);
+            snprintf(buf, sizeof buf, tl("  Augment: %s"), title);
         } else {  // no free slot: the player picks one to leave behind (offerDiscard)
             pendingAugs_.push_back(name);
-            snprintf(buf, sizeof buf, "  Augment: %s (no free slot)", title);
+            snprintf(buf, sizeof buf, tl("  Augment: %s (no free slot)"), title);
         }
     }
     summary += buf;
@@ -1244,8 +1259,8 @@ int Run::collectScrap(int amount, std::string& note) {
     if (repair) {
         const int before = player_->hull();
         player_->repairHull(kRepairArmHull);
-        char buf[48];
-        snprintf(buf, sizeof buf, "  Repair Arm: hull +%d", player_->hull() - before);
+        char buf[128];
+        snprintf(buf, sizeof buf, tl("  Repair Arm: hull +%d"), player_->hull() - before);
         note += buf;
     }
     return got;
@@ -1330,11 +1345,11 @@ void Run::reward(const std::string& level0, const std::string& type, std::string
     fuel += fu;
     player_->addMissiles(mi);
     player_->addDroneParts(dr);
-    char buf[96];
-    if (sc) { snprintf(buf, sizeof buf, "  {SCRAP}+%d", sc); summary += buf; }
-    if (fu) { snprintf(buf, sizeof buf, "  {FUEL}+%d", fu); summary += buf; }
-    if (mi) { snprintf(buf, sizeof buf, "  {MISSILES}+%d", mi); summary += buf; }
-    if (dr) { snprintf(buf, sizeof buf, "  {DRONES}+%d", dr); summary += buf; }
+    char buf[192];
+    if (sc) { snprintf(buf, sizeof buf, tl("  {SCRAP}+%d"), sc); summary += buf; }
+    if (fu) { snprintf(buf, sizeof buf, tl("  {FUEL}+%d"), fu); summary += buf; }
+    if (mi) { snprintf(buf, sizeof buf, tl("  {MISSILES}+%d"), mi); summary += buf; }
+    if (dr) { snprintf(buf, sizeof buf, tl("  {DRONES}+%d"), dr); summary += buf; }
     summary += armNote;
 }
 
@@ -1347,14 +1362,14 @@ void Run::enterEvent(int idx) {
     evIdx_ = idx;
     if (idx < 0) {
         evText_ = "Nothing happens.";
-        choices_.push_back(plainChoice("Continue."));
+        choices_.push_back(plainChoice(uiText("continue", "Continue...").c_str()));
         return;
     }
     const data::EventDef& e = ev_->event(idx);
     evText_ = ev_->text(e.text, *text_, rng_);
     if (!e.unlockShip.empty()) questUnlocks.push_back(atoi(e.unlockShip.c_str()));
     std::string summary;
-    char buf[96];
+    char buf[192];
     // Amounts rolled when the choice leading here was offered (shown in its preview), else now.
     const std::vector<int> rolls = std::move(pendingRolls_);
     pendingRolls_.clear();
@@ -1397,7 +1412,7 @@ void Run::enterEvent(int idx) {
         if (d.amount > 0) player_->damageHull(d.amount);
         else if (d.amount < 0) player_->repairHull(-d.amount);
         if (d.amount != 0) {
-            snprintf(buf, sizeof buf, "  Hull %+d", -d.amount);
+            snprintf(buf, sizeof buf, tl("  Hull %+d"), -d.amount);
             summary += buf;
         }
         // system: random = a random system's room, room = a random room, else that system's room.
@@ -1423,7 +1438,7 @@ void Run::enterEvent(int idx) {
                 h = hires[size_t(i)];
             } else {
                 std::string race = e.crewClass.empty() || e.crewClass == "random" || e.crewClass == "traitor"
-                                       ? std::string(kRaces[rng_.below(7)]) : e.crewClass.str();
+                                       ? std::string(randomRace(rng_, advanced)) : e.crewClass.str();
                 if (race == "ghost") race = "human";  // no ghost art in the game files (UNVERIFIED look)
                 h = rollHire(race, e.crewSkills, e.crewSkill);
                 if (!e.crewNameId.empty() && text_->has(e.crewNameId.c_str())) h.name = text_->get(e.crewNameId.c_str());
@@ -1431,7 +1446,7 @@ void Run::enterEvent(int idx) {
             const int idx = hire(h);
             if (idx < 0) continue;
             const std::string& nm = player_->crew(idx).name;
-            snprintf(buf, sizeof buf, "  New crew: %s", nm.empty() ? h.race.c_str() : nm.c_str());
+            snprintf(buf, sizeof buf, tl("  New crew: %s"), nm.empty() ? h.race.c_str() : nm.c_str());
             summary += buf;
             shipChanged = true;
         }
@@ -1484,7 +1499,7 @@ void Run::enterEvent(int idx) {
         int nb = rng_.range(e.boardersMin, e.boardersMax);
         for (int i = 0; i < nb; ++i) {
             Crew c;
-            c.race = e.boardersClass.empty() || e.boardersClass == "random" ? std::string(kRaces[rng_.below(7)]) : e.boardersClass.str();
+            c.race = e.boardersClass.empty() || e.boardersClass == "random" ? std::string(randomRace(rng_, advanced)) : e.boardersClass.str();
             if (c.race == "ghost") c.race = "human";  // no ghost art in the game files
             c.traits = raceTraits(c.race);
             c.hp = c.traits.maxHp;
@@ -1493,7 +1508,7 @@ void Run::enterEvent(int idx) {
             player_->addCrew(c, player_->randomSystemRoom());
         }
         if (nb) {
-            snprintf(buf, sizeof buf, "  %d intruders boarded!", nb);
+            snprintf(buf, sizeof buf, tl("  %d intruders boarded!"), nb);
             summary += buf;
         }
     }
@@ -1505,7 +1520,7 @@ void Run::enterEvent(int idx) {
         if (st.target != "player") continue;
         int cap = applyStatus(*player_, st);
         if (cap >= 0) {
-            snprintf(buf, sizeof buf, "  %s limited to %d", st.system.c_str(), cap);
+            snprintf(buf, sizeof buf, tl("  %s limited to %d"), st.system.c_str(), cap);
             summary += buf;
         }
     }
@@ -1567,7 +1582,7 @@ void Run::enterEvent(int idx) {
         }
         ChoiceView v;
         v.text = ev_->text(c.text, *text_, rng_);
-        if (v.text.empty()) v.text = "Continue.";
+        if (v.text.empty()) v.text = uiText("continue", "Continue...");
         v.choice = i;
         v.blue = !c.req.empty() && c.blue;
         // Fix the outcome now: the list pick and its resource amounts.
@@ -1581,7 +1596,7 @@ void Run::enterEvent(int idx) {
             const data::EventDef& oe = ev_->event(out);
             for (int k = 0; k < oe.crewAmount && k < 8; ++k) {
                 std::string race = oe.crewClass.empty() || oe.crewClass == "random" || oe.crewClass == "traitor"
-                                       ? std::string(kRaces[rng_.below(7)]) : oe.crewClass.str();
+                                       ? std::string(randomRace(rng_, advanced)) : oe.crewClass.str();
                 if (race == "ghost") race = "human";  // no ghost art in the game files (UNVERIFIED look)
                 v.hires.push_back(rollHire(race, oe.crewSkills, oe.crewSkill));
                 if (!oe.crewNameId.empty() && text_->has(oe.crewNameId.c_str()))
@@ -1591,7 +1606,7 @@ void Run::enterEvent(int idx) {
         previewChoice(c, v);
         choices_.push_back(v);
     }
-    if (choices_.empty()) choices_.push_back(plainChoice("Continue."));
+    if (choices_.empty()) choices_.push_back(plainChoice(uiText("continue", "Continue...").c_str()));
 }
 
 int Run::applyStatus(Ship& ship, const data::EventStatus& st) {
@@ -1638,10 +1653,10 @@ void Run::previewChoice(const data::ChoiceDef& c, ChoiceView& v) const {
     if (idx < 0) return;
     const data::EventDef& e = ev_->event(idx);
     std::string p;
-    char buf[48];
+    char buf[128];
     auto add = [&](const char* s) {
         if (!p.empty()) p += ", ";
-        p += s;
+        p += tl(s);  // our own labels (Weapon, Store, Fight, ...) in the player's language
     };
     for (size_t k = 0; k < e.items.size(); ++k) {
         const data::ItemMod& m = e.items[k];
@@ -1659,18 +1674,18 @@ void Run::previewChoice(const data::ChoiceDef& c, ChoiceView& v) const {
                                                                                                    : player_->droneParts();
             if (have < -amount && !v.disabled) {
                 v.disabled = true;
-                snprintf(buf, sizeof buf, "Not enough %s (need %d)", nm, -amount);
+                snprintf(buf, sizeof buf, tl("Not enough %s (need %d)"), tl(nm), -amount);
                 v.why = buf;
             }
         }
     }
     for (const data::EventDamage& d : e.damage)
         if (d.amount != 0) {
-            snprintf(buf, sizeof buf, "Hull %+d", -d.amount);
+            snprintf(buf, sizeof buf, tl("Hull %+d"), -d.amount);
             add(buf);
         }
     if (e.crewAmount > 0 && v.hires.empty()) {
-        snprintf(buf, sizeof buf, "+%d crew", e.crewAmount);
+        snprintf(buf, sizeof buf, tl("+%d crew"), e.crewAmount);
         add(buf);
     }
     v.showHires = reveal && !v.hires.empty();
@@ -1693,11 +1708,11 @@ void Run::previewChoice(const data::ChoiceDef& c, ChoiceView& v) const {
         if (can > 0) {
             std::string u = e.upgradeSystem;
             u[0] = char(toupper(u[0]));
-            snprintf(buf, sizeof buf, "%s +%d", u.c_str(), can);
+            snprintf(buf, sizeof buf, "%s +%d", tl(u.c_str()), can);
             add(buf);
         }
     }
-    if (!e.removeItem.empty()) add(("Lose " + itemTitle(e.removeItem)).c_str());
+    if (!e.removeItem.empty()) add((tl("Lose ") + itemTitle(e.removeItem)).c_str());
     if (e.store) add("Store");
     if (e.hasShip && e.shipHostile) add("Fight");
     if (reveal) v.preview = p;
@@ -1754,12 +1769,20 @@ bool Run::offerDiscard() {
     evIdx_ = -1;
     evSummary_.clear();
     // Our own text.
-    evText_ = "All augmentation slots are full. Choose one augmentation to leave behind to make room for " + title +
-              ", or leave the new one. Nothing is paid for it.";
+    {
+        char b[512];
+        snprintf(b, sizeof b, tl("All augmentation slots are full. Choose one augmentation to leave behind to make room "
+                                 "for %s, or leave the new one. Nothing is paid for it."), title.c_str());
+        evText_ = b;
+    }
     // The new one first: pressing through never costs an installed augment.
-    choices_.push_back(plainChoice(("Discard " + title + " (new)").c_str()));
-    for (const std::string& a : player_->augments())
-        choices_.push_back(plainChoice(("Discard " + itemTitle(a)).c_str()));
+    char d[192];
+    snprintf(d, sizeof d, tl("Discard %s (new)"), title.c_str());
+    choices_.push_back(plainChoice(d));
+    for (const std::string& a : player_->augments()) {
+        snprintf(d, sizeof d, tl("Discard %s"), itemTitle(a).c_str());
+        choices_.push_back(plainChoice(d));
+    }
     return true;
 }
 
@@ -1924,7 +1947,7 @@ bool Run::tickCombat(float dt, Battle& battle, Ship& enemy) {
             reward(r == R::EnemyDestroyed ? "MED" : "HIGH", "standard", summary);
             if (!summary.empty()) evSummary_ = summary.substr(2);
             choices_.clear();
-            choices_.push_back(plainChoice("Continue."));
+            choices_.push_back(plainChoice(uiText("continue", "Continue...").c_str()));
         }
         player_->setFtlCharge(1.0f);
         return true;
@@ -1958,7 +1981,7 @@ bool Run::tickCombat(float dt, Battle& battle, Ship& enemy) {
             evIdx_ = -1;
             evText_ = "The enemy ship jumped away.";
             choices_.clear();
-            choices_.push_back(plainChoice("Continue."));
+            choices_.push_back(plainChoice(uiText("continue", "Continue...").c_str()));
         }
         player_->setFtlCharge(1.0f);
         return true;
@@ -2155,7 +2178,7 @@ void Run::genStore() {
                 break;
             case StoreItem::Crew:
                 for (int k = 0; k < 3; ++k) {  // races may repeat
-                    const char* race = kRaces[rng_.below(uint32_t(sizeof kRaces / sizeof kRaces[0]))];
+                    const char* race = randomRace(rng_, advanced);
                     const data::ItemInfo* ci = bps_->crew(race);
                     StoreItem& it = add(StoreItem::Crew, race, itemTitle(race), ci && ci->cost > 0 ? ci->cost : 45, slot, 1);
                     it.hire = rollHire(race);
@@ -2186,9 +2209,9 @@ void Run::genStore() {
                 while (pick.size() < 3 && !rest.empty()) take(rng_.below(uint32_t(rest.size())));
                 if (pick.size() > 3) pick.resize(3);
                 for (const data::ShipSystemDef* d : pick) {
-                    std::string label = "System: " + title(d->id);
+                    std::string label = tl("System: ") + title(d->id);
                     const data::SystemId old = counterpart(d->id);
-                    if (old != data::SYS_NONE && player_->system(old)) label += " (replaces " + title(old) + ")";
+                    if (old != data::SYS_NONE && player_->system(old)) label += tl(" (replaces ") + title(old) + ")";
                     const data::ItemInfo* si = bps_->systemInfo(data::systemName(d->id));
                     StoreItem& it = add(StoreItem::System, si->name, label, si->cost, slot, 1);
                     if (d->id == data::SYS_DRONES) {
@@ -2243,6 +2266,7 @@ std::string Run::systemBlocked(const StoreItem& it) const {
 // system sits in that room, except the medbay / clone bay it replaces.
 bool Run::canInstall(const data::ShipSystemDef& d) const {
     if (d.id == data::SYS_NONE || d.id == data::SYS_ARTILLERY || player_->system(d.id)) return false;
+    if (!advanced && data::Blueprints::advancedSystem(d.id)) return false;  // AE systems: not sold
     const SystemState* other = player_->systemInRoom(d.room);
     return !other || other->id == counterpart(d.id);
 }

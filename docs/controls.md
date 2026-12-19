@@ -38,7 +38,7 @@ back to the enemy rooms. Heal / repair bombs always stay on your own ship.
 ## R held — weapons & drones
 | Button | Action |
 |---|---|
-| R + ✕ ○ □ △ | Weapon 1–4: unpowered → power + aim; powered → aim; **double click (same key twice within 0.4 s) → power off** (the aim hint says "{R}+same key twice: power off"). Aiming a weapon and then selecting crew / systems or sending L to your own ship deselects the weapon. ✕ on an enemy room sets the target. Beams: ✕ sets the beam start at the exact cursor point inside an enemy room; then move the cursor (nub / D-pad): a yellow line of the weapon's length from the start shows the sweep and every room it crosses is outlined yellow; ✕ confirms, ○ goes back to picking the start. The planned line stays faintly visible while the weapon charges. No enemy ship: powered ↔ unpowered (a toast says which). No missiles: "NO MISSILES" warning, weapon slot name and bar red |
+| R + ✕ ○ □ △ | Weapon 1–4: unpowered → power + aim; powered → aim; **double click (same key twice within 0.4 s) → power off** (the aim hint says "{R}+same key twice: power off"). Aiming a weapon and then selecting crew / systems or sending L to your own ship deselects the weapon. ✕ on an enemy room sets the target. Beams: ✕ sets the beam start at the exact cursor point inside an enemy room; then point the beam: push the nub past ~60 % in the direction the beam should go (the stick must be let go once first; the cursor jumps onto the line, directions within 6° of the 8 compass points snap to them, letting go keeps the direction, the nub no longer moves the cursor freely here) or use the D-pad to point it at an enemy room's centre; a yellow line of the weapon's length from the start shows the sweep and every room it crosses is outlined yellow; ✕ confirms, ○ goes back to picking the start. The planned line stays faintly visible while the weapon charges. No enemy ship: powered ↔ unpowered (a toast says which). No missiles: "NO MISSILES" warning, weapon slot name and bar red |
 | R + ↑ → ↓ | Drone 1–3 power on/off (first deploy costs a drone part) |
 | R + ← | Autofire toggle (off: a target is used for one volley) |
 | R + Start | Ship screen: upgrades, equipment, cargo, crew (in a run, on the map or in a fight; the game is paused) |
@@ -86,7 +86,7 @@ The game is paused while any of these is open. Menu ▸ RESTART restarts with th
 
 ## Hangar (main menu NEW GAME, pause menu HANGAR, game over HANGAR)
 `src/ui/hangar.cpp`. The original's customize screen at 480x272: ship with rooms and crew in the middle, SHIP / LAYOUT /
-achievements on the left, difficulty / START / Advanced Edition (always ENABLED) / ship description on the right,
+achievements on the left, difficulty / START / Advanced Edition (DISABLED / ENABLED) / ship description on the right,
 systems under the ship, CREW / WEAPONS / DRONES / AUGMENTATIONS at the bottom. Every new run starts here
 (RESTART keeps the current ship and skips it).
 
@@ -119,6 +119,7 @@ button hints (or the last message) bottom-right. The game is paused.
 - Menu → CONTROLS lists every mapping with icons.
 - Menu → OPTIONS: CONTROLS panel (cursor speed, select power bars, button layout), INTERFACE (hint bar, debug
   info), AUDIO sliders (←→ change), CLOSE. ↑↓ choose, ←→ change, ✕ select / step, ○ back.
+- Menu → Options → Controls → Nub aims beams: On (default) = the nub points the beam in the beam direction pick (above); Off = the nub moves the cursor there as everywhere else and the beam points at the cursor. Saved to `settings.ini` (`nub_beam_aim`).
 - Menu → Cursor speed: slow / normal / fast (0.9 / 1.5 / 2.4 px per frame at full tilt; normal is the
   default and was 2.5 before 0.2, the old slow; slow and fast keep the old 0.6x / 1.6x ratios to it). Saved to `settings.ini`.
 - Button icons are original pixel art generated in code (`src/gfx/button_icons.cpp`).

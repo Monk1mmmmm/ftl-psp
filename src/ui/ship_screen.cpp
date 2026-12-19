@@ -102,7 +102,7 @@ int wrap(const gfx::Font& f, float x, float y, int maxW, const std::string& s, u
 // Truncates s so that it fits maxW in font f.
 std::string fit(const gfx::Font& f, std::string s, int maxW) {
     if (f.measure(s.c_str()) <= maxW) return s;
-    while (s.size() > 1 && f.measure((s + ".").c_str()) > maxW) s.pop_back();
+    while (s.size() > 1 && f.measure((s + ".").c_str()) > maxW) gfx::utf8PopBack(s);
     return s + ".";
 }
 
@@ -361,24 +361,24 @@ std::string levelText(const data::TextDb*, data::SystemId id, int L) {
     switch (id) {
         case data::SYS_SHIELDS:
             if (L < 2) return "1/2 barrier";
-            snprintf(b, sizeof b, "%d barrier%s", L / 2, L / 2 > 1 ? "s" : "");
+            snprintf(b, sizeof b, L / 2 > 1 ? tl("%d barriers") : tl("%d barrier"), L / 2);
             return b;
         case data::SYS_ENGINES: {
             static const int kEv[9] = {0, 5, 10, 15, 20, 25, 28, 31, 35};
-            snprintf(b, sizeof b, "Dodge %d%%", kEv[L > 8 ? 8 : L]);
+            snprintf(b, sizeof b, tl("Dodge %d%%"), kEv[L > 8 ? 8 : L]);
             return b;
         }
-        case data::SYS_OXYGEN: snprintf(b, sizeof b, "Refill x%d", L); return b;
+        case data::SYS_OXYGEN: snprintf(b, sizeof b, tl("Refill x%d"), L); return b;
         case data::SYS_WEAPONS:
-        case data::SYS_DRONES: snprintf(b, sizeof b, "%d power", L); return b;
+        case data::SYS_DRONES: snprintf(b, sizeof b, tl("%d power"), L); return b;
         case data::SYS_MEDBAY: {
             static const char* kM[4] = {"0", "1", "1.5", "3"};
-            snprintf(b, sizeof b, "Heal x%s", kM[l3]);
+            snprintf(b, sizeof b, tl("Heal x%s"), kM[l3]);
             return b;
         }
         case data::SYS_CLONEBAY: {
             static const int kC[4] = {0, 12, 9, 7};
-            snprintf(b, sizeof b, "Clone %ds", kC[l3]);
+            snprintf(b, sizeof b, tl("Clone %ds"), kC[l3]);
             return b;
         }
         case data::SYS_PILOT: {
@@ -395,26 +395,26 @@ std::string levelText(const data::TextDb*, data::SystemId id, int L) {
         }
         case data::SYS_TELEPORTER: {
             static const int kT[4] = {0, 20, 15, 10};
-            snprintf(b, sizeof b, "Cooldown %ds", kT[l3]);
+            snprintf(b, sizeof b, tl("Cooldown %ds"), kT[l3]);
             return b;
         }
-        case data::SYS_CLOAKING: snprintf(b, sizeof b, "Cloak %ds", 5 * L); return b;
-        case data::SYS_BATTERY: snprintf(b, sizeof b, "+%d power", 2 * L); return b;
+        case data::SYS_CLOAKING: snprintf(b, sizeof b, tl("Cloak %ds"), 5 * L); return b;
+        case data::SYS_BATTERY: snprintf(b, sizeof b, tl("+%d power"), 2 * L); return b;
         case data::SYS_MIND: {
             static const char* kMi[4] = {"", "Control 1 crew", "+HP, +damage", "More boost"};
             return kMi[l3];
         }
         case data::SYS_HACKING: {
             static const int kH[4] = {0, 4, 7, 10};
-            snprintf(b, sizeof b, "Disrupt %ds", kH[l3]);
+            snprintf(b, sizeof b, tl("Disrupt %ds"), kH[l3]);
             return b;
         }
         case data::SYS_ARTILLERY: {
             static const int kA[5] = {0, 50, 40, 30, 20};
-            snprintf(b, sizeof b, "Cooldown %ds", kA[l4]);
+            snprintf(b, sizeof b, tl("Cooldown %ds"), kA[l4]);
             return b;
         }
-        default: snprintf(b, sizeof b, "Level %d", L); return b;
+        default: snprintf(b, sizeof b, tl("Level %d"), L); return b;
     }
 }
 
@@ -427,8 +427,8 @@ void RunUi::drawShipHints(const char* hint, const std::string& toast) const {
         return;
     }
     // Two lines, split at a double space when one line is too long.
-    std::string a = hint, b;
-    if (icons->measureRich(*small, hint) > maxW) {
+    std::string a = tl(hint), b;  // translated before the split (the halves are no keys)
+    if (icons->measureRich(*small, a.c_str()) > maxW) {
         const size_t mid = a.size() / 2;
         size_t best = std::string::npos;
         for (size_t k = a.find("  "); k != std::string::npos; k = a.find("  ", k + 1))
@@ -478,7 +478,8 @@ void RunUi::drawShipCard(const ItemCard& c, int x, int y, int w, int h) const {
     int cy = y + pad + (icon && titleH < iconBox ? iconBox : titleH) + 4;
     // Stats: consecutive ones share a line while they fit.
     std::vector<std::string> lines;
-    for (const std::string& st : c.stats) {
+    for (const std::string& st0 : c.stats) {
+        const std::string st = ::tl(st0.c_str());  // before joining: a joined line is no translation key
         if (!lines.empty() && small->measure((lines.back() + "   " + st).c_str()) <= iw) lines.back() += "   " + st;
         else lines.push_back(st);
     }
@@ -540,7 +541,7 @@ void RunUi::drawShip(const game::Run& run, gfx::QuadBatch& qb, const game::Ship&
         for (char& ch : q)
             if (ch == '\n') ch = ' ';
         const game::Crew& c = ship.crew(dismissAsk_);
-        const std::string t = "DISMISS " + (c.name.empty() ? run.itemTitle(c.race) : c.name);
+        const std::string t = tl("DISMISS ") + (c.name.empty() ? run.itemTitle(c.race) : c.name);
         body->draw(float(x + 10), float(y + 8), fit(*body, t, w - 20).c_str(), rgba(255, 210, 60));
         wrap(*small, float(x + 10), float(y + 24), w - 20, q, kText, 3);
         icons->drawRich(*small, float(x + 10), float(y + h - 18), "{X} Dismiss  {O} Keep", rgba(200, 205, 215));
@@ -710,26 +711,26 @@ void RunUi::drawShipUpgrades(const game::Run& run, const game::Ship& ship, const
         titleLine(T("upgrade_reactor", "Reactor"));
         para(T("reactor_desc", "Provides power to all ship systems."), 7, rgba(190, 200, 215));
         char b[64];
-        snprintf(b, sizeof b, "Power bars: %d / 25", ship.reactorBase());
+        snprintf(b, sizeof b, tl("Power bars: %d / 25"), ship.reactorBase());
         para(b, 1, kText);
         if (pendReactor_ > 0) {
-            snprintf(b, sizeof b, "Pending: +%d", pendReactor_);
+            snprintf(b, sizeof b, tl("Pending: +%d"), pendReactor_);
             para(b, 1, rgba(255, 216, 70));
         }
         const int cost = game::Run::reactorCostAt(ship.reactorBase() + pendReactor_);
         if (cost >= 0) {
-            snprintf(b, sizeof b, "Next bar: %d scrap", cost);
+            snprintf(b, sizeof b, tl("Next bar: %d scrap"), cost);
             para(b, 1, kText);
         }
     } else {
         const bool acc = c.kind == kCAccept;
         titleLine(acc ? T("button_accept", "ACCEPT") : T("button_undo", "UNDO"));
-        char b[96];
+        char b[192];
         if (spent > 0) {
-            snprintf(b, sizeof b, acc ? "Buy the pending upgrades for %d scrap (%d left)." : "Cancel the pending upgrades (%d scrap).",
+            snprintf(b, sizeof b, acc ? tl("Buy the pending upgrades for %d scrap (%d left).") : tl("Cancel the pending upgrades (%d scrap)."),
                      spent, left);
         } else {
-            snprintf(b, sizeof b, "No pending upgrades. Press {X} on a system to add a level.");
+            snprintf(b, sizeof b, "%s", tl("No pending upgrades. Press {X} on a system to add a level."));
         }
         para(b, 4, kText);
         para("Closing the screen accepts too.", 2, rgba(190, 200, 215));
@@ -774,7 +775,7 @@ void RunUi::drawShipCrew(const game::Run& run, const game::Ship& ship, const Shi
     ItemCard card = crewCard(info, cr.race);
     card.title = (cr.name.empty() ? std::string("-") : cr.name) + " (" + card.title + ")";
     char hp[48];
-    snprintf(hp, sizeof hp, "Health %d / %d", int(cr.hp + 0.5f), int(cr.traits.maxHp + 0.5f));
+    snprintf(hp, sizeof hp, tl("Health %d / %d"), int(cr.hp + 0.5f), int(cr.traits.maxHp + 0.5f));
     card.stats.insert(card.stats.begin(), hp);
     card.stats.erase(std::remove_if(card.stats.begin(), card.stats.end(),
                                     [](const std::string& s) { return s.find("cost") != std::string::npos || s.find("Cost") != std::string::npos; }),
@@ -878,7 +879,7 @@ void RunUi::drawShipEquipment(const game::Run& run, const game::Ship& ship, cons
             sk.itemIcon(card.icon.c_str(), card.srcX, card.srcY, card.srcW, card.srcH, ix, iy, iw, ih, !isDrone, isDrone ? 2.0f : 1.0f, tint);
         std::string s = shortName(item);
         if (small->measure(s.c_str()) > c.w - 6) {  // cut with a dot (full name on the info card)
-            while (s.size() > 2 && small->measure((s + ".").c_str()) > c.w - 6) s.pop_back();
+            while (s.size() > 2 && small->measure((s + ".").c_str()) > c.w - 6) gfx::utf8PopBack(s);
             while (s.size() > 1 && s.back() == ' ') s.pop_back();
             s += ".";
         }

@@ -33,8 +33,8 @@ the arrival checkpoint, so a continued run does not count a beacon twice.
 Recorded once when a run ends (victory or defeat, `ShipViewer::recordRunEnd`), not for runs that used the
 developer skip to sector 8.
 
-- **Top scores**: 5 best runs (ship blueprint, ship name, score, sector, difficulty, victory; Advanced
-  Edition is always on). Ties keep the older run ahead (UNVERIFIED).
+- **Top scores**: 5 best runs (ship blueprint, ship name, score, sector, difficulty, victory, Advanced
+  Edition content on; entries from before that choice read as on). Ties keep the older run ahead (UNVERIFIED).
 - **Ship best**: 4 best runs per ship blueprint (each layout A / B / C has its own list).
 - **Session records**: most ships defeated / beacons explored / scrap collected / crew hired in one run.
 - **Crew records**: the best crewman (name, race, value) for each counter below, over all runs.

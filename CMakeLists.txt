@@ -85,7 +85,7 @@ if(PSP)
   create_pbp_file(
     TARGET ftlpsp
     TITLE "FTL: Faster Than Light"
-    VERSION 00.01
+    VERSION 00.02
     ${PBP_ART}
     # Relocatable PRX: a static ELF must load at 0x08804000 and failed to boot on a PSP-2000
     # (ARK-5 cIPL, 6.61). MEMSIZE 1 asks for the full user memory (pspdev default is 2).
@@ -108,7 +108,7 @@ else()
 
   enable_testing()
   add_executable(unit_tests tests/test_main.cpp tests/test_audio_clock.cpp tests/test_sim.cpp tests/test_crew.cpp src/core/xml.cpp src/core/str.cpp src/core/pak.cpp src/core/sha256.cpp src/core/owner.cpp tests/test_owner.cpp
-    tests/test_combat.cpp tests/test_run.cpp tests/test_run_fixes.cpp tests/test_ship_screen.cpp tests/test_progression.cpp tests/test_score.cpp tests/test_sector_tree.cpp src/game/ship_state.cpp src/game/battle.cpp src/game/enemy_gen.cpp
+    tests/test_combat.cpp tests/test_run.cpp tests/test_run_fixes.cpp tests/test_ship_screen.cpp tests/test_progression.cpp tests/test_score.cpp tests/test_sector_tree.cpp tests/test_advanced.cpp src/game/ship_state.cpp src/game/battle.cpp src/game/enemy_gen.cpp
     src/game/run.cpp src/game/sector_tree.cpp src/data/events.cpp src/data/text_db.cpp src/data/names.cpp
     src/data/ship_layout.cpp src/data/blueprints.cpp tests/test_platform_stub.cpp
     tests/test_meta.cpp src/game/profile.cpp src/game/achievements.cpp src/data/achievements.cpp
@@ -125,5 +125,7 @@ else()
     add_test(NAME converter_owner_tests COMMAND "${FTLPSP_PYTHON}" -I "${CMAKE_SOURCE_DIR}/tests/test_owner.py")
     add_test(NAME converter_audio_tests COMMAND "${FTLPSP_PYTHON}" -I "${CMAKE_SOURCE_DIR}/tests/test_audio.py")
     add_test(NAME converter_e2e_tests COMMAND "${FTLPSP_PYTHON}" -I "${CMAKE_SOURCE_DIR}/tests/test_convert.py")
+    add_test(NAME converter_mod_tests COMMAND "${FTLPSP_PYTHON}" -I "${CMAKE_SOURCE_DIR}/tests/test_mods.py")
+    add_test(NAME converter_ui_text_tests COMMAND "${FTLPSP_PYTHON}" -I "${CMAKE_SOURCE_DIR}/tests/test_ui_text.py")
   endif()
 endif()

@@ -22,6 +22,8 @@ static_assert(sizeof(FntHeader) == 16, "fnt header");
 constexpr int kBuf = 256;
 }  // namespace
 
+const char* (*Font::translate_)(const char*) = nullptr;
+
 uint32_t utf8Next(const char*& s) {
     const uint8_t* p = reinterpret_cast<const uint8_t*>(s);
     uint32_t c = *p++;
@@ -37,6 +39,20 @@ uint32_t utf8Next(const char*& s) {
     }
     s = reinterpret_cast<const char*>(p);
     return c;
+}
+
+bool cjkBreakBefore(uint32_t cp) {
+    if (cp < 0x2E80) return false;
+    // No break before closing punctuation, small kana or the long-vowel mark (kinsoku).
+    switch (cp) {
+        case 0x3001: case 0x3002: case 0xFF0C: case 0xFF0E: case 0xFF1A: case 0xFF1B: case 0xFF01: case 0xFF1F:
+        case 0x300D: case 0x300F: case 0x3011: case 0xFF09: case 0x3009: case 0x300B: case 0x30FC: case 0x30FB:
+        case 0x3063: case 0x30C3: case 0x3083: case 0x3085: case 0x3087: case 0x30E3: case 0x30E5: case 0x30E7:
+        case 0x3041: case 0x3043: case 0x3045: case 0x3047: case 0x3049: case 0x30A1: case 0x30A3: case 0x30A5:
+        case 0x30A7: case 0x30A9: case 0xFF5E: case 0x301C:
+            return false;
+        default: return true;
+    }
 }
 
 bool Font::load(const core::Pak& pak, const char* name) {
@@ -94,20 +110,36 @@ const Glyph* Font::glyph(uint32_t cp) const {
     return lo < count_ && glyphs_[lo].cp == cp ? &glyphs_[lo] : nullptr;
 }
 
+const Glyph* Font::lookup(uint32_t cp, const Font** owner) const {
+    if (const Glyph* g = glyph(cp)) {
+        *owner = this;
+        return g;
+    }
+    return fallback_ && fallback_ != this && fallback_->valid() ? fallback_->lookup(cp, owner) : nullptr;
+}
+
+const Glyph* Font::find(uint32_t cp, const Font** owner) const {
+    if (const Glyph* g = lookup(cp, owner)) return g;
+    *owner = this;
+    return glyph('?');
+}
+
 int Font::measure(const char* s) const {
+    s = translated(s);
     int w = 0;
     while (*s && *s != '\n') {
-        const Glyph* g = glyph(utf8Next(s));
-        if (!g) g = glyph('?');
-        if (g) w += g->advance;
+        const Font* f;
+        if (const Glyph* g = find(utf8Next(s), &f)) w += g->advance;
     }
     return w;
 }
 
 float Font::inkCenterY(const char* s, float cy) const {
+    s = translated(s);
     int top = 1 << 20, bot = -(1 << 20);
     while (*s && *s != '\n') {
-        const Glyph* g = glyph(utf8Next(s));
+        const Font* f;
+        const Glyph* g = find(utf8Next(s), &f);
         if (!g || g->h == 0 || g->w == 0) continue;
         int t = baseline_ - g->bearingY;
         if (t < top) top = t;
@@ -119,11 +151,14 @@ float Font::inkCenterY(const char* s, float cy) const {
 
 int Font::draw(float x, float y, const char* s, uint32_t abgr) const {
     if (!valid()) return int(x);
+    s = translated(s);
     plat::Sprite buf[kBuf];
     int n = 0, page = -1;
+    const Font* pf = this;  // font of `page`
     const float x0 = x;
     auto flush = [&]() {
-        if (n && page >= 0 && page < pageCount_ && pages_[page].valid()) plat::drawSprites(pages_[page].handle, buf, n, false);
+        if (n && page >= 0 && page < pf->pageCount_ && pf->pages_[page].valid())
+            plat::drawSprites(pf->pages_[page].handle, buf, n, false);
         n = 0;
     };
     while (*s) {
@@ -133,13 +168,14 @@ int Font::draw(float x, float y, const char* s, uint32_t abgr) const {
             y += lineH_;
             continue;
         }
-        const Glyph* g = glyph(utf8Next(s));
-        if (!g) g = glyph('?');
+        const Font* f;
+        const Glyph* g = find(utf8Next(s), &f);
         if (!g) continue;
         if (g->w && g->h) {
-            if (g->page != page || n == kBuf) {
+            if (g->page != page || f != pf || n == kBuf) {
                 flush();
                 page = g->page;
+                pf = f;
             }
             float gx = x + g->bearingX, gy = y + baseline_ - g->bearingY;
             buf[n++] = plat::Sprite{gx, gy, float(g->w), float(g->h), float(g->x), float(g->y),
@@ -153,20 +189,24 @@ int Font::draw(float x, float y, const char* s, uint32_t abgr) const {
 
 int Font::drawWrapped(float x, float y, int maxW, const char* s, uint32_t abgr, int skipLines, int maxLines,
                       bool measureOnly) const {
-    // Greedy wrap on spaces; words longer than maxW are placed on their own line.
+    // Greedy wrap on spaces (and before Chinese / Japanese characters); words longer than maxW are
+    // placed on their own line.
     // Lines before skipLines and after skipLines+maxLines are counted but not drawn.
+    s = translated(s);
     char line[512];
     int lines = 0;
     while (*s) {
-        int len = 0, lastSpace = -1, w = 0;
+        int len = 0, lastSpace = -1, lastCjk = -1, w = 0;
         const char* p = s;
         while (*p && *p != '\n') {
             const char* q = p;
             uint32_t cp = utf8Next(q);
-            const Glyph* g = glyph(cp);
+            const Font* f;
+            const Glyph* g = find(cp, &f);
             int adv = g ? g->advance : 0;
-            if (w + adv > maxW && lastSpace >= 0) break;
-            if (cp == ' ') lastSpace = len;
+            if (len > 0 && cjkBreakBefore(cp)) lastCjk = len, lastSpace = -1;  // may break right here
+            if (w + adv > maxW && (lastSpace >= 0 || lastCjk > 0)) break;
+            if (cp == ' ') lastSpace = len, lastCjk = -1;
             if (len + (q - p) >= int(sizeof line) - 1) break;
             memcpy(line + len, p, size_t(q - p));
             len += int(q - p);
@@ -176,6 +216,9 @@ int Font::drawWrapped(float x, float y, int maxW, const char* s, uint32_t abgr, 
         if (*p && *p != '\n' && lastSpace >= 0) {
             len = lastSpace;
             p = s + lastSpace + 1;
+        } else if (*p && *p != '\n' && lastCjk > 0) {
+            len = lastCjk;  // break before that character, keeping it
+            p = s + lastCjk;
         }
         line[len] = 0;
         if (!measureOnly && lines >= skipLines && lines < skipLines + maxLines) {

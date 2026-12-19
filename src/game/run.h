@@ -87,6 +87,9 @@ public:
     enum : int { kEasy = 0, kNormal = 1, kHard = 2 };
     int difficulty = kNormal;
     static const char* difficultyName(int d) { return d == kEasy ? "Easy" : d == kHard ? "Hard" : "Normal"; }
+    // Advanced Edition content (docs/mechanics/advanced-edition.md): set before start(); saved with the
+    // run. start() / restore() put the blueprint and event lookups in this mode.
+    bool advanced = true;
     bool active() const { return player_ != nullptr; }
     const Ship* player() const { return player_; }
     const std::string& environment() const { static const std::string none; return cur_ >= 0 ? beacons_[size_t(cur_)].env : none; }

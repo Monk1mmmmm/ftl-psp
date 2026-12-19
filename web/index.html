@@ -27,7 +27,21 @@
   </section>
 
   <section class="card">
-    <h2>2. XMB look</h2>
+    <h2>2. Mods (optional)</h2>
+    <p class="hint">Slipstream mods (<code>.ftl</code> or <code>.zip</code> files, the kind the Slipstream
+    Mod Manager installs) are built into the PAK. They apply from top to bottom, like Slipstream's list.
+    Mods that need <strong>Hyperspace</strong> (Multiverse, Fishier Than Light, Forgemaster and others) don't
+    work: Hyperspace changes the PC game program itself. Each mod is checked when you add it.
+    The PSP port plays mods with its own engine, so content that needs a game feature the port doesn't
+    have yet won't do anything.</p>
+    <label class="file"><span>Add mods</span>
+      <input type="file" id="mods" accept=".ftl,.zip" multiple></label>
+    <ol id="modlist" class="mods"></ol>
+    <p id="modnote" class="status err"></p>
+  </section>
+
+  <section class="card">
+    <h2>3. XMB look</h2>
     <p class="hint">The game's tile in the PSP menu gets an icon and a background. The icon is the Steam store
     banner and the background the FTL wiki's title art, both fetched by this page; if they can't be fetched,
     both are cut from your game's own title screen.</p>
@@ -47,7 +61,7 @@
   </section>
 
   <section class="card">
-    <h2>3. Options</h2>
+    <h2>4. Options</h2>
     <label><input type="checkbox" id="xmbmusic" checked> XMB music (20 s of the title theme, played while
     the game is highlighted in the PSP menu)</label>
     <label><input type="checkbox" id="music" checked> Include music in the game</label>
@@ -65,7 +79,7 @@
   </section>
 
   <section class="card">
-    <h2>4. Convert</h2>
+    <h2>5. Convert</h2>
     <button id="go" disabled>Convert</button>
     <p class="hint">A desktop browser is needed (Chrome, Edge, Firefox). The conversion takes a few
     minutes and about 1-2 GB of memory; keep this tab open until it finishes.</p>
@@ -82,7 +96,7 @@
   </section>
 
   <section class="card">
-    <h2>5. Copy to the PSP</h2>
+    <h2>6. Copy to the PSP</h2>
     <p>Easiest: unzip <code>FTLPSP.zip</code> to the root of the memory stick (it holds
     <code>PSP/GAME/FTLPSP/</code> with the EBOOT, the PAK and your game executable).
     Or copy the files one by one into <code>ms0:/PSP/GAME/FTLPSP/</code>:</p>

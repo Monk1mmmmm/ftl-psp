@@ -122,11 +122,11 @@ void Profile::questUnlock(int id) {
     recompute();
 }
 
-void Profile::reachedSector(const std::string& bp, int sector) {
+void Profile::reachedSector(const std::string& bp, int sector, bool advanced) {
     const int f = familyOf(bp);
     if (f < 0) return;
     if (f == kKestrel && sector >= 5) unlockLayout(kEngi, 0);
-    if (layoutOf(bp) == 1 && sector >= 8) unlockLayout(f, 2);
+    if (layoutOf(bp) == 1 && sector >= 8 && advanced) unlockLayout(f, 2);  // Type C is AE content
     recompute();
 }
 
@@ -164,7 +164,7 @@ int insertScore(std::vector<ScoreEntry>& list, const ScoreEntry& e, int max) {
     return int(i);
 }
 void writeScore(core::SaveWriter& w, const char* key, const ScoreEntry& e) {
-    w.key(key).s(e.bp).s(e.shipName).i(e.score).i(e.sector).i(e.difficulty).i(e.victory);
+    w.key(key).s(e.bp).s(e.shipName).i(e.score).i(e.sector).i(e.difficulty).i(e.victory).i(e.advanced);
 }
 ScoreEntry readScore(const core::SaveReader& r) {
     ScoreEntry e;
@@ -174,6 +174,7 @@ ScoreEntry readScore(const core::SaveReader& r) {
     e.sector = int(r.i(3));
     e.difficulty = int(r.i(4));
     e.victory = r.i(5) != 0;
+    e.advanced = r.count() < 7 || r.i(6) != 0;  // entries from before the AE choice: AE was always on
     return e;
 }
 }  // namespace

@@ -1,5 +1,5 @@
-// Crew names from data/names.xml (English lists only: <nameList race="human" sex="...">
-// without a language attribute). All races draw from these lists, as in the original.
+// Crew names from data/names.xml: the <nameList race="human" sex="..."> lists of the chosen language
+// (language="ja" etc.; English = no language attribute). All races draw from these lists, as in the original.
 #pragma once
 #include <string>
 #include <vector>
@@ -12,8 +12,9 @@ namespace data {
 
 class NameDb {
 public:
-    bool load(const core::Pak& pak);
-    void addDocument(const core::XmlNode* ftl);  // tests
+    // lang: nullptr / "en" = the English lists; a language without lists falls back to English.
+    bool load(const core::Pak& pak, const char* lang = nullptr);
+    void addDocument(const core::XmlNode* ftl, const char* lang = nullptr);  // tests
     // Random name for the given sex; "" if no names are loaded.
     std::string pick(core::Rng& rng, bool female) const;
     size_t size() const { return male_.size() + female_.size(); }

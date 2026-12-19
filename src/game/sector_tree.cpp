@@ -7,8 +7,9 @@ namespace game {
 namespace {
 // Share of each sector type on the map (FTL wiki "Sectors": 48 % green, 32 % red, 20 % purple).
 constexpr int kWeight[3] = {48, 32, 20};
-// Hostile list: the AE override first (AE is always on), the base list as a fallback.
-const char* const kTypeLists[3][2] = {{"CIVILIAN", nullptr}, {"OVERRIDE_HOSTILE", "HOSTILE"}, {"NEBULA", nullptr}};
+// Sector type lists. With AE content EventDb::sectorType gives OVERRIDE_HOSTILE for HOSTILE (it adds
+// the Lanius sector).
+const char* const kTypeLists[3][2] = {{"CIVILIAN", nullptr}, {"HOSTILE", nullptr}, {"NEBULA", nullptr}};
 constexpr uint64_t kStream = 0x5ec7029a11ULL;  // own RNG stream: the run's RNG is untouched
 
 const std::vector<core::Str>* typeList(const data::EventDb& ev, int kind) {

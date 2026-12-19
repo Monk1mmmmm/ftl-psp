@@ -35,4 +35,8 @@ none of them are in this repository.
   `docs/mechanics/`. Data only; no code is used.
 - **psp-game-preview-crop** (MIT), https://github.com/robvagin/psp-game-preview-crop: notes on what the PSP XMB
   plays as SND0.AT3 (ATRAC3 LP2, fact delay, smpl loop, size limit), used by `tools/pbp_art.py`.
+- **Slipstream Mod Manager** by Vhati (GPL v2), https://github.com/Vhati/Slipstream-Mod-Manager, and Blizz's fork,
+  https://github.com/blizzarchon/Slipstream-Mod-Manager: their modder notes (`readme_modders.txt`) define the `.ftl`
+  mod format and the `mod:` XML tags that `tools/mods.py` implements (`docs/formats/mods.md`). Written from the
+  notes; no Slipstream code is used.
 - The game's own data files (read from the user's install at conversion time).

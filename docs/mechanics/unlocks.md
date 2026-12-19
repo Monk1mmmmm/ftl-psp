@@ -16,7 +16,7 @@ the user from the wiki.
 | Lanius A | 4 ships unlocked besides the Kestrel (game text: "Unlock 4 ships in addition to the Kestrel Cruiser") |
 | Crystal A | quest (secret sector, not implemented yet), or Flagship wins with A and B of every other ship except the Lanius |
 | Type B | 2 of the ship's 3 achievements |
-| Type C | reach sector 8 with Type B (Advanced Edition content is always on). Lanius and Crystal have no C |
+| Type C | reach sector 8 with Type B with Advanced Edition content on (runs with it off don't count; docs/mechanics/advanced-edition.md). Lanius and Crystal have no C |
 | "Your Own Fleet" | all Type A unlocked |
 
 Flagship wins are recorded per layout (`win` lines) once the final battle exists (M9); until then the
