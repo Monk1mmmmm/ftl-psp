@@ -142,10 +142,16 @@ int RunUi::drawRich(const gfx::Font& f, float x, float y, int maxW, const char* 
         while (*s == ' ') ++s;
         if (!*s) break;
         int n = 0;
-        while (s[n] && s[n] != ' ' && n < int(sizeof word) - 1) ++n;
+        while (s[n] && s[n] != ' ' && n < int(sizeof word) - 4) {  // Chinese / Japanese: a word per character
+            const char* q = s + n;
+            const uint32_t cp = gfx::utf8Next(q);
+            if (n > 0 && gfx::cjkBreakBefore(cp)) break;
+            n = int(q - s);
+        }
         memcpy(word, s, size_t(n));
         word[n] = 0;
         s += n;
+        const bool spaced = *s == ' ' || !*s;
         // split leading token
         int tk = -1, tl = 0;
         if (word[0] == '{') {
@@ -175,7 +181,7 @@ int RunUi::drawRich(const gfx::Font& f, float x, float y, int maxW, const char* 
             }
             f.draw(floorf(cx + (tk >= 0 ? float(icon) + 1 : 0)), floorf(y + textDy), rest, color);
         }
-        cx += w + space;
+        cx += w + (spaced ? space : 0.0f);
     }
     return lines;
 }
@@ -946,7 +952,7 @@ void RunUi::drawMap(const game::Run& run, gfx::QuadBatch& qb, const game::Ship& 
         if (run.overtaken(mapSel_)) add("REBELS");
         if (info.empty()) add(b.visited ? "Visited" : "Unexplored");
         const int maxW = plat::kScreenW - 46 - infoX;
-        while (!info.empty() && small->measure(info.c_str()) > maxW) info.pop_back();
+        while (!info.empty() && small->measure(info.c_str()) > maxW) gfx::utf8PopBack(info);
         small->draw(float(infoX), small->inkCenterY(info.c_str(), float(by + 8)), info.c_str(), rgba(210, 225, 230));
     }
     drawResources(run, ship, float(plat::kScreenW - 44), float(by - 1), true);

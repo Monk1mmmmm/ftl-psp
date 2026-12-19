@@ -42,14 +42,25 @@ from ftldat import FtlDat  # noqa: E402
 
 BASE_SCALE = 0.375  # 1280x720 -> 480x270
 
-# Paths excluded from the pack (English-only, no touch UI).
+# Paths excluded from the pack (no touch UI). The CJK fonts are handled by _cjk_fonts.
 EXCLUDE = [
-    "img/loc-*",
     "img/ipad/*",
-    "data/text-*.xml",
+    "img/loc-*/ipad/*",
     "fonts/ja/*",
     "fonts/zh-Hans/*",
 ]
+# Languages of the game's translations (data/text-<lang>.xml, img/loc-<lang>/). English is the base.
+# Japanese and Chinese need glyphs the game's pixel fonts lack: fallback fonts made from the game's
+# own CJK fonts, cut down to the characters the translation uses (docs/formats/font.md).
+# (out name, source, TTF pixel size or 0 for a .font)
+CJK_FONTS = {
+    "ja": [("fonts/ja/misaki_gothic.font", "fonts/ja/misaki_gothic.font", 0),
+           ("fonts/ja/mplus10.font", "fonts/ja/mplus10.font", 0),
+           ("fonts/ja/mplus12.font", "fonts/ja/mplus12.font", 0)],
+    "zh-Hans": [("fonts/zh-Hans/black10.font", "fonts/zh-Hans/black.ttf", 10),
+                ("fonts/zh-Hans/black11.font", "fonts/zh-Hans/black.ttf", 11),
+                ("fonts/zh-Hans/black12.font", "fonts/zh-Hans/black.ttf", 12)],
+}
 # Sprite sheets not declared via animSheet but drawn frame-by-frame by the engine.
 EXTRA_GRIDS = {
     "img/effects/door_sheet.png": (35, 35),
@@ -83,10 +94,56 @@ def _excluded(name: str) -> bool:
 
 
 def _scale_for(name: str) -> float:
+    m = re.match(r"img/loc-[^/]+/", name)
+    if m:  # a translated image is drawn in place of the English one: same scale
+        name = "img/" + name[m.end():]
     for pat, s in SCALE_OVERRIDES:
         if fnmatch.fnmatch(name, pat):
             return s
     return BASE_SCALE
+
+
+# The language menu names Japanese and Chinese in their own script whatever the current language:
+# a tiny font of just those characters (Japanese font for the first, Chinese for the second).
+LANG_NAMES_FONT = "fonts/lang_names.font"
+LANG_NAMES = (("fonts/ja/mplus12.font", 0, "日本語"), ("fonts/zh-Hans/black.ttf", 12, "简体中文"))
+
+
+def _cjk_fonts(dat: FtlDat, w, report: dict) -> None:
+    cells, line_h, baseline = [], 14, 12
+    try:
+        for src, px, chars in LANG_NAMES:
+            if src in dat.by_name:
+                keep = {ord(c) for c in chars} - {c[0] for c in cells}
+                got = font.ttf_cells(dat.read(src), px, keep) if px else font.font_cells(dat.read(src), keep)
+                cells += got[0]
+        if cells:
+            cells.sort(key=lambda c: c[0])
+            fnt, pages = font._pack(cells, line_h, baseline)
+            w.add(LANG_NAMES_FONT, pak.TYPE_FONT, fnt, compress=True)
+            for i, tex in enumerate(pages):
+                w.add(f"{LANG_NAMES_FONT}#{i}", pak.TYPE_TEX, tex, compress=True)
+    except Exception as ex:  # noqa: BLE001
+        report["errors"].append({"name": LANG_NAMES_FONT, "error": f"{type(ex).__name__}: {ex}"})
+    for lang, fonts in CJK_FONTS.items():
+        text_name = f"data/text-{lang}.xml"
+        if text_name not in dat.by_name:
+            continue
+        keep = {ord(c) for c in dat.read(text_name).decode("utf-8", "replace") if ord(c) >= 0x80}
+        if "data/names.xml" in dat.by_name:  # crew names of that language
+            keep |= {ord(c) for c in dat.read("data/names.xml").decode("utf-8", "replace") if ord(c) >= 0x80}
+        for out, src, px in fonts:
+            if src not in dat.by_name:
+                continue
+            try:
+                data = dat.read(src)
+                fnt, pages = font.ttf_font(data, px, keep) if px else font.subset_font(data, keep)
+            except Exception as ex:  # noqa: BLE001
+                report["errors"].append({"name": out, "error": f"{type(ex).__name__}: {ex}"})
+                continue
+            w.add(out, pak.TYPE_FONT, fnt, compress=True)
+            for i, tex in enumerate(pages):
+                w.add(f"{out}#{i}", pak.TYPE_TEX, tex, compress=True)
 
 
 def load_anim_grids(dat: FtlDat) -> dict[str, tuple[int, int]]:
@@ -341,6 +398,8 @@ def main(argv: list[str]) -> int:
             audio_jobs.append((n, 1, a.audio_rate))  # music: stereo IMA ADPCM (stored, streamed)
         else:
             report["skipped"].append(n)
+    if not a.only or fnmatch.fnmatch("fonts/ja/x.font", a.only):
+        _cjk_fonts(dat, w, report)
     for n in sorted(_SYNTHETIC):
         if not a.only or fnmatch.fnmatch(n, a.only):
             img_jobs.append((n, _scale_for(n), None, a.preview))

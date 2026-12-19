@@ -645,6 +645,13 @@ void testRun() {
             sawHans |= m == "Hans";
         }
         RCHECK(sawShort && !sawHans && names.pick(r, true) == "Ann");
+        {  // a language with its own lists uses only those; one without falls back to English
+            data::NameDb de, ja;
+            de.addDocument(doc.ftl(), "de");
+            ja.addDocument(doc.ftl(), "ja");
+            RCHECK(de.size() == 1 && de.pick(r, false) == "Hans" && de.pick(r, true) == "Hans");
+            RCHECK(ja.size() == 3);
+        }
         data::NameDb::setGlobal(&names);
         data::ShipBlueprint bp;
         data::ShipLayout L;

@@ -51,6 +51,14 @@ void testMeta() {
     MCHECK(db.find("A1") && db.find("A1")->name == "Ach one" && db.find("A1")->desc == "Do one");
     MCHECK(db.find("A1") && db.find("A1")->img == "img/achievements/1.png");
     MCHECK(db.forShip("PLAYER_SHIP_HARD").size() == 3 && db.find("G") && db.find("G")->ship.empty());
+    {  // language switch: names / descriptions relabelled in place
+        const data::AchievementDef* a1 = db.find("A1");
+        text.set("A1_name", "Erfolg eins");
+        db.relabel(text);
+        MCHECK(db.find("A1") == a1 && a1->name == "Erfolg eins" && a1->desc == "Do one");
+        text.set("A1_name", "Ach one");
+        db.relabel(text);
+    }
 
     MCHECK(Profile::familyOf("PLAYER_SHIP_HARD_2") == 0 && Profile::layoutOf("PLAYER_SHIP_HARD_2") == 1);
     MCHECK(Profile::familyOf("PLAYER_SHIP_EASY") < 0 && Profile::familyOf("PLAYER_SHIP_HARDX") < 0);

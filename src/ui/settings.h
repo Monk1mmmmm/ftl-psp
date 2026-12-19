@@ -10,6 +10,7 @@ struct Settings {
     int musicVolume = 6, soundVolume = 8;  // 0..10
     int difficulty = 1;  // new runs: 0 Easy, 1 Normal, 2 Hard (hangar choice, remembered)
     bool advanced = true;  // new runs: Advanced Edition content (hangar choice, remembered)
+    char language[12] = "en";  // game text language: en, de, es, fr, it, pl, pt, ru, ja, zh-Hans
 
     float cursorPxPerFrame() const { return cursorSpeed == 0 ? 1.5f : cursorSpeed == 2 ? 4.0f : 2.5f; }
     bool load();
