@@ -12,7 +12,10 @@ if not exist .venv\Scripts\python.exe (
 )
 .venv\Scripts\python.exe -m pip install -q -r requirements.txt || exit /b 1
 if not exist output mkdir output
-.venv\Scripts\python.exe -I tools\convert.py --ftl-dat "%DAT%" --out output\FTLPSP.PAK || exit /b 1
+rem Mods: every .ftl / .zip in the mods folder, in file name order (see mods\README.txt).
+set "MODS="
+if exist mods\ set "MODS=--mods-dir mods"
+.venv\Scripts\python.exe -I tools\convert.py --ftl-dat "%DAT%" --out output\FTLPSP.PAK %MODS% || exit /b 1
 for %%F in ("%DAT%") do set "GAMEDIR=%%~dpF"
 if exist "%GAMEDIR%FTLGame.exe" copy /y "%GAMEDIR%FTLGame.exe" output\ >nul
 echo.

@@ -23,4 +23,7 @@ license in tools/atracdenc-LICENSE.txt; built from its source by tools/native/at
 included for Linux and Windows; on macOS put an atracdenc
 build on PATH, or the EBOOT gets no music. --no-xmb-music leaves the music out.
 
+Mods (optional): put Slipstream .ftl / .zip mods in the "mods" folder before converting; see
+mods/README.txt. Hyperspace mods (Multiverse and others) are not supported.
+
 Options: run tools/convert.py --help (e.g. --audio-rate 44100, --no-music).

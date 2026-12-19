@@ -3,7 +3,11 @@
 
 Usage:
   convert.py --ftl-dat <path/to/ftl.dat> --out out/FTLPSP.PAK [--jobs N] [--preview DIR] [--only GLOB]
-             [--eboot EBOOT.PBP [--no-xmb-music]]
+             [--eboot EBOOT.PBP [--no-xmb-music]] [--mod MOD.ftl ...]
+
+--mod applies Slipstream-style mods (.ftl / .zip, or an unpacked folder) in the order given, as the
+Slipstream mod manager would (tools/mods.py, docs/formats/mods.md). Hyperspace mods (Multiverse and
+others) are refused with the reason.
 
 With an EBOOT.PBP (--eboot, or EBOOT.PBP next to the tools/ folder as in the converter zip), also writes
 EBOOT.PBP next to the PAK with the XMB icon and background (ICON0 / PIC1) made from the title screen art,
@@ -29,6 +33,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import font  # noqa: E402
 import img  # noqa: E402
 import menu_art  # noqa: E402
+import mods  # noqa: E402
 import owner  # noqa: E402
 import pak  # noqa: E402
 import pbp  # noqa: E402
@@ -105,9 +110,15 @@ def load_anim_grids(dat: FtlDat) -> dict[str, tuple[int, int]]:
 _SYNTHETIC = set(menu_art.synthetic_names())
 
 
-def _init_worker(dat_path: str) -> None:
+def _init_worker(dat_path: str, mod_paths: tuple[str, ...] = (), dat=None) -> None:
+    """dat: the main process's (modded) archive, reused when converting in-process."""
     global _worker_dat
-    _worker_dat = FtlDat(dat_path)
+    if dat is not None:
+        _worker_dat = dat
+    elif mod_paths:  # only plain file replacements are read here (images, sounds): no XML patching
+        _worker_dat = mods.ModdedDat(FtlDat(dat_path), [mods.load_mod(p) for p in mod_paths], patch_xml=False)
+    else:
+        _worker_dat = FtlDat(dat_path)
 
 
 # Full-resolution copies of the crew sheets for the menus (crew cards, store, hangar), which draw
@@ -136,11 +147,11 @@ class _SerialExecutor:
         return map(fn, items)
 
 
-def _executor(jobs: int, dat_path: str):
+def _executor(jobs: int, dat_path: str, mod_paths: tuple[str, ...] = (), dat=None):
     if jobs <= 1 or sys.platform == "emscripten":
-        return _SerialExecutor(_init_worker, (dat_path,))
+        return _SerialExecutor(_init_worker, (dat_path, mod_paths, dat))
     from concurrent.futures import ProcessPoolExecutor
-    return ProcessPoolExecutor(max_workers=jobs, initializer=_init_worker, initargs=(dat_path,))
+    return ProcessPoolExecutor(max_workers=jobs, initializer=_init_worker, initargs=(dat_path, mod_paths))
 
 
 def _convert_image(job: tuple[str, float, tuple[int, int] | None, str | None]):
@@ -256,6 +267,12 @@ def main(argv: list[str]) -> int:
                     help="leave the XMB hover music (the title theme, needs the atracdenc encoder, which "
                          "the converter zip and the web page bring) out of that EBOOT")
     ap.add_argument("--xmb-music", dest="xmb_music", action="store_true", help=argparse.SUPPRESS)
+    ap.add_argument("--mod", action="append", default=[], metavar="MOD",
+                    help="apply this Slipstream mod (.ftl / .zip file or unpacked folder); repeat for more, "
+                         "in load order. Hyperspace mods such as Multiverse are not supported")
+    ap.add_argument("--mods-dir", metavar="DIR",
+                    help="apply every mod in this folder (.ftl / .zip files and unpacked mod folders), in file "
+                         "name order, after any --mod")
     a = ap.parse_args(argv)
 
     t0 = time.time()
@@ -269,6 +286,24 @@ def main(argv: list[str]) -> int:
         return 2
     owner_blob = owner.owner_meta(exe)
     dat = FtlDat(a.ftl_dat)
+    if a.mods_dir:
+        a.mod += mods.find_mods(a.mods_dir)
+    mod_list = [mods.load_mod(p) for p in a.mod]
+    if mod_list:
+        print(f"mods ({len(mod_list)}, in load order):")
+        for m in mod_list:
+            print("  " + mods.describe(m).replace("\n", "\n  "))
+        bad = [m for m in mod_list if not m.supported]
+        if bad:
+            print(f"error: {len(bad)} mod(s) can't be used: " + ", ".join(m.label() for m in bad) +
+                  ". Leave them out and convert again.", file=sys.stderr)
+            return 2
+        try:
+            dat = mods.ModdedDat(dat, mod_list)
+        except mods.ModError as e:
+            print(f"error: a mod could not be applied: {e}", file=sys.stderr)
+            return 2
+        print(f"  {len(dat.files)} game files added or changed by mods")
     grids = load_anim_grids(dat)
     entries = [e for e in dat.entries if not _excluded(e.name)]
     if a.only:
@@ -277,6 +312,9 @@ def main(argv: list[str]) -> int:
     w = pak.PakWriter()
     w.add(owner.META_NAME, pak.TYPE_DATA, owner_blob)
     report = {"textures": [], "errors": [], "skipped": []}
+    if mod_list:
+        w.add("meta/mods.txt", pak.TYPE_DATA, mods.meta_text(mod_list))
+        report["mods"] = {"applied": dat.summary(), "changed_files": dat.changed}
 
     img_jobs = []
     audio_jobs: list[tuple[str, int, int]] = []
@@ -307,7 +345,7 @@ def main(argv: list[str]) -> int:
         if not a.only or fnmatch.fnmatch(n, a.only):
             img_jobs.append((n, _scale_for(n), None, a.preview))
 
-    with _executor(a.jobs, a.ftl_dat) as ex:
+    with _executor(a.jobs, a.ftl_dat, tuple(a.mod), dat if mod_list else None) as ex:
         for i, (name, payload, info, err) in enumerate(ex.map(_convert_image, img_jobs, chunksize=8)):
             if err:
                 report["errors"].append({"name": name, "error": err})

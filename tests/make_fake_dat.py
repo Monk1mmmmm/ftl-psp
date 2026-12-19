@@ -163,6 +163,22 @@ def write_dat(path: str, items: list[tuple[str, bytes, bool]]) -> None:
         f.write(blobs)
 
 
+def write_mod(path: str) -> None:
+    """A small Slipstream mod for the converter's --mod (XML edits, a raw append, a new image)."""
+    import zipfile
+    files = {
+        "data/blueprints.xml.append": '<mod:findName type="shipBlueprint" name="TEST"><mod-append:modded/>'
+                                      '</mod:findName>\n<shipBlueprint name="FAKE_MOD_SHIP"/>\n',
+        "data/text_misc.xml.rawappend": '<text name="fake_mod">modded</text>\n',
+        "img/ship/fake_mod_base.png": _noise_image(48, 24, 7),
+        "mod-appendix/metadata.xml": "<metadata><title>Fake mod</title><version>1.0</version></metadata>",
+    }
+    with zipfile.ZipFile(path, "w") as z:
+        for k, v in files.items():
+            info = zipfile.ZipInfo(k, date_time=(2020, 1, 1, 0, 0, 0))
+            z.writestr(info, v)
+
+
 def main(argv: list[str]) -> int:
     if len(argv) != 1:
         print(__doc__, file=sys.stderr)
@@ -172,6 +188,7 @@ def main(argv: list[str]) -> int:
     write_dat(os.path.join(argv[0], "ftl.dat"), items)
     with open(os.path.join(argv[0], "FTLGame.exe"), "wb") as f:
         f.write(b"MZ" + bytes(range(256)) * 64)
+    write_mod(os.path.join(argv[0], "fake_mod.ftl"))
     print(f"wrote {argv[0]}/ftl.dat ({len(items)} entries, music {'yes' if any(n.startswith('audio/music') for n, _, _ in items) else 'no'})")
     return 0
 

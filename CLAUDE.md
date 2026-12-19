@@ -84,6 +84,13 @@ docs/              outline, mechanics notes, format notes (formats/ftl-dat.md, f
 - Extract game data for inspection (gitignored): `./bin/python -I tools/ftldat.py extract "<ftl.dat>" extracted --filter 'data/*'`
 - Assets: `./bin/python -I tools/convert.py --ftl-dat "<ftl.dat>" --out out/FTLPSP.PAK [--preview out/preview]
   [--audio-rate 22050|44100] [--no-music] [--game-exe PATH]` (~10 s, ~159 MB at 22 kHz, writes `out/FTLPSP_report.json`)
+- Mods (`docs/formats/mods.md`): Slipstream `.ftl` / `.zip` / folders via `--mod FILE` (repeat, load order) or
+  `--mods-dir DIR` (name order; the converter zip's `mods/` folder, the web page's mod list). `tools/mods.py` applies
+  `.xml.append` (`mod:` find tags incl. Blizz's fork), `.rawappend`, `.rawclobber` and file replacements in
+  the main process (workers only read replaced images / sounds); Hyperspace (`hyperspace.xml`, `.lua`) and
+  ftlman Lua mods are refused with the reason. `tools/mods.py check|patch` checks mods / writes patched files.
+  PAK gets `meta/mods.txt`. Tests: `tests/test_mods.py`; `make_fake_dat.py` also writes `fake_mod.ftl` (Pages CI
+  compares native vs Pyodide with it). User mods are never committed (same rule as game assets).
 - Browser converter (GitHub Pages, `web/`, details in `web/README.md`): the same `tools/*.py` under Pyodide in a
   Web Worker, the audio helper built with Emscripten (version must match Pyodide's) as a side module.
   `./bin/python -I web/build_site.py build/web [--pyodide-url ./pyodide/]` (needs `emcc` 5.0.3, emsdk in `~/emsdk`).

@@ -64,6 +64,11 @@ jobs:
           node web/test_node.mjs site "$RUNNER_TEMP/pyo/node_modules/pyodide" "$t/ftl.dat" "$t/FTLGame.exe" "$t/web/FTLPSP.PAK"
           cmp "$t/native/FTLPSP.PAK" "$t/web/FTLPSP.PAK"
           echo "PAKs identical"
+          # with a Slipstream mod (test_node mounts ftl.dat's folder as /in_dat)
+          python -I tools/convert.py --ftl-dat "$t/ftl.dat" --out "$t/native_mod/FTLPSP.PAK" --jobs 1 --mod "$t/fake_mod.ftl"
+          node web/test_node.mjs site "$RUNNER_TEMP/pyo/node_modules/pyodide" "$t/ftl.dat" "$t/FTLGame.exe" "$t/web_mod/FTLPSP.PAK" --mod /in_dat/fake_mod.ftl
+          cmp "$t/native_mod/FTLPSP.PAK" "$t/web_mod/FTLPSP.PAK"
+          echo "modded PAKs identical"
           # XMB art + music into an EBOOT through the page's wasm encoder (test_node mounts the PAK's
           # folder as /out, so the input EBOOT goes there)
           mkdir -p "$t/web2"

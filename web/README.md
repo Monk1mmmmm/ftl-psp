@@ -20,6 +20,7 @@ Live at https://monk1mmmmm.github.io/ftl-psp/ once Pages is enabled (Settings, P
 | `index.html`, `app.js`, `style.css` | page: file pickers, XMB icon / background preview (fetched or own pictures, cropped to the XMB aspect in the page), options (XMB music, optional EBOOT), progress (parses the converter's `images i/N` / `audio i/N` lines), download |
 | `worker.js` | module worker: loads Pyodide + numpy + Pillow, fetches `converter/`, mounts the files, runs `convert.main()`, returns the PAK as a Blob |
 | `build_site.py` | assembles the site: page files, `config.js` (Pyodide URL), `converter/` = `tools/*.py` + `libftlaudio.so` + `atracdenc.mjs/.wasm` + `manifest.json` |
+| mods | the page's mod list sends `checkMods` to the worker (`tools/mods.py load_mod` per file, mounted at `/mods`) and shows each verdict; Convert stays off while a mod is unsupported. The conversion passes them as `--mod /mods/<name>` in list order |
 | `at3.js` | loads the ATRAC3 encoder (atracdenc, LGPL-2.1, built with Emscripten by `tools/native/at3/build.sh wasm`) and registers it as the Python module `ftl_at3`, which `tools/pbp_art.py` uses for the XMB music |
 | `test_node.mjs` | runs the site's `converter/` under Pyodide in Node (tests, CI) |
 
