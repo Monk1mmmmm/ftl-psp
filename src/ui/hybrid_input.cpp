@@ -157,14 +157,7 @@ bool HybridInput::beamStickAim(float ax, float ay) {
         lockId_ = -1;
     }
     if (beamStick_) {  // every frame: the start can move with the enemy view
-        float dx = beamDx_, dy = beamDy_;
-        const float step = 0.78539816f, a = atan2f(dy, dx), n = roundf(a / step) * step;
-        if (fabsf(a - n) < kBeamSnapDeg * 0.017453293f) {  // rooms line up on the grid: snap to it
-            dx = cosf(n);
-            dy = sinf(n);
-            if (fabsf(dx) < 1e-4f) dx = 0;
-            if (fabsf(dy) < 1e-4f) dy = 0;
-        }
+        const float dx = beamDx_, dy = beamDy_;  // exact stick direction (no snapping)
         // Stay on screen: shorten the radius to where the line leaves it.
         float t = kBeamRadius;
         if (dx > 0) t = fminf(t, (plat::kScreenW - 1 - beamPx_) / dx);

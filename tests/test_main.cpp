@@ -370,10 +370,10 @@ static void testBeamStick() {
     in.ay = -127;  // straight up
     hi.update(in, t, q);
     CHECK(hi.beamStick() && fabsf(hi.cursorX() - 300) < 0.01f && fabsf(hi.cursorY() - (100 - 44)) < 0.01f);
-    in.ax = 6;  // ~3 degrees off: snaps to straight up
-    hi.update(in, t, q);
-    CHECK(fabsf(hi.cursorX() - 300) < 0.01f);
-    in.ax = 90;  // up-right ~35 degrees from up, past the snap: follows (smoothed) and stays after release
+    in.ax = 6;  // ~3 degrees off: no snapping, the beam follows it
+    for (int i = 0; i < 30; ++i) hi.update(in, t, q);
+    CHECK(hi.cursorX() > 301 && hi.cursorX() < 304);
+    in.ax = 90;  // up-right ~35 degrees from up, follows (smoothed) and stays after release
     in.ay = -90;
     for (int i = 0; i < 30; ++i) hi.update(in, t, q);
     in.ax = in.ay = 0;

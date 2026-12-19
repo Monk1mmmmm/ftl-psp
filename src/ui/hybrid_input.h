@@ -63,7 +63,7 @@ public:
     // Beam direction pick: X confirms anywhere (TargetRoom with a = -1 off the enemy rooms).
     // (px, py) = the beam start on screen. The nub then points the beam instead of moving the cursor:
     // pushed past kBeamPush it puts the cursor on the beam line, kBeamRadius px from the start in the
-    // stick's direction (snapped to the nearest 45 degrees when within kBeamSnapDeg). The stick must
+    // stick's exact direction (no snapping). The stick must
     // come back to centre once first, so the push that moved the cursor to the start doesn't count.
     // Letting go keeps the direction; the D-pad still jumps to enemy rooms (beam points at that room).
     void setBeamAim(bool on, float px = 0, float py = 0) {
@@ -80,7 +80,6 @@ public:
     static constexpr float kBeamPush = 0.6f;     // fraction of full deflection that aims
     static constexpr float kBeamNeutral = 0.3f;  // below this the stick counts as centred
     static constexpr float kBeamRadius = 44.0f;
-    static constexpr float kBeamSnapDeg = 6.0f;
     // Teleporter "teleport from" picked: X confirms anywhere (Cmd::TeleportRecall), no aiming.
     void setRecallArmed(bool on) { recallArmed_ = on; }
     // While aiming: L moved the D-pad to own rooms (R moves it back to enemy rooms).
