@@ -14,6 +14,7 @@ class TextDb;
 struct AchievementDef {
     std::string id;
     std::string name, desc;
+    std::string nameId, descId;  // text ids (for a language switch), "" = literal text
     std::string ship;  // base player blueprint (e.g. PLAYER_SHIP_HARD), "" = general
     std::string img;   // e.g. img/achievements/0.png
 };
@@ -22,6 +23,8 @@ class AchievementDb {
 public:
     bool load(const core::Pak& pak, const TextDb& text);
     void addDocument(const core::XmlNode* ftl, const TextDb* text);  // tests (text may be null)
+    // Names / descriptions again from `text` (language switch); entries stay where they are.
+    void relabel(const TextDb& text);
     const std::vector<AchievementDef>& all() const { return list_; }
     const AchievementDef* find(const std::string& id) const;
     // The ship-specific achievements of a family, in data order.

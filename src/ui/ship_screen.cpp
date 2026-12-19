@@ -102,7 +102,7 @@ int wrap(const gfx::Font& f, float x, float y, int maxW, const std::string& s, u
 // Truncates s so that it fits maxW in font f.
 std::string fit(const gfx::Font& f, std::string s, int maxW) {
     if (f.measure(s.c_str()) <= maxW) return s;
-    while (s.size() > 1 && f.measure((s + ".").c_str()) > maxW) s.pop_back();
+    while (s.size() > 1 && f.measure((s + ".").c_str()) > maxW) gfx::utf8PopBack(s);
     return s + ".";
 }
 
@@ -878,7 +878,7 @@ void RunUi::drawShipEquipment(const game::Run& run, const game::Ship& ship, cons
             sk.itemIcon(card.icon.c_str(), card.srcX, card.srcY, card.srcW, card.srcH, ix, iy, iw, ih, !isDrone, isDrone ? 2.0f : 1.0f, tint);
         std::string s = shortName(item);
         if (small->measure(s.c_str()) > c.w - 6) {  // cut with a dot (full name on the info card)
-            while (s.size() > 2 && small->measure((s + ".").c_str()) > c.w - 6) s.pop_back();
+            while (s.size() > 2 && small->measure((s + ".").c_str()) > c.w - 6) gfx::utf8PopBack(s);
             while (s.size() > 1 && s.back() == ' ') s.pop_back();
             s += ".";
         }

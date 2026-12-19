@@ -225,7 +225,7 @@ void ScoreUi::drawScoreRow(int ox, int oy, int oy0, int oy1, int rank, const gam
     const std::string nw = isNew ? tx("new_score", "New!") : std::string();
     std::string nm = e.shipName;
     const int nameW = iw - (isNew ? sf.measure(nw.c_str()) + 4 : 0);
-    while (nm.size() > 3 && bf.measure(nm.c_str()) > nameW) nm.pop_back();
+    while (nm.size() > 3 && bf.measure(nm.c_str()) > nameW) gfx::utf8PopBack(nm);
     left(bf, cy(0.17f), nm, kText);
     if (isNew) right(sf, cy(0.17f), nw, kYellow);
     char v[16];
@@ -360,7 +360,7 @@ void ScoreUi::drawStats(int ox, int oy) const {
         if (r.value > 0) {
             std::string nm = r.name;
             const int maxW = x1 - f.measure(v) - 4 - (nx + 15);
-            while (nm.size() > 3 && f.measure(nm.c_str()) > maxW) nm.pop_back();
+            while (nm.size() > 3 && f.measure(nm.c_str()) > maxW) gfx::utf8PopBack(nm);
             skin.crew(r.race.c_str(), r.female, float(nx - 6), float(y - 7), 1.2f);
             f.draw(float(nx + 15), float(y), nm.c_str(), rgba(200, 225, 255));
         }

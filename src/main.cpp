@@ -187,6 +187,83 @@ struct Viewer {
     }
 };
 
+// ---- Language (docs/mechanics/language.md) ----
+// The game's translations: data/text-<code>.xml over the English text, img/loc-<code>/ art, crew name
+// lists, and for Japanese / Chinese fallback fonts made from the game's CJK fonts by the converter.
+struct Language {
+    const char* code;
+    const char* name;  // in its own language
+};
+constexpr Language kLanguages[] = {
+    {"en", "English"},  {"de", "Deutsch"},   {"es", "Espa\u00f1ol"}, {"fr", "Fran\u00e7ais"},
+    {"it", "Italiano"}, {"pl", "Polski"},    {"pt", "Portugu\u00eas"},
+    {"ru", "\u0420\u0443\u0441\u0441\u043a\u0438\u0439"},
+    {"ja", "\u65e5\u672c\u8a9e"},          {"zh-Hans", "\u7b80\u4f53\u4e2d\u6587"},
+};
+constexpr int kLanguageCount = int(sizeof kLanguages / sizeof kLanguages[0]);
+
+int languageIndex(const char* code) {
+    for (int i = 0; i < kLanguageCount; ++i)
+        if (!strcmp(kLanguages[i].code, code)) return i;
+    return 0;
+}
+
+// What a language switch touches. Set up in main().
+// CJK fallbacks come in three sizes so their characters fit the line pitch the UI uses with each
+// game font: ~8 px capitals (9-10 px pitch), JustinFont10 (12 px), JustinFont12Bold (12+ px).
+struct LanguageState {
+    const core::Pak* pak = nullptr;
+    data::TextDb* text = nullptr;
+    data::NameDb* names = nullptr;
+    data::AchievementDb* achievements = nullptr;
+    static constexpr int kTiers = 3;
+    gfx::Font* fonts[kTiers][4] = {};  // game fonts per tier: small, body, title
+    gfx::Font cjk[kTiers];
+    gfx::Font langNames;  // just the characters of "日本語" / "简体中文" (the language menu)
+};
+LanguageState g_lang;
+
+// Fonts only (text is loaded separately at boot).
+void applyLanguageFonts(const char* code) {
+    LanguageState& L = g_lang;
+    if (!L.pak) return;
+    if (!L.langNames.valid()) L.langNames.load(*L.pak, "fonts/lang_names.font");
+    static const char* const kJa[LanguageState::kTiers] = {"fonts/ja/misaki_gothic.font", "fonts/ja/mplus10.font",
+                                                           "fonts/ja/mplus12.font"};
+    static const char* const kZh[LanguageState::kTiers] = {"fonts/zh-Hans/black10.font", "fonts/zh-Hans/black11.font",
+                                                           "fonts/zh-Hans/black12.font"};
+    const char* const* src = !strcmp(code, "ja") ? kJa : !strcmp(code, "zh-Hans") ? kZh : nullptr;
+    const gfx::Font* names = L.langNames.valid() ? &L.langNames : nullptr;
+    for (int t = 0; t < LanguageState::kTiers; ++t) {
+        L.cjk[t].unload();
+        if (src) L.cjk[t].load(*L.pak, src[t]);
+    }
+    for (int t = 0; t < LanguageState::kTiers; ++t) {
+        // A character the small font lacks comes from the next size up, then the language names.
+        const gfx::Font* next = names;
+        for (int u = LanguageState::kTiers - 1; u > t; --u)
+            if (L.cjk[u].valid()) next = &L.cjk[u];
+        L.cjk[t].setFallback(next);
+        const gfx::Font* fb = L.cjk[t].valid() ? &L.cjk[t] : names;
+        for (gfx::Font* f : L.fonts[t])
+            if (f) f->setFallback(fb);
+    }
+}
+
+// Switch the whole game: text, crew names, achievement names, translated art, fonts.
+void applyLanguage(const char* code) {
+    LanguageState& L = g_lang;
+    if (!L.pak || !L.text) return;
+    const uint64_t t0 = plat::timeUs();
+    L.text->load(*L.pak, code);
+    if (L.names) L.names->load(*L.pak, code);
+    if (L.achievements) L.achievements->relabel(*L.text);
+    gfx::TextureCache::setLanguage(code);
+    applyLanguageFonts(code);
+    plat::log("language: %s (%u ms, free %u KB)", code, unsigned((plat::timeUs() - t0) / 1000),
+              unsigned(plat::freeMemBytes() / 1024));
+}
+
 struct ShipViewer {
     core::Pak& pak;
     data::Blueprints& bps;
@@ -2177,7 +2254,7 @@ struct ShipViewer {
 
     // One menu row; values are formatted into `label` by menuItems().
     struct Item {
-        char label[48];
+        char label[96];  // UTF-8: translations take up to 3 bytes a character
         enum Kind : uint8_t { Action, Toggle, Choice, Sub } kind;
         int id;
         bool dim = false;    // locked / not achieved
@@ -2188,7 +2265,7 @@ struct ShipViewer {
         kCursorSpeed, kHintBar, kControlsHelp, kDevTextures, kDevFonts,
         kDevFire, kDevBreach, kDevDamage, kDevReset, kDevNextEnemy, kDevPrevEnemy,
         kDevSector, kDevAutoplay, kDevRestart, kDevLastStand, kNewRun, kSandbox, kOpenHangar, kDevOverlay, kSaveStations, kDevKillEnemy,
-        kOpenAchievements, kDevUnlockAll, kDevResetProfile, kMusicVolume, kSoundVolume, kMainMenu, kDifficulty, kSaveGame, kOpenStore, kCloseOptions,
+        kOpenAchievements, kDevUnlockAll, kDevResetProfile, kMusicVolume, kSoundVolume, kMainMenu, kDifficulty, kSaveGame, kOpenStore, kCloseOptions, kLanguage,
         kHangarShip0 = 100,  // + player ship index
         kAchievement0 = 300, // + achievement index (info only)
     };
@@ -2428,11 +2505,12 @@ struct ShipViewer {
             char m[sizeof toast];
             if (nt.kind == game::Profile::Note::Achievement) {
                 const data::AchievementDef* d = achDb ? achDb->find(nt.id) : nullptr;
-                snprintf(m, sizeof m, "Achievement Unlocked: %s", d ? d->name.c_str() : nt.id.c_str());
+                snprintf(m, sizeof m, "%s %s", tr("ach_unlocked", "Achievement Unlocked!"),
+                         d ? d->name.c_str() : nt.id.c_str());
             } else if (nt.kind == game::Profile::Note::Ship) {
-                snprintf(m, sizeof m, "Ship Unlocked: %s", shipClassName(nt.id));
+                snprintf(m, sizeof m, "%s %s", tr("ship_unlocked", "Ship Unlocked!"), shipClassName(nt.id));
             } else {
-                snprintf(m, sizeof m, "Layout Unlocked: %s Type %c", shipClassName(nt.id),
+                snprintf(m, sizeof m, "%s %s %c", tr("layout_unlocked", "Layout Unlocked!"), shipClassName(nt.id),
                          char('A' + game::Profile::layoutOf(nt.id)));
             }
             say(m, 3.5f);
@@ -2444,6 +2522,10 @@ struct ShipViewer {
             profileSaveT = 3.0f;  // at most every 3 s
         }
     }
+
+    // Game text by id, or our English when the game has none (labels of our own UI).
+    const char* tr(const char* id, const char* en) const { return text.has(id) ? text.get(id) : en; }
+    int langPick = -1;  // Options > Language: the language shown (LEFT / RIGHT), applied by X; -1 = current
 
     static constexpr int kMaxItems = 64;
     int menuItems(Page p, Item* out) const {
@@ -2462,13 +2544,13 @@ struct ShipViewer {
             case Page::Main:
                 // Pause menu (the original's: CONTINUE, MAIN MENU, HANGAR, RESTART, OPTIONS, CONTROLS,
                 // SAVE+QUIT), plus STORE when one is here and the developer page. Drawn as buttons.
-                add(Item::Action, kResume, "CONTINUE");
-                if (runMode && run.active() && run.canOpenStore()) add(Item::Action, kOpenStore, "STORE");
-                add(Item::Action, kMainMenu, "MAIN MENU");
-                add(Item::Sub, kOpenHangar, "HANGAR");
-                add(Item::Action, kNewRun, "RESTART");
-                add(Item::Sub, kOpenSettings, "OPTIONS");
-                add(Item::Sub, kOpenHelp, "CONTROLS");
+                add(Item::Action, kResume, "%s", tr("escape_continue", "CONTINUE"));
+                if (runMode && run.active() && run.canOpenStore()) add(Item::Action, kOpenStore, "%s", tr("button_store", "STORE"));
+                add(Item::Action, kMainMenu, "%s", tr("escape_mainmenu", "MAIN MENU"));
+                add(Item::Sub, kOpenHangar, "%s", tr("escape_hangar", "HANGAR"));
+                add(Item::Action, kNewRun, "%s", tr("escape_reset", "RESTART"));
+                add(Item::Sub, kOpenSettings, "%s", tr("escape_options", "OPTIONS"));
+                add(Item::Sub, kOpenHelp, "%s", tr("escape_controls", "CONTROLS"));
                 if (runMode && run.active() && !runBlob.empty() && saveEnabled) add(Item::Action, kSaveGame, "SAVE GAME");
                 add(Item::Sub, kOpenDev, "DEVELOPER");
                 break;
@@ -2478,8 +2560,17 @@ struct ShipViewer {
                 add(Item::Sub, kControlsHelp, "Button layout");
                 add(Item::Toggle, kHintBar, "Hint bar: %s", settings->showHints ? "On" : "Off");
                 add(Item::Toggle, kDevOverlay, "Debug info: %s", settings->debugOverlay ? "On" : "Off");
-                add(Item::Choice, kSoundVolume, "Sound Volume");
-                add(Item::Choice, kMusicVolume, "Music Volume");
+                {
+                    const int cur = languageIndex(text.language());
+                    const int shown = langPick >= 0 ? langPick : cur;
+                    char l[96];
+                    snprintf(l, sizeof l, "%s: < %s >", tr("change_language", "Language"), kLanguages[shown].name);
+                    add(Item::Choice, kLanguage, "%s", l);
+                    snprintf(out[n - 1].note, sizeof out[n - 1].note, "%s",
+                             shown != cur ? "X: switch to this language" : "LEFT / RIGHT: choose a language, X: switch");
+                }
+                add(Item::Choice, kSoundVolume, "%s", tr("sound_volume", "Sound Volume"));
+                add(Item::Choice, kMusicVolume, "%s", tr("music_volume", "Music Volume"));
                 break;
             }
             case Page::SettingsControls:
@@ -2516,8 +2607,8 @@ struct ShipViewer {
                         const data::AchievementDef& d = achDb->all()[size_t(i)];
                         const bool got = profile.hasAchievement(d.id);
                         const int fam = d.ship.empty() ? -1 : game::Profile::familyOf(d.ship);
-                        char lbl[48];
-                        snprintf(lbl, sizeof lbl, "%s %.40s", got ? "+" : "-", d.name.c_str());
+                        char lbl[96];
+                        snprintf(lbl, sizeof lbl, "%s %.88s", got ? "+" : "-", d.name.c_str());
                         add(Item::Action, kAchievement0 + i, "%s", lbl);
                         Item& it = out[n - 1];
                         it.dim = !got;
@@ -2548,6 +2639,7 @@ struct ShipViewer {
             controlsScroll = 0;
             return;
         }
+        if (p == Page::Settings) langPick = -1;
         if (pageDepth < 6) {
             pageStack[pageDepth] = p;
             pageSel[pageDepth] = 0;
@@ -2642,6 +2734,21 @@ struct ShipViewer {
                 settings->difficulty = (settings->difficulty + (dir ? dir : 1) + 3) % 3;
                 settings->save();
                 break;
+            case kLanguage: {
+                const int cur = languageIndex(text.language());
+                const int shown = langPick >= 0 ? langPick : cur;
+                if (dir) {
+                    langPick = (shown + dir + kLanguageCount) % kLanguageCount;
+                } else if (shown != cur) {
+                    snprintf(settings->language, sizeof settings->language, "%s", kLanguages[shown].code);
+                    settings->save();
+                    applyLanguage(settings->language);
+                    langPick = -1;
+                } else {
+                    langPick = (cur + 1) % kLanguageCount;
+                }
+                break;
+            }
             case kSaveGame:
                 if (runBlob.empty()) break;
                 listSaveBlob = runBlob;
@@ -3050,16 +3157,18 @@ struct ShipViewer {
         const int x = 10, y = 8, w = 460, h = 222;
         // Title tab + window.
         sk.window(x, y + 18, w, h - 18);
-        const int tw = sk.head->measure("OPTIONS") + 34;
+        const char* tab = tr("options_tab", "OPTIONS");
+        const int tw = sk.head->measure(tab) + 34;
         for (int r = 0; r < 22; ++r) {
             const int l = r < 5 ? 5 - r : 0;
             batch.rect(x + 14 + l, y + r, tw + r - l, 1, kPale);
         }
         batch.flush();
-        sk.heading(x + 28, y + 6, "OPTIONS");
-        // Panels: left CONTROLS (items 0..1), right INTERFACE (2..3), bottom AUDIO (4..5). No CLOSE button: O.
+        sk.heading(x + 28, y + 6, tab);
+        // Panels: left CONTROLS (items 0..1), right INTERFACE (2..4: hints, debug, language), bottom AUDIO
+        // (5..6). No CLOSE button: O.
         const int pw = (w - 18) / 2, ph = 92, py = y + 44;
-        sk.heading(x + 8, y + 28, "CONTROLS");
+        sk.heading(x + 8, y + 28, tr("escape_controls", "CONTROLS"));
         sk.heading(x + 12 + pw, y + 28, "INTERFACE");
         auto brownPanel = [&](int px, int pyy, int pww, int phh) {
             batch.rect(px, pyy, pww, phh, rgba(150, 215, 222));
@@ -3080,13 +3189,13 @@ struct ShipViewer {
             sk.body->draw(float(rx), float(ry), l.c_str(), on ? kSel : kText);
         };
         for (int i = 0; i < 2; ++i) row(i, x + 16, py + 8 + i * 18);
-        for (int i = 2; i < 4; ++i) row(i, x + 22 + pw, py + 8 + (i - 2) * 18);
+        for (int i = 2; i < 5; ++i) row(i, x + 22 + pw, py + 8 + (i - 2) * 18);
         // Audio.
         const int ax = x + 110, ay = py + ph + 22, aw = 250, ah = 50;
-        sk.heading(ax, ay - 16, "AUDIO");
+        sk.heading(ax, ay - 16, tr("options_frame_audio", "AUDIO"));
         brownPanel(ax, ay, aw, ah);
-        for (int i = 4; i < 6 && i < n; ++i) {
-            const int ry = ay + 8 + (i - 4) * 20;
+        for (int i = 5; i < 7 && i < n; ++i) {
+            const int ry = ay + 8 + (i - 5) * 20;
             const bool on = i == sel;
             sk.body->draw(float(ax + 10), float(ry), items[i].label, on ? kSel : kText);
             const int v = items[i].id == kMusicVolume ? settings->musicVolume : settings->soundVolume;
@@ -4027,7 +4136,7 @@ struct ShipViewer {
         }
         bool cut = false;
         while (r.size() > 1 && f.measure((r + (cut ? "." : "") + num).c_str()) > maxW) {
-            r.pop_back();
+            gfx::utf8PopBack(r);
             cut = true;
         }
         while (!r.empty() && r.back() == ' ') r.pop_back();
@@ -4778,17 +4887,22 @@ int main(int, char**) {
     static data::AnimDb anims;
     static data::TextDb text;
     static data::EventDb events;
+    static ui::Settings settings;
+    settings.load();
+    if (const char* e = getenv("FTLPSP_LANG")) snprintf(settings.language, sizeof settings.language, "%s", e);  // tests
+    snprintf(settings.language, sizeof settings.language, "%s", kLanguages[languageIndex(settings.language)].code);
+    gfx::TextureCache::setLanguage(settings.language);
     core::mem::checkpoint("owner check");
     bps.load(pak);
     core::mem::checkpoint("blueprints");
     anims.load(pak);
     core::mem::checkpoint("animations");
-    text.load(pak);
+    text.load(pak, settings.language);
     core::mem::checkpoint("text");
     events.load(pak);
     core::mem::checkpoint("events");
     static data::NameDb names;
-    names.load(pak);
+    names.load(pak, settings.language);
     data::NameDb::setGlobal(&names);
     static data::AchievementDb achievements;
     achievements.load(pak, text);
@@ -4799,12 +4913,10 @@ int main(int, char**) {
     static ShipViewer sv(pak, bps, anims, text);
     static gfx::Font uiFont, smallFont, bodyFont;
     static gfx::ButtonIcons icons;
-    static ui::Settings settings;
     uiFont.load(pak, "fonts/JustinFont12Bold.font");
     smallFont.load(pak, "fonts/JustinFont8.font");
     bodyFont.load(pak, "fonts/JustinFont10.font");
     icons.init();
-    settings.load();
     sv.font = &uiFont;
     sv.small = &smallFont;
     static gfx::Font hl2Font;
@@ -4826,6 +4938,17 @@ int main(int, char**) {
     sv.runUi.skin.anims = &anims;
     static gfx::Font wideFont;
     if (wideFont.load(pak, "fonts/c&cnew.font") && wideFont.valid()) sv.runUi.skin.wide = &wideFont;
+    g_lang.pak = &pak;
+    g_lang.text = &text;
+    g_lang.names = &names;
+    g_lang.achievements = &achievements;
+    g_lang.fonts[0][0] = &smallFont;
+    g_lang.fonts[0][1] = &hl2Font;
+    g_lang.fonts[0][2] = &wideFont;
+    g_lang.fonts[1][0] = &bodyFont;
+    g_lang.fonts[2][0] = &uiFont;
+    applyLanguageFonts(settings.language);
+    core::mem::checkpoint("language fonts");
     if (const char* e = getenv("FTLPSP_SANDBOX")) sv.runMode = atoi(e) == 0;
     if (const char* e = getenv("FTLPSP_SEED")) {
         sv.runSeed = uint64_t(atoll(e));

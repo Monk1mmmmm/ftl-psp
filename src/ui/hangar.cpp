@@ -199,7 +199,7 @@ std::string Hangar::tx(const char* id, const char* fallback) const {
 std::string Hangar::fit(const gfx::Font& f, const std::string& s, int w) const {
     if (f.measure(s.c_str()) <= w) return s;
     std::string t = s;
-    while (!t.empty() && f.measure((t + "..").c_str()) > w) t.pop_back();
+    while (!t.empty() && f.measure((t + "..").c_str()) > w) gfx::utf8PopBack(t);
     while (!t.empty() && t.back() == ' ') t.pop_back();
     return t + "..";
 }

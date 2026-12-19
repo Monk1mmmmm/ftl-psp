@@ -999,7 +999,7 @@ void Run::arrive() {
     evIdx_ = -1;
     evText_ = b.store ? "The store is still here." : "There is nothing more of interest at this beacon.";
     pendingStore_ = b.store;
-    choices_.push_back(plainChoice("Continue."));
+    choices_.push_back(plainChoice(uiText("continue", "Continue...").c_str()));
     phase_ = Phase::Event;
 }
 
@@ -1347,7 +1347,7 @@ void Run::enterEvent(int idx) {
     evIdx_ = idx;
     if (idx < 0) {
         evText_ = "Nothing happens.";
-        choices_.push_back(plainChoice("Continue."));
+        choices_.push_back(plainChoice(uiText("continue", "Continue...").c_str()));
         return;
     }
     const data::EventDef& e = ev_->event(idx);
@@ -1567,7 +1567,7 @@ void Run::enterEvent(int idx) {
         }
         ChoiceView v;
         v.text = ev_->text(c.text, *text_, rng_);
-        if (v.text.empty()) v.text = "Continue.";
+        if (v.text.empty()) v.text = uiText("continue", "Continue...");
         v.choice = i;
         v.blue = !c.req.empty() && c.blue;
         // Fix the outcome now: the list pick and its resource amounts.
@@ -1591,7 +1591,7 @@ void Run::enterEvent(int idx) {
         previewChoice(c, v);
         choices_.push_back(v);
     }
-    if (choices_.empty()) choices_.push_back(plainChoice("Continue."));
+    if (choices_.empty()) choices_.push_back(plainChoice(uiText("continue", "Continue...").c_str()));
 }
 
 int Run::applyStatus(Ship& ship, const data::EventStatus& st) {
@@ -1924,7 +1924,7 @@ bool Run::tickCombat(float dt, Battle& battle, Ship& enemy) {
             reward(r == R::EnemyDestroyed ? "MED" : "HIGH", "standard", summary);
             if (!summary.empty()) evSummary_ = summary.substr(2);
             choices_.clear();
-            choices_.push_back(plainChoice("Continue."));
+            choices_.push_back(plainChoice(uiText("continue", "Continue...").c_str()));
         }
         player_->setFtlCharge(1.0f);
         return true;
@@ -1958,7 +1958,7 @@ bool Run::tickCombat(float dt, Battle& battle, Ship& enemy) {
             evIdx_ = -1;
             evText_ = "The enemy ship jumped away.";
             choices_.clear();
-            choices_.push_back(plainChoice("Continue."));
+            choices_.push_back(plainChoice(uiText("continue", "Continue...").c_str()));
         }
         player_->setFtlCharge(1.0f);
         return true;

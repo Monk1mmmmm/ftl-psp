@@ -54,4 +54,8 @@ Desktop ASan, texture budget 1 MB, seeds 1-3: no memory errors.
 Known gap: autoplay seed 3 stalls after the first fight (the last crew member can neither path anywhere nor
 heal in the medbay), so long runs with that seed cover sector 1 only. To investigate.
 
+Language switching (2026-12-19, desktop build): a translation adds its text block (0.8-1.2 MB, de / ru /
+ja / zh-Hans measured +0.5 / +0.9 / +0.6 / +0.4 MB over English at the text stage), Japanese / Chinese also three
+fallback fonts (T8 pages + glyph tables: 0.7 / 1.2 MB). Not yet measured on the PSP build.
+
 Re-measure after big content or UI changes.
