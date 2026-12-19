@@ -33,6 +33,7 @@ import owner  # noqa: E402
 import pak  # noqa: E402
 import pbp  # noqa: E402
 import pbp_art  # noqa: E402
+import ui_text  # noqa: E402
 from ftldat import FtlDat  # noqa: E402
 
 BASE_SCALE = 0.375  # 1280x720 -> 480x270
@@ -127,6 +128,7 @@ def _cjk_fonts(dat: FtlDat, w, report: dict) -> None:
         keep = {ord(c) for c in dat.read(text_name).decode("utf-8", "replace") if ord(c) >= 0x80}
         if "data/names.xml" in dat.by_name:  # crew names of that language
             keep |= {ord(c) for c in dat.read("data/names.xml").decode("utf-8", "replace") if ord(c) >= 0x80}
+        keep |= {ord(c) for c in ui_text.chars(lang) if ord(c) >= 0x80}  # our own labels (tools/ui_text.py)
         for out, src, px in fonts:
             if src not in dat.by_name:
                 continue
@@ -362,6 +364,10 @@ def main(argv: list[str]) -> int:
             report["skipped"].append(n)
     if not a.only or fnmatch.fnmatch("fonts/ja/x.font", a.only):
         _cjk_fonts(dat, w, report)
+    for lang in ui_text.LANGS:  # our own UI labels, translated (only for languages the game ships)
+        n = f"data/ui_text-{lang}.txt"
+        if f"data/text-{lang}.xml" in dat.by_name and (not a.only or fnmatch.fnmatch(n, a.only)):
+            w.add(n, pak.TYPE_DATA, ui_text.ui_text_file(lang), compress=True)
     for n in sorted(_SYNTHETIC):
         if not a.only or fnmatch.fnmatch(n, a.only):
             img_jobs.append((n, _scale_for(n), None, a.preview))

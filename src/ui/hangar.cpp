@@ -65,12 +65,14 @@ std::string shipUnlockHint(const data::TextDb& text, const data::Blueprints& bps
     if (layout == 0) snprintf(id, sizeof id, "ship_%s_unlock", f.base);
     else snprintf(id, sizeof id, "ship_PLAYER_SHIP_%s_%d_unlock", f.alias, layout + 1);
     std::string h = text.has(id) ? text.get(id) : "";
-    if (layout == 0 && f.quest >= 0 && h.empty()) h = "Complete this ship's quest.";
+    if (layout == 0 && f.quest >= 0 && h.empty()) h = tl("Complete this ship's quest.");
     // Flagship win with the previous ship of the chain (alt unlock, the game's "Alt Unlock: \1" line).
     for (int i = 0; i < game::Profile::familyCount() && layout == 0; ++i)
         if (game::Profile::family(i).winUnlocks == fam) {
-            std::string alt = std::string("Defeat the Flagship with any layout of the ") +
-                              shipClassName(text, bps, game::Profile::family(i).base) + ".";
+            char altBuf[192];
+            snprintf(altBuf, sizeof altBuf, tl("Defeat the Flagship with any layout of the %s."),
+                     shipClassName(text, bps, game::Profile::family(i).base).c_str());
+            std::string alt = altBuf;
             std::string pre = text.has("alt_unlock") ? text.get("alt_unlock") : "Alt Unlock: \\1";
             const size_t k = pre.find("\\1");
             if (k != std::string::npos) pre.replace(k, 2, alt);
@@ -88,21 +90,21 @@ std::string shipUnlockHint(const data::TextDb& text, const data::Blueprints& bps
             else missing += (missing.empty() ? "" : ", ") + d.name;
         }
         if (total > 0) {
-            char p[48];
-            snprintf(p, sizeof p, " (%d/%d done)", got, total);
+            char p[192];
+            snprintf(p, sizeof p, tl(" (%d/%d done)"), got, total);
             h += p;
-            if (!missing.empty()) h += " To do: " + missing + ".";
+            if (!missing.empty()) h += tl(" To do: ") + missing + ".";
         }
     } else if (layout == 2) {  // Type C needs Type B first
-        if (!profile.unlocked(game::Profile::blueprint(fam, 1))) h += " (Type B is still locked.)";
+        if (!profile.unlocked(game::Profile::blueprint(fam, 1))) h += tl(" (Type B is still locked.)");
     } else if (layout == 0 && std::string(f.base) == "PLAYER_SHIP_ANAEROBIC") {  // Lanius: 4 other ships
         int n = 0;
         for (int i = 1; i < game::Profile::familyCount(); ++i)
             if (std::string(game::Profile::family(i).base) != "PLAYER_SHIP_ANAEROBIC" &&
                 profile.unlocked(game::Profile::blueprint(i, 0)))
                 ++n;
-        char p[48];
-        snprintf(p, sizeof p, " (%d/4 unlocked)", n > 4 ? 4 : n);
+        char p[192];
+        snprintf(p, sizeof p, tl(" (%d/4 unlocked)"), n > 4 ? 4 : n);
         h += p;
     }
     return h;
@@ -515,7 +517,7 @@ void Hangar::drawPreview() {
     const bool open = unlocked(fam_, layout_);
     const data::ShipBlueprint* bp = bps->ship(bp_.c_str());
     if (hideRooms_ || !open) {  // the hull alone (locked ships: a dark silhouette)
-        char p[96];
+        char p[192];
         snprintf(p, sizeof p, "img/ship/%s_base.png", bp ? bp->img.c_str() : "");
         if (const gfx::Texture* t = tc_->get(p)) {
             float x0, y0, x1, y1;
@@ -771,7 +773,7 @@ void Hangar::drawTooltip() const {
         const int i = focus_ - wAch0;
         if (i < int(ach.size())) {
             title = ach[size_t(i)]->name;
-            body = ach[size_t(i)]->desc + (profile->hasAchievement(ach[size_t(i)]->id) ? " (Earned)" : " (Not earned yet)");
+            body = ach[size_t(i)]->desc + (profile->hasAchievement(ach[size_t(i)]->id) ? tl(" (Earned)") : tl(" (Not earned yet)"));
         }
     } else if (focus_ == wTrophy) {
         title = profile->won(bp_) ? "Victory" : "No victory yet";
@@ -783,7 +785,7 @@ void Hangar::drawTooltip() const {
         const int i = focus_ - wCrew0;
         const ItemCard card = crewCard(src, sim_->crew(i).race);
         title = i < int(crewNames_.size()) ? crewNames_[size_t(i)] : sim_->crew(i).name;
-        body = (card.valid() ? card.title + ". " : std::string()) + tx("crewbox_customize", "CUSTOMIZE") + ": press X to rename.";
+        body = (card.valid() ? card.title + ". " : std::string()) + tx("crewbox_customize", "CUSTOMIZE") + tl(": press X to rename.");
     } else if (focus_ >= wWeap0 && focus_ < wWeap0 + 4 && previewOk_ && focus_ - wWeap0 < int(sim_->weapons().size())) {
         const ItemCard c = weaponCard(src, *sim_->weapons()[size_t(focus_ - wWeap0)].bp);
         title = c.title;
@@ -859,7 +861,7 @@ void Hangar::drawGrid() const {
         }
         if (ex) {
             const data::ShipBlueprint* bp = bps->ship(game::Profile::blueprint(f, gridType_).c_str());
-            char p[96];
+            char p[192];
             snprintf(p, sizeof p, "img/customizeUI/miniship_%s.png", bp ? bp->img.c_str() : "");
             const gfx::Texture* mt = skin.tex(p);
             if (!mt) {
@@ -883,7 +885,7 @@ void Hangar::drawGrid() const {
             achievements ? achievements->forShip(game::Profile::family(f).base) : std::vector<const data::AchievementDef*>();
         for (int i = 0; i < 3 && i < int(ach.size()); ++i, mx += 15) {
             const bool got = profile->hasAchievement(ach[size_t(i)]->id);
-            char p[48];
+            char p[192];
             snprintf(p, sizeof p, "img/achievements/S_%d_%s.png", i + 1, got ? "on" : "off");
             if (!skin.art(p, float(mx), float(my), 0.875f)) {
                 q.rect(mx, my, 12, 12, got ? kSel : kDim);
@@ -899,11 +901,14 @@ void Hangar::drawGrid() const {
         const int iy = y0 + 2 * rowH + 2, iw = ww - 2 * (x0 - wx);
         const bool ex = exists(gridSel_, gridType_);
         std::string name = shipClassName(*text, *bps, game::Profile::blueprint(gridSel_, 0));
-        name += std::string("  -  Type ") + char('A' + gridType_);
+        name += tl("  -  Type ") + std::string(1, char('A' + gridType_));
         lines(*skin.body, x0, iy, iw, name, kSel, 1, 12);
         std::string info;
-        if (!ex) info = std::string("This ship has no Type ") + char('A' + gridType_) + " layout.";
-        else if (!unlocked(gridSel_, gridType_)) info = "LOCKED: " + shipUnlockHint(*text, *bps, *profile, achievements, gridSel_, gridType_);
+        if (!ex) {
+            char b[128];
+            snprintf(b, sizeof b, tl("This ship has no Type %c layout."), char('A' + gridType_));
+            info = b;
+        } else if (!unlocked(gridSel_, gridType_)) info = tl("LOCKED: ") + shipUnlockHint(*text, *bps, *profile, achievements, gridSel_, gridType_);
         else info = "Unlocked.";
         lines(*skin.small, x0, iy + 13, iw, info, kText, 4, 10);
     }

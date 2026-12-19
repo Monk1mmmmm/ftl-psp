@@ -19,6 +19,11 @@ static_assert(sizeof(Glyph) == 16, "glyph layout");
 
 class Font {
 public:
+    // Our own UI text in the player's language: every string drawn or measured is passed through `fn`
+    // (an exact-match lookup of English labels, data::TextDb::ui) first. nullptr = as is.
+    static void setTranslator(const char* (*fn)(const char*)) { translate_ = fn; }
+    static const char* translated(const char* s) { return translate_ && s && *s ? translate_(s) : s; }
+
     ~Font() { unload(); }
     bool load(const core::Pak& pak, const char* name);  // e.g. "fonts/JustinFont8.font"
     void unload();
@@ -50,6 +55,7 @@ private:
     const Glyph* find(uint32_t cp, const Font** owner) const;
     const Glyph* lookup(uint32_t cp, const Font** owner) const;  // nullptr if no font in the chain has it
 
+    static const char* (*translate_)(const char*);
     const Font* fallback_ = nullptr;
     Glyph* glyphs_ = nullptr;
     int count_ = 0;
