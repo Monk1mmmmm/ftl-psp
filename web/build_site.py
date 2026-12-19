@@ -27,7 +27,7 @@ PYODIDE_CDN = f"https://cdn.jsdelivr.net/pyodide/v{PYODIDE_VERSION}/full/"
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WEB = os.path.join(ROOT, "web")
-TOOLS = ["convert.py", "audio.py", "font.py", "ftldat.py", "img.py", "menu_art.py", "mods.py", "owner.py", "pak.py", "pbp.py", "pbp_art.py"]
+TOOLS = ["convert.py", "audio.py", "font.py", "ftldat.py", "img.py", "menu_art.py", "mods.py", "owner.py", "pak.py", "pbp.py", "pbp_art.py", "ui_text.py"]
 PAGE = ["index.html", "app.js", "worker.js", "zip.js", "at3.js", "style.css"]
 AT3 = ["atracdenc.mjs", "atracdenc.wasm", "atracdenc-LICENSE.txt"]  # XMB music encoder (LGPL-2.1)
 

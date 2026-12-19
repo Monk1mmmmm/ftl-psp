@@ -1,9 +1,12 @@
 #include "ui/run_ui.h"
 
+#include "data/text_db.h"
+
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <algorithm>
 
 #include <string>
 #include <vector>
@@ -131,6 +134,7 @@ int RunUi::richPitch(const gfx::Font& f, const char* s) const {
 int RunUi::drawRich(const gfx::Font& f, float x, float y, int maxW, const char* s, uint32_t color, bool measureOnly) const {
     // Words separated by spaces; a word may be (or start with) an icon token. Icons are the
     // game's white ui_icons drawn 1:1 (crisp), tinted green before "+n", red before "-n".
+    s = gfx::Font::translated(s);  // our own English messages (tools/ui_text.py)
     const int lh = richPitch(f, s), icon = kIconPx;
     // Icon rows: digits' ink centred on the icon (one baseline for the whole row).
     const float textDy = lh > f.lineHeight() ? f.inkCenterY("0", float(lh) / 2) : 0.0f;
@@ -293,7 +297,8 @@ void RunUi::drawCard(gfx::QuadBatch& qb, const ItemCard& c, int x, int y, int w,
     const int iw = w - 2 * pad;
     // Stats: consecutive ones share a line while they fit.
     std::vector<std::string> lines;
-    for (const std::string& st : c.stats) {
+    for (const std::string& st0 : c.stats) {
+        const std::string st = ::tl(st0.c_str());  // before joining: a joined line is no translation key
         if (!lines.empty() && small->measure((lines.back() + "   " + st).c_str()) <= iw) {
             lines.back() += "   " + st;
         } else if (small->measure(st.c_str()) <= iw) {
@@ -864,23 +869,28 @@ void RunUi::drawMap(const game::Run& run, gfx::QuadBatch& qb, const game::Ship& 
     qb.rect(kViewX - 2, kViewY, 2, kViewH, edge);
     qb.rect(kViewX + kViewW, kViewY, 2, kViewH, edge);
     qb.flush();
-    if (ov && ov->w >= 136 && ov->h >= 211) {
+    // The overlay art has "BEACON MAP" / "SECTOR" in English baked in: other languages draw the game's text.
+    const data::TextDb* tdb = data::TextDb::global();
+    const bool artLabels = !tdb || !strcmp(tdb->language(), "en");
+    if (artLabels && ov && ov->w >= 136 && ov->h >= 211) {
         plat::Sprite tab{3, 0, 126, 17, 4, 3, 130, 20, 0xFFFFFFFF};
         plat::drawSprites(ov->handle, &tab, 1, false);
     } else {
-        qb.rect(kViewX - 2, 1, 120, 15, edge);
-        for (int k = 0; k < 14; ++k) qb.rect(kViewX + 118 + k - 2, 2 + k, 1, 14 - k, edge);
+        const std::string mt = run.uiText("map_title", "BEACON MAP");
+        const int tw = std::max(120, title->measure(mt.c_str()) + 14);
+        qb.rect(kViewX - 2, 1, tw, 15, edge);
+        for (int k = 0; k < 14; ++k) qb.rect(kViewX + tw - 2 + k - 2, 2 + k, 1, 14 - k, edge);
         qb.flush();
-        title->draw(10, 2, "BEACON MAP", teal);
+        title->draw(10, 2, mt.c_str(), teal);
     }
     // Last Stand status (the original's "Jumps until the flagship is in range" box, right of the tab) and
     // the red warning when the flagship jumps at the end of the next turn.
     if (run.finalSector() && run.flagship() >= 0) {
         const int left = run.baseTurnsLeft();
         const bool attack = left >= 0;
-        char st[64], nm[8];
+        char st[128], nm[8];
         if (attack) snprintf(st, sizeof st, "%s", run.uiText("boss_jumps", "Turns until the base is destroyed").c_str());
-        else snprintf(st, sizeof st, "Jumps until the flagship is in range");
+        else snprintf(st, sizeof st, "%s", tl("Jumps until the flagship is in range"));
         snprintf(nm, sizeof nm, "%d", attack ? left : run.turnsUntilBase());
         const int tw = small->measure(st), px = 136, pw = tw + 14, nw = 22;
         const uint32_t ec = attack ? rgba(255, 110, 95) : edge;
@@ -905,7 +915,7 @@ void RunUi::drawMap(const game::Run& run, gfx::QuadBatch& qb, const game::Ship& 
     const std::string& name = run.sectorTitle();
     const int numW = 22, nameW = small->measure(name.c_str()) + 16 > 150 ? small->measure(name.c_str()) + 16 : 150;
     int x = kViewX - 2;
-    if (ov && ov->w >= 136 && ov->h >= 211) {
+    if (artLabels && ov && ov->w >= 136 && ov->h >= 211) {
         // Art x 4..71 holds the whole label (the "R" and the cell wall right of it end at ~70).
         qb.rect(x, by, 69, 16, edge);
         qb.flush();
@@ -913,10 +923,12 @@ void RunUi::drawMap(const game::Run& run, gfx::QuadBatch& qb, const game::Ship& 
         plat::drawSprites(ov->handle, &sec, 1, false);
         x += 69;
     } else {
-        qb.rect(x, by, 52, 16, edge);
+        const std::string sl = run.uiText("map_sector", "SECTOR");
+        const int sw = std::max(52, body->measure(sl.c_str()) + 8);
+        qb.rect(x, by, sw, 16, edge);
         qb.flush();
-        body->draw(float(x + 3), float(by + 1), "SECTOR", teal);
-        x += 52;
+        body->draw(float(x + 3), float(by + 1), sl.c_str(), teal);
+        x += sw;
     }
     qb.rect(x, by, numW + nameW + 6, 16, edge);
     for (int k = 0; k < 16; ++k) qb.rect(x + numW + nameW + 6 + k, by, 1, 16 - k, edge);  // slanted end
@@ -934,7 +946,7 @@ void RunUi::drawMap(const game::Run& run, gfx::QuadBatch& qb, const game::Ship& 
         std::string info;
         auto add = [&](const char* s) {
             if (!info.empty()) info += "  ";
-            info += s;
+            info += tl(s);
         };
         const std::string hz = run.scanHazard(mapSel_);
         if (mapSel_ == run.current()) add("HERE");
@@ -972,13 +984,13 @@ void RunUi::drawMap(const game::Run& run, gfx::QuadBatch& qb, const game::Ship& 
 
     // --- hints
     const bool combat = run.phase() == game::Run::Phase::Combat;
-    char hint[160];
+    char hint[320];
     const char* alt = !run.canOpenStore() || run.atExit() ? ""
-                      : run.fuel <= 0 ? "  {TRI} Distress call" : run.canWait() ? "  {TRI} Wait" : "";
-    snprintf(hint, sizeof hint, "{DPAD} Beacon  {X} %s  {O} Close  {R} Sectors%s%s%s", combat ? "Jump away (escape)" : "Jump (1 fuel)",
-             run.atExit() ? "  {TRI} Next sector" : "",
-             run.canOpenStore() ? "  {SQ} Store" : run.fuel <= 0 && !combat ? "  {SQ} Distress call"
-                                                   : run.canWait() ? "  {SQ} Wait" : "", alt);
+                      : run.fuel <= 0 ? tl("  {TRI} Distress call") : run.canWait() ? tl("  {TRI} Wait") : "";
+    snprintf(hint, sizeof hint, tl("{DPAD} Beacon  {X} %s  {O} Close  {R} Sectors%s%s%s"),
+             combat ? tl("Jump away (escape)") : tl("Jump (1 fuel)"), run.atExit() ? tl("  {TRI} Next sector") : "",
+             run.canOpenStore() ? tl("  {SQ} Store") : run.fuel <= 0 && !combat ? tl("  {SQ} Distress call")
+                                                   : run.canWait() ? tl("  {SQ} Wait") : "", alt);
     qb.rect(0, plat::kScreenH - 16, plat::kScreenW, 16, rgba(0, 0, 0, 230));
     if (!run.toast.empty()) qb.rect(kViewX, kViewY + kViewH - 13, small->measure(run.toast.c_str()) + 8, 13, rgba(0, 0, 0, 200));
     qb.flush();
@@ -1193,8 +1205,8 @@ void RunUi::drawEvent(const game::Run& run, gfx::QuadBatch& qb) const {
         cy += choiceLines[i] * lh;
         if (previewH[i]) {
             const std::string& p = c.preview;
-            bool cost = p.find('-') != std::string::npos || p.find("Lose") != std::string::npos ||
-                        p.find("Fight") != std::string::npos;
+            bool cost = p.find('-') != std::string::npos || p.find(tl("Lose ")) != std::string::npos ||
+                        p.find(tl("Lose a crew member")) != std::string::npos || p.find(tl("Fight")) != std::string::npos;
             uint32_t pc = c.disabled ? rgba(200, 90, 80) : cost ? rgba(255, 170, 90) : rgba(120, 220, 140);
             int py = cy;
             if (!p.empty()) {
@@ -1259,7 +1271,7 @@ void RunUi::drawSectorMap(const game::Run& run, gfx::QuadBatch& qb, bool choosin
     const std::string ttl = run.uiText("sector_title", "SECTOR MAP");
     title->draw(float(kSmX + 12), float(kSmY + 8), ttl.c_str(), rgba(235, 235, 235));
     char sub[48];
-    snprintf(sub, sizeof sub, "SECTOR %d", run.sector);
+    snprintf(sub, sizeof sub, tl("SECTOR %d"), run.sector);
     small->draw(float(kSmX + kSmW - 12 - small->measure(sub)), float(kSmY + 10), sub, rgba(190, 195, 205));
     if (ns.empty()) return;
     // Choices: the next column's nodes linked from here (sector select), or that would be.

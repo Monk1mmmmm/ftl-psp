@@ -863,10 +863,10 @@ struct ShipViewer {
             default: break;
         }
     }
-    char toast[96] = "";
+    char toast[192] = "";
     float toastT = 0;
     void say(const char* msg, float secs = 2.0f) {
-        snprintf(toast, sizeof toast, "%s", msg);
+        snprintf(toast, sizeof toast, "%s", tl(msg));
         toastT = secs;
         plat::log("toast: %s", msg);
     }
@@ -1723,9 +1723,9 @@ struct ShipViewer {
                 if (!enemyOk) {  // nothing to aim at: say what the press did
                     const data::WeaponBlueprint* w = ws[size_t(c.a)].bp;
                     char m[80];
-                    snprintf(m, sizeof m, "%s: power %s",
+                    snprintf(m, sizeof m, tl("%s: power %s"),
                              !w->shortId.empty() ? text.get(w->shortId.c_str()) : w->name.c_str(),
-                             press == ui::WeaponPress::PowerOff ? "off" : "on");
+                             press == ui::WeaponPress::PowerOff ? tl("off") : tl("on"));
                     say(m);
                 }
                 if (press != ui::WeaponPress::PowerOff) warnAmmo(c.a);
@@ -1770,7 +1770,7 @@ struct ShipViewer {
                         int n = battle.teleportSend(0, c.a);
                         if (n) sfx("teleport");
                         char m[48];
-                        snprintf(m, sizeof m, n ? "Teleported %d crew" : "Teleport failed", n);
+                        snprintf(m, sizeof m, n ? tl("Teleported %d crew") : tl("Teleport failed"), n);
                         say(m);
                         break;
                     }
@@ -1843,7 +1843,7 @@ struct ShipViewer {
                 const int n = battle.teleportRecall(0);
                 if (n) sfx("teleport");
                 char m[48];
-                snprintf(m, sizeof m, n ? "Retrieved %d crew" : "Teleport failed", n);
+                snprintf(m, sizeof m, n ? tl("Retrieved %d crew") : tl("Teleport failed"), n);
                 say(m);
                 break;
             }
@@ -2544,14 +2544,14 @@ struct ShipViewer {
             it.id = id;
             it.dim = false;
             it.note[0] = 0;
-            snprintf(it.label, sizeof it.label, fmt, v);
+            snprintf(it.label, sizeof it.label, tl(fmt), v);
         };
         auto addNubBeam = [&]() {
-            add(Item::Toggle, kNubBeamAim, "Nub aims beams: %s", settings->nubBeamAim ? "On" : "Off");
+            add(Item::Toggle, kNubBeamAim, "Nub aims beams: %s", settings->nubBeamAim ? tl("On") : tl("Off"));
             if (n > 0 && out[n - 1].id == kNubBeamAim)
                 snprintf(out[n - 1].note, sizeof out[n - 1].note, "%s",
-                         settings->nubBeamAim ? "Beams point where you push the nub (D-pad: at a room)"
-                                              : "The nub moves the cursor to set the beam direction");
+                         settings->nubBeamAim ? tl("Beams point where you push the nub (D-pad: at a room)")
+                                              : tl("The nub moves the cursor to set the beam direction"));
         };
         switch (p) {
             case Page::Main:
@@ -2569,11 +2569,11 @@ struct ShipViewer {
                 break;
             case Page::Settings: {
                 // Options window (drawOptions): CONTROLS panel, INTERFACE panel, AUDIO sliders, CLOSE.
-                add(Item::Choice, kCursorSpeed, "Cursor speed: %s", kSpeed[settings->cursorSpeed]);
+                add(Item::Choice, kCursorSpeed, "Cursor speed: %s", tl(kSpeed[settings->cursorSpeed]));
                 add(Item::Sub, kControlsHelp, "Button layout");
                 addNubBeam();
-                add(Item::Toggle, kHintBar, "Hint bar: %s", settings->showHints ? "On" : "Off");
-                add(Item::Toggle, kDevOverlay, "Debug info: %s", settings->debugOverlay ? "On" : "Off");
+                add(Item::Toggle, kHintBar, "Hint bar: %s", settings->showHints ? tl("On") : tl("Off"));
+                add(Item::Toggle, kDevOverlay, "Debug info: %s", settings->debugOverlay ? tl("On") : tl("Off"));
                 {
                     const int cur = languageIndex(text.language());
                     const int shown = langPick >= 0 ? langPick : cur;
@@ -2581,15 +2581,15 @@ struct ShipViewer {
                     snprintf(l, sizeof l, "%s: < %s >", tr("change_language", "Language"), kLanguages[shown].name);
                     add(Item::Choice, kLanguage, "%s", l);
                     snprintf(out[n - 1].note, sizeof out[n - 1].note, "%s",
-                             shown != cur ? "X: switch to this language" : "LEFT / RIGHT: choose a language, X: switch");
+                             shown != cur ? tl("X: switch to this language") : tl("LEFT / RIGHT: choose a language, X: switch"));
                 }
                 add(Item::Choice, kSoundVolume, "%s", tr("sound_volume", "Sound Volume"));
                 add(Item::Choice, kMusicVolume, "%s", tr("music_volume", "Music Volume"));
                 break;
             }
             case Page::SettingsControls:
-                add(Item::Choice, kCursorSpeed, "Cursor speed: %s", kSpeed[settings->cursorSpeed]);
-                add(Item::Toggle, kHintBar, "Hint bar: %s", settings->showHints ? "On" : "Off");
+                add(Item::Choice, kCursorSpeed, "Cursor speed: %s", tl(kSpeed[settings->cursorSpeed]));
+                add(Item::Toggle, kHintBar, "Hint bar: %s", settings->showHints ? tl("On") : tl("Off"));
                 addNubBeam();
                 add(Item::Sub, kControlsHelp, "Button layout");
                 break;
@@ -2610,7 +2610,7 @@ struct ShipViewer {
                 }
                 add(Item::Toggle, kDevAutoplay, "AI plays my ship: %s", autoplay ? "On" : "Off");
                 if (runMode) add(Item::Action, kDevLastStand, "Run: skip to the Last Stand (sector 8)");
-                add(Item::Toggle, kDevOverlay, "Debug info (FPS, memory): %s", settings->debugOverlay ? "On" : "Off");
+                add(Item::Toggle, kDevOverlay, "Debug info (FPS, memory): %s", settings->debugOverlay ? tl("On") : tl("Off"));
                 add(Item::Action, kDevTextures, "Texture viewer");
                 add(Item::Action, kDevFonts, "Font viewer");
                 add(Item::Action, kDevUnlockAll, "Unlock all ships and layouts");
@@ -2843,8 +2843,8 @@ struct ShipViewer {
     }
 
     static void lockdownText(const game::Crew& c, char* out, size_t n) {
-        if (c.lockdownCd > 0) snprintf(out, n, "LOCKDOWN %ds", int(ceilf(c.lockdownCd)));
-        else snprintf(out, n, "LOCKDOWN ready");
+        if (c.lockdownCd > 0) snprintf(out, n, tl("LOCKDOWN %ds"), int(ceilf(c.lockdownCd)));
+        else snprintf(out, n, tl("LOCKDOWN ready"));
     }
 
     // Context-sensitive hint line (rich text with button icons).
@@ -2852,10 +2852,10 @@ struct ShipViewer {
         using namespace plat;
         const bool L = in.held & BTN_L, R = in.held & BTN_R, S = in.held & BTN_SELECT;
         // Modifier layers: two lines ('\n'), the hint bar grows while the button is held.
-        if (S) { snprintf(out, n, "{TRI}{X} Shields +/-  {SQ}{O} Engines +/-\n{UPDOWN} Oxygen +/-  {LEFTRIGHT} Medbay +/-"); return; }
-        if (L && R) { snprintf(out, n, "{X} Jump  {SQ} Open doors  {O} Close doors  {TRI} Stations (hold: save)\n{UP} Cloak  {DOWN} Teleport  {LEFT} Hack  {RIGHT} Mind  {START} Battery"); return; }
+        if (S) { snprintf(out, n, tl("{TRI}{X} Shields +/-  {SQ}{O} Engines +/-\n{UPDOWN} Oxygen +/-  {LEFTRIGHT} Medbay +/-")); return; }
+        if (L && R) { snprintf(out, n, tl("{X} Jump  {SQ} Open doors  {O} Close doors  {TRI} Stations (hold: save)\n{UP} Cloak  {DOWN} Teleport  {LEFT} Hack  {RIGHT} Mind  {START} Battery")); return; }
         // R stays one line: the weapon bar under it is what you look at while holding R.
-        if (R) { snprintf(out, n, "{X}{O}{SQ}{TRI} Weapons  {UP}{RIGHT}{DOWN} Drones  {LEFT} Autofire  {START} Upgrades"); return; }
+        if (R) { snprintf(out, n, tl("{X}{O}{SQ}{TRI} Weapons  {UP}{RIGHT}{DOWN} Drones  {LEFT} Autofire  {START} Upgrades")); return; }
         if (L) {
             char lk[48] = "";
             for (int i = 0; i < sim.crewCount(); ++i)  // selected Crystal first, else the first one
@@ -2866,56 +2866,56 @@ struct ShipViewer {
                 const int b = crystalBoarder(targets.items[hv].id);
                 if (b >= 0) lockdownText(enemy.crew(b), lk, sizeof lk);
             }
-            snprintf(out, n, "{X}{O}{SQ}{TRI} Crew 1-4  {DPAD} Crew 5-8\n{START} All crew  %s%s  Tap {L}: D-pad mode",
+            snprintf(out, n, tl("{X}{O}{SQ}{TRI} Crew 1-4  {DPAD} Crew 5-8\n{START} All crew  %s%s  Tap {L}: D-pad mode"),
                      lk[0] ? "{SELECT} " : "", lk);
             return;
         }
         if (aimingLockdown()) {
-            snprintf(out, n, "{X} Lock room (either ship)  %s  {O} Cancel",
-                     input.ownFocus() ? "{R} Enemy ship" : "{L} Own ship");
+            snprintf(out, n, tl("{X} Lock room (either ship)  %s  {O} Cancel"),
+                     input.ownFocus() ? tl("{R} Enemy ship") : tl("{L} Own ship"));
             return;
         }
         if (aim != Aim::None && input.ownFocus()) {  // L moved the D-pad home mid-aim
-            snprintf(out, n, "{X} %s  {DPAD} Own rooms  {R} Enemy ship  {O} Cancel",
-                     aim == Aim::Mind ? "Free / take crew" : "Move / select crew");
+            snprintf(out, n, tl("{X} %s  {DPAD} Own rooms  {R} Enemy ship  {O} Cancel"),
+                     aim == Aim::Mind ? tl("Free / take crew") : tl("Move / select crew"));
             return;
         }
         switch (aim) {
             case Aim::Weapon:
                 if (targeting >= 0 && sim.weapons()[size_t(targeting)].bp->kind == data::WeaponType::Beam) {
-                    snprintf(out, n, "{X} Set beam start (any point in a room)  {DPAD} Enemy rooms  {O} Cancel");
+                    snprintf(out, n, tl("{X} Set beam start (any point in a room)  {DPAD} Enemy rooms  {O} Cancel"));
                     return;
                 }
-                snprintf(out, n, "{X} Fire at room  {DPAD} Enemy rooms  {O} Cancel  {R}+same key twice: power off"); return;
+                snprintf(out, n, tl("{X} Fire at room  {DPAD} Enemy rooms  {O} Cancel  {R}+same key twice: power off")); return;
             case Aim::Beam2:
                 snprintf(out, n, "%s", settings && !settings->nubBeamAim
-                                           ? "{X} Fire beam along this line  {NUB} Aim direction  {O} Back"
-                                           : "{X} Fire beam along this line  {NUB} Point the beam  {DPAD} At a room  {O} Back");
+                                           ? tl("{X} Fire beam along this line  {NUB} Aim direction  {O} Back")
+                                           : tl("{X} Fire beam along this line  {NUB} Point the beam  {DPAD} At a room  {O} Back"));
                 return;
-            case Aim::Hack: snprintf(out, n, "{X} Launch hacking drone at system  {O} Cancel"); return;
+            case Aim::Hack: snprintf(out, n, tl("{X} Launch hacking drone at system  {O} Cancel")); return;
             case Aim::Teleport:
-                snprintf(out, n, "{X} Teleport crew to room  %s{O} Cancel",
-                         teleportCanRecall() ? "{L}{R}{DOWN} Teleport from  " : "");
+                snprintf(out, n, tl("{X} Teleport crew to room  %s{O} Cancel"),
+                         teleportCanRecall() ? tl("{L}{R}{DOWN} Teleport from  ") : "");
                 return;
             case Aim::Recall:
-                snprintf(out, n, "{X} Retrieve crew from the enemy ship  %s{O} Cancel",
-                         teleportCanSend() ? "{L}{R}{DOWN} Teleport to  " : "");
+                snprintf(out, n, tl("{X} Retrieve crew from the enemy ship  %s{O} Cancel"),
+                         teleportCanSend() ? tl("{L}{R}{DOWN} Teleport to  ") : "");
                 return;
-            case Aim::Mind: snprintf(out, n, "{X} Mind control a crewman in this room (either ship)  {O} Cancel"); return;
+            case Aim::Mind: snprintf(out, n, tl("{X} Mind control a crewman in this room (either ship)  {O} Cancel")); return;
             case Aim::None: break;
         }
         int h = input.hovered();
         bool anySel = false;
         for (int i = 0; i < sim.crewCount(); ++i) anySel |= ship.selected(i);
-        const char* tail = "  {L}{R} More  {SELECT} Menu";
-        const char* mode = ui::HybridInput::dpadModeName(input.dpadMode());
+        const char* tail = tl("  {L}{R} More  {SELECT} Menu");
+        const char* mode = tl(ui::HybridInput::dpadModeName(input.dpadMode()));
         if (h < 0) {
             if (runMode && run.phase() == game::Run::Phase::Map)
-                snprintf(out, n, "{L}+{R}+{X} Star map / jump  {DPAD} %s  {START} Pause%s", mode, tail);
+                snprintf(out, n, tl("{L}+{R}+{X} Star map / jump  {DPAD} %s  {START} Pause%s"), mode, tail);
             else if (runMode && run.phase() == game::Run::Phase::Combat && sim.ftlReady())
-                snprintf(out, n, "{L}+{R}+{X} FTL ready: escape  {DPAD} %s  {START} Pause%s", mode, tail);
+                snprintf(out, n, tl("{L}+{R}+{X} FTL ready: escape  {DPAD} %s  {START} Pause%s"), mode, tail);
             else
-                snprintf(out, n, "{NUB} Cursor  {DPAD} %s ({L} tap: switch)  {START} Pause%s", mode, tail);
+                snprintf(out, n, tl("{NUB} Cursor  {DPAD} %s ({L} tap: switch)  {START} Pause%s"), mode, tail);
             return;
         }
         const ui::Target& t = targets.items[h];
@@ -2927,28 +2927,28 @@ struct ShipViewer {
                     const char* race = ci && !ci->titleId.empty() ? text.get(ci->titleId.c_str()) : c.race.c_str();
                     char lk[48] = "";
                     if (c.race == "crystal") lockdownText(c, lk, sizeof lk);
-                    snprintf(out, n, "{X} Select %s (%s, %d/%d HP)  %s%s%s", c.name.empty() ? race : c.name.c_str(),
-                             race, int(c.hp + 0.5f), int(c.traits.maxHp), lk[0] ? "{L}+{SELECT} " : "{O} Deselect", lk,
+                    snprintf(out, n, tl("{X} Select %s (%s, %d/%d HP)  %s%s%s"), c.name.empty() ? race : c.name.c_str(),
+                             race, int(c.hp + 0.5f), int(c.traits.maxHp), lk[0] ? "{L}+{SELECT} " : tl("{O} Deselect"), lk,
                              tail);
                     return;
                 }
-                snprintf(out, n, "{X} Select crew  {O} Deselect  {DPAD} %s%s", mode, tail);
+                snprintf(out, n, tl("{X} Select crew  {O} Deselect  {DPAD} %s%s"), mode, tail);
                 return;
-            case ui::TargetKind::Door: snprintf(out, n, "{X} Open/close door  {DPAD} %s%s", mode, tail); return;
-            case ui::TargetKind::System: snprintf(out, n, "{TRI} Power +  {SQ} Power -  {DPAD} %s%s", mode, tail); return;
+            case ui::TargetKind::Door: snprintf(out, n, tl("{X} Open/close door  {DPAD} %s%s"), mode, tail); return;
+            case ui::TargetKind::System: snprintf(out, n, tl("{TRI} Power +  {SQ} Power -  {DPAD} %s%s"), mode, tail); return;
             case ui::TargetKind::Room:
-                if (anySel) snprintf(out, n, "{X} Move crew here  {O} Deselect%s", tail);
-                else if (t.sysId >= 0) snprintf(out, n, "{X} Select crew in room  {TRI}{SQ} Power +/-%s", tail);
-                else snprintf(out, n, "{X} Select crew in room  {DPAD} %s%s", mode, tail);
+                if (anySel) snprintf(out, n, tl("{X} Move crew here  {O} Deselect%s"), tail);
+                else if (t.sysId >= 0) snprintf(out, n, tl("{X} Select crew in room  {TRI}{SQ} Power +/-%s"), tail);
+                else snprintf(out, n, tl("{X} Select crew in room  {DPAD} %s%s"), mode, tail);
                 return;
             case ui::TargetKind::Button:
                 if (t.id != ui::kButtonJump) break;
                 if (runMode && run.phase() == game::Run::Phase::Combat && !sim.ftlReady())
-                    snprintf(out, n, "FTL drive charging: %d%%%s", int(sim.ftlCharge() * 100), tail);
+                    snprintf(out, n, tl("FTL drive charging: %d%%%s"), int(sim.ftlCharge() * 100), tail);
                 else if (runMode && run.phase() == game::Run::Phase::Combat)
-                    snprintf(out, n, "{X} FTL jump: escape the fight%s", tail);
+                    snprintf(out, n, tl("{X} FTL jump: escape the fight%s"), tail);
                 else
-                    snprintf(out, n, "{X} Star map / jump%s", tail);
+                    snprintf(out, n, tl("{X} Star map / jump%s"), tail);
                 return;
             case ui::TargetKind::EnemyRoom: {
                 // Our boarders: same orders as crew at home (select in room / move selected).
@@ -2957,15 +2957,15 @@ struct ShipViewer {
                     boardSel |= enemyView.selected(i) && boardOrderable(i);
                     boardHere |= boardOrderable(i) && enemy.crew(i).room == t.id;
                 }
-                const char* back = input.enemyFocus() ? "  {L} Own ship" : "";
+                const char* back = input.enemyFocus() ? tl("  {L} Own ship") : "";
                 const int b = crystalBoarder(t.id);
                 char lk[48] = "";
                 if (b >= 0) lockdownText(enemy.crew(b), lk, sizeof lk);
-                if (boardSel) snprintf(out, n, "{X} Move boarders here  {O} Deselect%s%s", back, tail);
+                if (boardSel) snprintf(out, n, tl("{X} Move boarders here  {O} Deselect%s%s"), back, tail);
                 else if (boardHere)
-                    snprintf(out, n, "{X} Select boarder%s%s%s%s", lk[0] ? "  {L}+{SELECT} " : "", lk, back, tail);
+                    snprintf(out, n, tl("{X} Select boarder%s%s%s%s"), lk[0] ? "  {L}+{SELECT} " : "", lk, back, tail);
                 else if (lk[0]) snprintf(out, n, "{L}+{SELECT} %s%s", lk, tail);
-                else if (input.enemyFocus()) snprintf(out, n, "{DPAD} Enemy rooms%s%s", back, tail);
+                else if (input.enemyFocus()) snprintf(out, n, tl("{DPAD} Enemy rooms%s%s"), back, tail);
                 else break;
                 return;
             }
@@ -3159,7 +3159,7 @@ struct ShipViewer {
         }
         if (pauseFocus == 1 && pauseAch < int(ach.size())) {
             const data::AchievementDef& d = *ach[size_t(pauseAch)];
-            std::string t = d.desc + (profile.hasAchievement(d.id) ? "\n\nUnlocked" : "\n\nNot unlocked yet");
+            std::string t = d.desc + (profile.hasAchievement(d.id) ? tl("\n\nUnlocked") : tl("\n\nNot unlocked yet"));
             sk.tooltip(rx, ay + ah + 4, 214, d.name.c_str(), t.c_str());
         }
         // PAUSED, faint, like the original's background text.
@@ -3419,15 +3419,15 @@ struct ShipViewer {
                                                   data::SYS_MIND, data::SYS_BATTERY};
             static const char* kNm[] = {"CLOAK", "TELE", "HACK", "MIND", "BATT"};
             // Two columns, so even all four plus the clone queue end above the drone bar.
-            const int lx = ex + ew + 4, colW = small->measure("CLOAK READY") + 8, rowH = 11;  // 8 pt ink + 3
+            const int lx = ex + ew + 4, colW = small->measure(tl("CLOAK READY")) + 8, rowH = 11;  // 8 pt ink + 3
             int ly = ey + 2, n = 0;
             for (int k = 0; k < 5; ++k) {
                 const game::SystemState* st = s.system(kAct[k]);
                 if (!st || power.hasButtonArt(kAct[k])) continue;
-                char b2[24];
-                if (st->active > 0) snprintf(b2, sizeof b2, "%s %ds", kNm[k], int(st->active + 0.99f));
-                else if (st->charge >= 1.0f && (st->power > 0 || st->subsystem)) snprintf(b2, sizeof b2, "%s READY", kNm[k]);
-                else snprintf(b2, sizeof b2, "%s %d%%", kNm[k], int(st->charge * 100));
+                char b2[64];
+                if (st->active > 0) snprintf(b2, sizeof b2, "%s %ds", tl(kNm[k]), int(st->active + 0.99f));
+                else if (st->charge >= 1.0f && (st->power > 0 || st->subsystem)) snprintf(b2, sizeof b2, tl("%s READY"), tl(kNm[k]));
+                else snprintf(b2, sizeof b2, "%s %d%%", tl(kNm[k]), int(st->charge * 100));
                 if (kAct[k] == data::SYS_HACKING && battle.hackAttached(0)) snprintf(b2 + strlen(b2), sizeof b2 - strlen(b2), "*");
                 const int cx2 = lx + (n % 2) * colW, cy2 = ly + (n / 2) * rowH;
                 ++n;
@@ -3441,8 +3441,8 @@ struct ShipViewer {
                 const game::SystemState* cb = s.system(data::SYS_CLONEBAY);
                 const bool on = cb && cb->power > 0 && cb->usable() > 0 && cb->hacked <= 0;
                 const uint32_t col = on ? rgba(120, 230, 120) : rgba(255, 90, 70);
-                char b3[24];
-                snprintf(b3, sizeof b3, "Cloning %d", s.cloneCount());
+                char b3[64];
+                snprintf(b3, sizeof b3, tl("Cloning %d"), s.cloneCount());
                 const int bx = lx + small->measure(b3) + 4;
                 batch.rect(lx - 2, ly + 1, bx + 43 - lx, rowH, rgba(0, 0, 0, 190));
                 batch.rect(bx - 1, ly + 2, 42, 6, rgba(0, 0, 0, 220));
@@ -3478,7 +3478,7 @@ struct ShipViewer {
         batch.flush();
         if (!compact && small) {
             char buf[96];
-            snprintf(buf, sizeof buf, "EVADE %d%%%s", s.evasion(), s.cloaked() ? "  CLOAKED" : "");
+            snprintf(buf, sizeof buf, tl("EVADE %d%%%s"), s.evasion(), s.cloaked() ? tl("  CLOAKED") : "");
             small->draw(float(x), float(sy + 6), buf, s.cloaked() ? rgba(150, 220, 255) : rgba(200, 210, 230));
             // Missiles / drone parts counters (game art), like the original's top bar.
             int bx = x + small->measure(buf) + 8;
@@ -3492,10 +3492,10 @@ struct ShipViewer {
             for (int k = 0; k < 5; ++k) {
                 const game::SystemState* st = s.system(kAct[k]);
                 if (!st || power.hasButtonArt(kAct[k])) continue;
-                char b2[24];
-                if (st->active > 0) snprintf(b2, sizeof b2, "%s %ds", kNm[k], int(st->active + 0.99f));
-                else if (st->charge >= 1.0f && (st->power > 0 || st->subsystem)) snprintf(b2, sizeof b2, "%s READY", kNm[k]);
-                else snprintf(b2, sizeof b2, "%s %d%%", kNm[k], int(st->charge * 100));
+                char b2[64];
+                if (st->active > 0) snprintf(b2, sizeof b2, "%s %ds", tl(kNm[k]), int(st->active + 0.99f));
+                else if (st->charge >= 1.0f && (st->power > 0 || st->subsystem)) snprintf(b2, sizeof b2, tl("%s READY"), tl(kNm[k]));
+                else snprintf(b2, sizeof b2, "%s %d%%", tl(kNm[k]), int(st->charge * 100));
                 if (kAct[k] == data::SYS_HACKING && battle.hackAttached(0)) snprintf(b2 + strlen(b2), sizeof b2 - strlen(b2), "*");
                 small->draw(float(lx), float(sy + 24), b2, st->charge >= 1.0f ? rgba(120, 230, 120) : rgba(170, 175, 190));
                 lx += small->measure(b2) + 6;
@@ -4350,7 +4350,7 @@ struct ShipViewer {
     void drawDpadCue() {
         const ui::TargetKind kinds[] = {ui::TargetKind::Room, ui::TargetKind::Door};
         const ui::TargetKind want = kinds[int(input.dpadMode())];
-        const char* name = ui::HybridInput::dpadModeName(input.dpadMode());
+        const char* name = tl(ui::HybridInput::dpadModeName(input.dpadMode()));
         if (modeFlash > 0) {
             int a = int(255 * (modeFlash > 0.6f ? 1.0f : modeFlash / 0.6f));
             uint32_t c = rgba(120, 220, 255, a);
@@ -4532,10 +4532,13 @@ struct ShipViewer {
             char path[64];
             const char* st = !titleEnabled(b) ? "off" : (b == titleSel && !menuOpen) ? "select2" : "on";
             snprintf(path, sizeof path, "img/main_menus/%s_%s.png", titleArt(b), st);
-            if (const gfx::Texture* t = cache.get(path)) {
+            // LOAD is our own button (art spelled from the English buttons' letters): in another language,
+            // or with a PAK from before that art, it is plain text in the button colours.
+            const bool loadText = b == kTLoad && strcmp(text.language(), "en") != 0;
+            if (const gfx::Texture* t = loadText ? nullptr : cache.get(path)) {
                 plat::Sprite sp{float(x), float(y), float(t->w), float(t->h), 0, 0, float(t->w), float(t->h), 0xFFFFFFFF};
                 plat::drawSprites(t->handle, &sp, 1, false);
-            } else if (font && b == kTLoad) {  // a PAK from before the LOAD art: plain text in the button colours
+            } else if (font && b == kTLoad) {
                 const uint32_t c = st[0] == 'o' && st[1] == 'f' ? rgba(120, 120, 120) : st[0] == 's' ? rgba(255, 230, 90)
                                                                                                        : rgba(240, 240, 245);
                 font->draw(float(x + 3), float(y + 4), "LOAD", c);
@@ -4642,7 +4645,7 @@ struct ShipViewer {
                     batch.rect(bx, by, int(66 * enemy.ftlCharge()), 4, (int(t * 4) & 1) ? rgba(255, 90, 60) : rgba(255, 170, 60));
                     batch.flush();
                     char b[24];
-                    snprintf(b, sizeof b, "FTL %d%%", int(enemy.ftlCharge() * 100));
+                    snprintf(b, sizeof b, tl("FTL %d%%"), int(enemy.ftlCharge() * 100));
                     small->draw(float(bx), float(by - 11), b, rgba(255, 170, 90));
                 }
                 if (battle.surgeWarning() && small && !enemy.destroyed()) {  // flagship power surge in < 5 s
@@ -4928,6 +4931,8 @@ int main(int, char**) {
     static data::NameDb names;
     names.load(pak, settings.language);
     data::NameDb::setGlobal(&names);
+    data::TextDb::setGlobal(&text);
+    gfx::Font::setTranslator(tl);
     static data::AchievementDb achievements;
     achievements.load(pak, text);
     core::mem::checkpoint("names + achievements");

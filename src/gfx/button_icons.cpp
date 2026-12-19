@@ -177,6 +177,7 @@ int ButtonIcons::draw(const char* token, int len, float x, float y) const {
 }
 
 int ButtonIcons::measureRich(const Font& f, const char* s) const {
+    s = Font::translated(s);
     int w = 0;
     char seg[256];
     while (*s && *s != '\n') {
@@ -199,6 +200,7 @@ int ButtonIcons::measureRich(const Font& f, const char* s) const {
 }
 
 int ButtonIcons::drawRich(const Font& f, float x, float y, const char* s, uint32_t abgr) const {
+    s = Font::translated(s);
     char seg[256];
     const float iconY = y + (f.baseline() - height()) / 2.0f + 1.0f;
     while (*s && *s != '\n') {

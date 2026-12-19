@@ -82,7 +82,8 @@ docs/              outline, mechanics notes, format notes (formats/ftl-dat.md, f
 - PSP emulator: build memstick dir `<scratch>/ms/PSP/GAME/FTLPSP/` with EBOOT + PAK, then
   `PPSSPPHeadless --memstick=<scratch>/ms --timeout-emulated=5 --press=SEC:PSPMASK:DUR,... --screenshot-at=SEC:<scratch>/p.png <scratch>/ms/PSP/GAME/FTLPSP/EBOOT.PBP`
   (PSP masks: 0x10 up, 0x40 down, 0x100 L, 0x200 R, 0x1000 △, 0x2000 ○, 0x4000 ✕, 0x8000 □)
-- Converter tests run in ctest (`tests/test_img.py`, `tests/test_owner.py`, synthetic data only). If `bin/` is a
+- Converter tests run in ctest (`tests/test_img.py`, `tests/test_owner.py`, synthetic data only; `tests/test_ui_text.py`
+  checks our own UI text translations in `tools/ui_text.py` against every `tl("...")` in `src/`). If `bin/` is a
   symlink (worktree), configure with `-DFTLPSP_PYTHON=<main repo>/bin/python` (a venv needs its own dir tree).
 - Extract game data for inspection (gitignored): `./bin/python -I tools/ftldat.py extract "<ftl.dat>" extracted --filter 'data/*'`
 - Assets: `./bin/python -I tools/convert.py --ftl-dat "<ftl.dat>" --out out/FTLPSP.PAK [--preview out/preview]

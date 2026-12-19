@@ -16,6 +16,70 @@ const char* const kFiles[] = {
 };
 }
 
+namespace {
+const TextDb* g_text = nullptr;
+}
+const TextDb* TextDb::global() { return g_text; }
+void TextDb::setGlobal(const TextDb* db) { g_text = db; }
+
+// data/ui_text-<lang>.txt: lines "English<TAB>translation", "\\n" = newline.
+void TextDb::loadUi(const core::Pak& pak) {
+    ui_.clear();
+    free(uiArena_);
+    uiArena_ = nullptr;
+    if (!strcmp(lang_, "en")) return;
+    char path[64];
+    snprintf(path, sizeof path, "data/ui_text-%s.txt", lang_);
+    const core::PakEntry* e = pak.find(path);
+    if (!e) return;
+    uiArena_ = static_cast<char*>(malloc(e->rawSize + 1));
+    if (!uiArena_ || !pak.read(*e, uiArena_)) {
+        free(uiArena_);
+        uiArena_ = nullptr;
+        return;
+    }
+    uiArena_[e->rawSize] = 0;
+    for (char* line = uiArena_; *line;) {
+        char* end = strchr(line, '\n');
+        char* next = end ? end + 1 : line + strlen(line);
+        if (end) *end = 0;
+        char* tab = strchr(line, '\t');
+        if (tab) {
+            *tab = 0;
+            char* w = tab + 1;  // unescape \n in place
+            for (const char* r = tab + 1; *r; ++r) {
+                if (r[0] == '\\' && r[1] == 'n') {
+                    *w++ = '\n';
+                    ++r;
+                } else {
+                    *w++ = *r;
+                }
+            }
+            *w = 0;
+            // The key is unescaped the same way, then interned (it is looked up by its English text).
+            w = line;
+            for (const char* r = line; *r; ++r) {
+                if (r[0] == '\\' && r[1] == 'n') {
+                    *w++ = '\n';
+                    ++r;
+                } else {
+                    *w++ = *r;
+                }
+            }
+            *w = 0;
+            ui_[core::Str::intern(line)] = tab + 1;
+        }
+        line = next;
+    }
+}
+
+const char* TextDb::ui(const char* en) const {
+    if (ui_.empty()) return en;
+    const char* k = core::Str::find(en);
+    auto it = k ? ui_.find(k) : ui_.end();
+    return it == ui_.end() ? en : it->second;
+}
+
 bool TextDb::load(const core::Pak& pak, const char* lang) {
     map_.clear();
     free(arena_);
@@ -55,7 +119,8 @@ bool TextDb::load(const core::Pak& pak, const char* lang) {
             snprintf(lang_, sizeof lang_, "en");
         }
     }
-    plat::log("text: %u strings (%s, %u translated)", unsigned(english), lang_, translated);
+    loadUi(pak);
+    plat::log("text: %u strings (%s, %u translated, %u UI)", unsigned(english), lang_, translated, unsigned(ui_.size()));
     return !map_.empty();
 }
 

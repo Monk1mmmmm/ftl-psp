@@ -24,8 +24,22 @@ how the original picks fonts per language is UNVERIFIED (we choose by size, see 
 - Line wrap breaks before Chinese / Japanese characters (no spaces there), not before closing punctuation,
   small kana or the long-vowel mark (`gfx::cjkBreakBefore`).
 - Our own UI labels (pause menu, options, unlock toasts) use the game's text ids where it has the same label
-  (`escape_continue`, `options_tab`, `sound_volume`, `ach_unlocked`, ...). Labels the game has no text for
-  (controls help, hint bar, developer page, the LOAD button art) stay English.
+  (`escape_continue`, `options_tab`, `sound_volume`, `ach_unlocked`, ...).
+- Labels the game has no text for (controls help, hint bar, developer page, run messages, item card stats,
+  store / ship screen / hangar / map hints, ~570 strings) are our own English, translated in
+  `tools/ui_text.py` (written for this project, not the game's words; the game's own terms where it has
+  them: ships, systems, scrap...). The converter writes `data/ui_text-<lang>.txt` (`English<TAB>translation`,
+  newline as `\n`) and adds the characters to the CJK font subsets. `data::TextDb::ui()` looks a string up by
+  its exact English; `gfx::Font` translates every exact-match string it draws or measures, so plain labels
+  need no code. Format strings and pieces joined before drawing go through `tl("...")` explicitly.
+  `tests/test_ui_text.py` checks that every `tl("...")` literal has all 9 translations with the same printf
+  specifiers and `{ICON}` tokens, and that Latin / Cyrillic translations use no character the game fonts lack.
+- The LOAD title button (no art in the game's `loc-<lang>` folders) is drawn as text in other languages, and so
+  are the map's "BEACON MAP" / "SECTOR" labels (English baked into `img/map/map_overlay.png`; the game's
+  `map_title` / `map_sector` text instead).
+- Still English: save slot descriptions (written in the language of the moment they were saved, so stored in
+  English), debug overlays, weapon short names in the HUD (built from the game's names), the system keyboard's
+  title.
 
 ## Memory
 A translation adds one block of its text (0.8-1.2 MB of UTF-8, freed on the next switch; English stays

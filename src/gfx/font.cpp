@@ -22,6 +22,8 @@ static_assert(sizeof(FntHeader) == 16, "fnt header");
 constexpr int kBuf = 256;
 }  // namespace
 
+const char* (*Font::translate_)(const char*) = nullptr;
+
 uint32_t utf8Next(const char*& s) {
     const uint8_t* p = reinterpret_cast<const uint8_t*>(s);
     uint32_t c = *p++;
@@ -123,6 +125,7 @@ const Glyph* Font::find(uint32_t cp, const Font** owner) const {
 }
 
 int Font::measure(const char* s) const {
+    s = translated(s);
     int w = 0;
     while (*s && *s != '\n') {
         const Font* f;
@@ -132,6 +135,7 @@ int Font::measure(const char* s) const {
 }
 
 float Font::inkCenterY(const char* s, float cy) const {
+    s = translated(s);
     int top = 1 << 20, bot = -(1 << 20);
     while (*s && *s != '\n') {
         const Font* f;
@@ -147,6 +151,7 @@ float Font::inkCenterY(const char* s, float cy) const {
 
 int Font::draw(float x, float y, const char* s, uint32_t abgr) const {
     if (!valid()) return int(x);
+    s = translated(s);
     plat::Sprite buf[kBuf];
     int n = 0, page = -1;
     const Font* pf = this;  // font of `page`
@@ -187,6 +192,7 @@ int Font::drawWrapped(float x, float y, int maxW, const char* s, uint32_t abgr, 
     // Greedy wrap on spaces (and before Chinese / Japanese characters); words longer than maxW are
     // placed on their own line.
     // Lines before skipLines and after skipLines+maxLines are counted but not drawn.
+    s = translated(s);
     char line[512];
     int lines = 0;
     while (*s) {

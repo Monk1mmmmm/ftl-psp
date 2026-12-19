@@ -1,5 +1,7 @@
 #include "ui/item_info.h"
 
+#include "data/text_db.h"
+
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
@@ -10,10 +12,10 @@ namespace {
 
 std::string fmt(const char* f, ...) __attribute__((format(printf, 1, 2)));
 std::string fmt(const char* f, ...) {
-    char b[160];
+    char b[256];
     va_list ap;
     va_start(ap, f);
-    vsnprintf(b, sizeof b, f, ap);
+    vsnprintf(b, sizeof b, tl(f), ap);  // our own English, translated (tools/ui_text.py)
     va_end(ap);
     return b;
 }
@@ -55,7 +57,7 @@ void weaponStats(const data::WeaponBlueprint& w, std::vector<std::string>& st, b
     if (w.persDamage != 0) st.push_back(fmt("Crew damage %d", (w.damage + w.persDamage) * 15));
     std::string chance;  // fire / breach / stun chance on one line
     auto add = [&](const char* n, int v) {
-        if (v > 0) chance += fmt("%s%s %d%%", chance.empty() ? "" : "  ", n, v * 10);
+        if (v > 0) chance += fmt("%s%s %d%%", chance.empty() ? "" : "  ", tl(n), v * 10);
     };
     add("Fire", w.fireChance);
     add("Breach", w.breachChance);
@@ -63,8 +65,8 @@ void weaponStats(const data::WeaponBlueprint& w, std::vector<std::string>& st, b
     if (!chance.empty()) st.push_back(chance);
     if (w.stun > 0) st.push_back(fmt("Crew stun %.1f s", double(w.stun)));
     if (w.sp >= 5) st.push_back("Ignores shields");  // missiles/bombs: sp 5 in data
-    else if (w.sp > 0) st.push_back(fmt("Pierces %d shield layer%s", w.sp, w.sp > 1 ? "s" : ""));
-    if (!forDrone && w.missiles > 0) st.push_back(fmt("Uses %d missile%s", w.missiles, w.missiles > 1 ? "s" : ""));
+    else if (w.sp > 0) st.push_back(w.sp > 1 ? fmt("Pierces %d shield layers", w.sp) : fmt("Pierces %d shield layer", w.sp));
+    if (!forDrone && w.missiles > 0) st.push_back(w.missiles > 1 ? fmt("Uses %d missiles", w.missiles) : fmt("Uses %d missile", w.missiles));
     if (w.hullBust) st.push_back("Double hull damage, empty rooms");
     if (w.lockdown) st.push_back("Locks the room down");
     if (w.chargeLevels > 1) st.push_back(fmt("Charges up to %d volleys", w.chargeLevels));
@@ -102,7 +104,7 @@ std::string sysEffect(data::SystemId id, int level) {
     static const int kPilot[4] = {0, 0, 50, 80};
     const int l3 = level > 3 ? 3 : level;
     switch (id) {
-        case data::SYS_SHIELDS: return fmt("%d shield layer%s", level / 2, level / 2 == 1 ? "" : "s");
+        case data::SYS_SHIELDS: return level / 2 == 1 ? fmt("%d shield layer", level / 2) : fmt("%d shield layers", level / 2);
         case data::SYS_ENGINES: return fmt("%d%% evasion", kEvasion[level > 8 ? 8 : level]);
         case data::SYS_OXYGEN: return fmt("Refills %.1f%% O2/s", 1.2 * level);
         case data::SYS_WEAPONS: return fmt("%d weapon power", level);
@@ -145,7 +147,7 @@ ItemCard droneCard(const ItemInfoSources& s, const data::DroneBlueprint& d) {
     c.stats.push_back(fmt("Power %d", d.power));
     if (d.kind == data::DroneType::Defense) {
         const char* t = d.target == "LASERS" ? "missiles, lasers, flak" : d.target == "DRONES" ? "enemy drones" : "missiles";
-        c.stats.push_back(fmt("Shoots down %s", t));
+        c.stats.push_back(fmt("Shoots down %s", tl(t)));
         c.stats.push_back(fmt("Fire interval %.1f s", double(d.cooldown)));
     }
     if (const data::WeaponBlueprint* w = d.weapon.empty() || !s.bps ? nullptr : s.bps->weapon(d.weapon.c_str()))
@@ -218,9 +220,9 @@ ItemCard systemCard(const ItemInfoSources& s, data::SystemId id, int level, int 
     c.title = systemTitle(s, id);
     if (si) c.desc = txt(s, si->descId, si->desc);
     c.stats.push_back(fmt("Level %d / %d", level, maxLevel));
-    if (level > 0) c.stats.push_back("Now: " + sysEffect(id, level));
+    if (level > 0) c.stats.push_back(tl("Now: ") + sysEffect(id, level));
     if (level < maxLevel) {
-        c.stats.push_back("Next: " + sysEffect(id, level + 1));
+        c.stats.push_back(tl("Next: ") + sysEffect(id, level + 1));
         if (upgradeCost >= 0) c.stats.push_back(fmt("Upgrade cost %d", upgradeCost));
     } else {
         c.stats.push_back("Fully upgraded");
