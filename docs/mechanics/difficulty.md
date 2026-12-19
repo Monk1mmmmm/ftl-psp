@@ -22,7 +22,7 @@ Fandom wiki, [Derived] our arithmetic. Anything reconstructed is marked UNVERIFI
 | Enemy system level hard cap | 9 | 10 | 10 | `enemy_gen.cpp` |
 | Enemy aim: random room / random system / priority system | 4/5, 1/5, – | 2/3, 1/3, – | 1/2, 1/4, 1/4 | `Battle::pickTarget` |
 | Flagship stage 2 surge drones | 4 | 6 | 7 | `Battle::surgeDroneCount` |
-| Flagship blueprint | BOSS_n_EASY_DLC | BOSS_n_NORMAL_DLC | BOSS_n_HARD_DLC (weapon rooms joined to the hull) | `Run::startBoss` |
+| Flagship blueprint (AE content off: without `_DLC`, docs/mechanics/advanced-edition.md) | BOSS_n_EASY_DLC | BOSS_n_NORMAL_DLC | BOSS_n_HARD_DLC (weapon rooms joined to the hull) | `Run::startBoss` |
 | Flagship crew (stage 1) | 11 | 11 | 13 | `Run::genSector` |
 | Easy, sector 1 | no Zoltan shield on enemies; Auto-Scouts 5 hull | | | `generateEnemy` |
 | Victory achievement | Easy | Easy + Normal | Easy + Normal (UNVERIFIED) | `main.cpp` |

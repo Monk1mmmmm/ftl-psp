@@ -285,8 +285,8 @@ struct ShipViewer {
         for (int i = 0; i < sim.crewCount(); ++i) crew += sim.crew(i).alive && sim.crew(i).trueOwner() == 0 && !sim.crew(i).traits.drone;
         snprintf(t, sizeof t, "%s %c - Sector %d", shipClassName(run.shipName), char('A' + game::Profile::layoutOf(run.shipName)),
                  run.sector);
-        snprintf(d, sizeof d, "%s\n%s\nHull %d/%d  Scrap %d  Fuel %d\nCrew %d  Jumps %d", run.sectorTitle().c_str(),
-                 game::Run::difficultyName(run.difficulty), sim.hull(), sim.hullMax(), run.scrap, run.fuel, crew,
+        snprintf(d, sizeof d, "%s\n%s%s\nHull %d/%d  Scrap %d  Fuel %d\nCrew %d  Jumps %d", run.sectorTitle().c_str(),
+                 game::Run::difficultyName(run.difficulty), run.advanced ? "" : " (AE content off)", sim.hull(), sim.hullMax(), run.scrap, run.fuel, crew,
                  run.jumps);
         title = t;
         detail = d;
@@ -539,6 +539,8 @@ struct ShipViewer {
         run.shipName = bp->name;
         run.difficulty = settings ? settings->difficulty : game::Run::kNormal;
         if (const char* e = getenv("FTLPSP_DIFFICULTY")) run.difficulty = atoi(e);  // tests
+        run.advanced = settings ? settings->advanced : true;
+        if (const char* e = getenv("FTLPSP_ADVANCED")) run.advanced = atoi(e) != 0;  // tests
         run.start(bps, *events, text, &sim, runSeed++);
         if (const char* e = getenv("FTLPSP_LASTSTAND"))  // tests: start in sector 8
             if (atoi(e) != 0) run.devGotoFinal();
@@ -892,6 +894,7 @@ struct ShipViewer {
         e.sector = run.sector;
         e.difficulty = run.difficulty;
         e.victory = run.won();
+        e.advanced = run.advanced;
         const game::RunStats& st = run.stats;
         const int session[game::Profile::kSessionRecs] = {st.shipsDefeated, st.beaconsExplored, st.scrapCollected, st.crewHired};
         runUi.newHighScore = profile.recordRun(e, session) == 0;
@@ -2985,7 +2988,8 @@ struct ShipViewer {
         };
         static const char* const kDiffUp[3] = {"EASY", "NORMAL", "HARD"};
         infoBox(rx, "Difficulty", kDiffUp[diff < 0 ? 0 : diff > 2 ? 2 : diff]);
-        infoBox(rx + 110, "AE Content", "ENABLED");
+        const bool ae = runMode && run.active() ? run.advanced : settings->advanced;
+        infoBox(rx + 110, "AE Content", ae ? "ENABLED" : "DISABLED");
         const int ay = ry + 48, aw = 214, ah = 66;
         sk.window(rx, ay, aw, ah);
         labelBar(rx, ay, aw, "Current Ship Achievements");

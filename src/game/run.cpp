@@ -34,6 +34,11 @@ constexpr int kBaseTurnsLost = 3;   // turns at the base until it falls
 constexpr int kWarnPerTurn = 2;     // beacons the Rebels mark per turn (UNVERIFIED)
 constexpr const char* kSecretSector = "CRYSTAL_HOME";  // <secretSector/> destination
 const char* const kRaces[] = {"human", "engi", "mantis", "rock", "energy", "slug", "anaerobic"};
+// A random crew race; the Lanius (last) only with Advanced Edition content.
+const char* randomRace(core::Rng& rng, bool advanced) {
+    const uint32_t n = sizeof kRaces / sizeof kRaces[0];
+    return kRaces[rng.below(advanced ? n : n - 1)];
+}
 Run::ChoiceView plainChoice(const char* text) {
     Run::ChoiceView v;
     v.text = text;
@@ -85,6 +90,8 @@ void Run::start(const data::Blueprints& bps, const data::EventDb& ev, const data
     seed_ = seed;
     rng_ = core::Rng(seed, 31);
     if (difficulty < kEasy || difficulty > kHard) difficulty = kNormal;
+    bps.setAdvanced(advanced);
+    ev.setAdvanced(advanced);
     scrap = difficulty == kEasy ? 30 : difficulty == kHard ? 0 : 10;  // FTL wiki "Score"
     fuel = kStartFuel;
     sector = 1;
@@ -140,6 +147,7 @@ void Run::snapshot(Pending p) {
     w.key("ship_bp").s(shipName);
     if (!shipDisplayName.empty()) w.key("ship_name").s(shipDisplayName);
     w.key("difficulty").i(difficulty);
+    w.key("advanced").i(advanced);
     w.key("run").u64(seed_).i(scrap).i(fuel).i(sector).i(jumps).i(cur_).f(fleetX_).i(int(p));
     w.key("rng").u64(rng_.state()).u64(rng_.increment());
     w.key("sector_name").s(sectorName_);
@@ -219,6 +227,7 @@ bool Run::restore(const std::string& blob, const data::Blueprints& bps, const da
     bossFight_ = bossAuto_ = won_ = false;
     devSkipped = false;
     difficulty = kNormal;  // saves from before difficulty select
+    advanced = true;       // saves from before the AE choice
     shipDisplayName.clear();  // saves without a hangar name use the blueprint's
     tree_.clear();
     Pending pend = Pending::None;
@@ -236,6 +245,8 @@ bool Run::restore(const std::string& blob, const data::Blueprints& bps, const da
         } else if (r.is("difficulty")) {
             difficulty = int(r.i(0));
             if (difficulty < kEasy || difficulty > kHard) difficulty = kNormal;
+        } else if (r.is("advanced")) {
+            advanced = r.i(0) != 0;
         } else if (r.is("run")) {
             seed_ = r.u64(0);
             scrap = int(r.i(1));
@@ -352,6 +363,8 @@ bool Run::restore(const std::string& blob, const data::Blueprints& bps, const da
             break;
         }
     }
+    bps.setAdvanced(advanced);
+    ev.setAdvanced(advanced);
     for (int b : legacyStock) beacons_[size_t(b)].stock.clear();
     const int n = int(beacons_.size());
     bool linksOk = n > 0;
@@ -873,17 +886,18 @@ void Run::startBoss() {
     static const char* const kText[] = {"BOSS_TEXT_1", "BOSS_TEXT_2", "BOSS_TEXT_3"};
     const int ph = bossPhase_ < 1 ? 1 : bossPhase_ > 3 ? 3 : bossPhase_;
     enterEvent(ev_->resolve(ev_->find(kText[ph - 1]), rng_));
-    // AE content: BOSS_<n>_<EASY|NORMAL|HARD>_DLC (Hard: weapon rooms joined to the hull).
+    // BOSS_<n>_<EASY|NORMAL|HARD>, with AE content the _DLC variant (adds the hacking system).
+    // Hard: weapon rooms joined to the hull.
     const char* dn = difficulty == kEasy ? "EASY" : difficulty == kHard ? "HARD" : "NORMAL";
     char bn[32];
     snprintf(bn, sizeof bn, "BOSS_%d_%s_DLC", ph, dn);
-    const data::ShipBlueprint* bp = bps_->ship(bn);
+    const data::ShipBlueprint* bp = advanced ? bps_->ship(bn) : nullptr;
     if (!bp) {
         snprintf(bn, sizeof bn, "BOSS_%d_%s", ph, dn);
         bp = bps_->ship(bn);
     }
     if (!bp) {
-        snprintf(bn, sizeof bn, "BOSS_%d_NORMAL_DLC", ph);
+        snprintf(bn, sizeof bn, advanced ? "BOSS_%d_NORMAL_DLC" : "BOSS_%d_NORMAL", ph);
         bp = bps_->ship(bn);
     }
     if (!bp) {
@@ -1423,7 +1437,7 @@ void Run::enterEvent(int idx) {
                 h = hires[size_t(i)];
             } else {
                 std::string race = e.crewClass.empty() || e.crewClass == "random" || e.crewClass == "traitor"
-                                       ? std::string(kRaces[rng_.below(7)]) : e.crewClass.str();
+                                       ? std::string(randomRace(rng_, advanced)) : e.crewClass.str();
                 if (race == "ghost") race = "human";  // no ghost art in the game files (UNVERIFIED look)
                 h = rollHire(race, e.crewSkills, e.crewSkill);
                 if (!e.crewNameId.empty() && text_->has(e.crewNameId.c_str())) h.name = text_->get(e.crewNameId.c_str());
@@ -1484,7 +1498,7 @@ void Run::enterEvent(int idx) {
         int nb = rng_.range(e.boardersMin, e.boardersMax);
         for (int i = 0; i < nb; ++i) {
             Crew c;
-            c.race = e.boardersClass.empty() || e.boardersClass == "random" ? std::string(kRaces[rng_.below(7)]) : e.boardersClass.str();
+            c.race = e.boardersClass.empty() || e.boardersClass == "random" ? std::string(randomRace(rng_, advanced)) : e.boardersClass.str();
             if (c.race == "ghost") c.race = "human";  // no ghost art in the game files
             c.traits = raceTraits(c.race);
             c.hp = c.traits.maxHp;
@@ -1581,7 +1595,7 @@ void Run::enterEvent(int idx) {
             const data::EventDef& oe = ev_->event(out);
             for (int k = 0; k < oe.crewAmount && k < 8; ++k) {
                 std::string race = oe.crewClass.empty() || oe.crewClass == "random" || oe.crewClass == "traitor"
-                                       ? std::string(kRaces[rng_.below(7)]) : oe.crewClass.str();
+                                       ? std::string(randomRace(rng_, advanced)) : oe.crewClass.str();
                 if (race == "ghost") race = "human";  // no ghost art in the game files (UNVERIFIED look)
                 v.hires.push_back(rollHire(race, oe.crewSkills, oe.crewSkill));
                 if (!oe.crewNameId.empty() && text_->has(oe.crewNameId.c_str()))
@@ -2155,7 +2169,7 @@ void Run::genStore() {
                 break;
             case StoreItem::Crew:
                 for (int k = 0; k < 3; ++k) {  // races may repeat
-                    const char* race = kRaces[rng_.below(uint32_t(sizeof kRaces / sizeof kRaces[0]))];
+                    const char* race = randomRace(rng_, advanced);
                     const data::ItemInfo* ci = bps_->crew(race);
                     StoreItem& it = add(StoreItem::Crew, race, itemTitle(race), ci && ci->cost > 0 ? ci->cost : 45, slot, 1);
                     it.hire = rollHire(race);
@@ -2243,6 +2257,7 @@ std::string Run::systemBlocked(const StoreItem& it) const {
 // system sits in that room, except the medbay / clone bay it replaces.
 bool Run::canInstall(const data::ShipSystemDef& d) const {
     if (d.id == data::SYS_NONE || d.id == data::SYS_ARTILLERY || player_->system(d.id)) return false;
+    if (!advanced && data::Blueprints::advancedSystem(d.id)) return false;  // AE systems: not sold
     const SystemState* other = player_->systemInRoom(d.room);
     return !other || other->id == counterpart(d.id);
 }

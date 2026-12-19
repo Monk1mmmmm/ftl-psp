@@ -238,7 +238,7 @@ void ScoreUi::drawScoreRow(int ox, int oy, int oy0, int oy1, int rank, const gam
     static const char* const kDiffDef[3] = {"Easy", "Normal", "Hard"};
     const int d = e.difficulty < 0 ? 0 : e.difficulty > 2 ? 2 : e.difficulty;
     right(sf, cy(0.64f), tx(kDiff[d], kDiffDef[d]), kText);
-    right(sf, cy(0.86f), tx("advanced", "Advanced"), kYellow);  // AE content is always on
+    if (e.advanced) right(sf, cy(0.86f), tx("advanced", "Advanced"), kYellow);  // AE content was on
 }
 
 void ScoreUi::drawTopScores(int ox, int oy) const {

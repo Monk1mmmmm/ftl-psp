@@ -226,7 +226,7 @@ data::ShipBlueprint generateEnemy(const data::ShipBlueprint& src, const data::Bl
     const int n = enemyCrewCount(b.crewCount, b.crewMax, eff);
     for (int i = b.crewCount; i < n; ++i) b.crewClasses.push_back(b.crewClass.empty() ? "human" : b.crewClass);
     for (std::string& c : b.crewClasses)
-        if (c == "random") c = kRaces[rng.below(8)];
+        if (c == "random") c = kRaces[rng.below(bps.advanced() ? 8 : 7)];  // no Lanius without AE content
     b.crewCount = int(b.crewClasses.size());
     return b;
 }

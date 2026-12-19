@@ -7,8 +7,8 @@
 //           Lanius: 4 ships unlocked besides the Kestrel. Crystal: quest, or flagship wins with
 //           type A and B of every other ship except the Lanius.
 //   Type B  2 of the ship's 3 achievements.
-//   Type C  reach sector 8 with Type B (Advanced Edition content is always on). None for
-//           Lanius / Crystal.
+//   Type C  reach sector 8 with Type B with Advanced Edition content on (runs without it don't
+//           count; docs/mechanics/advanced-edition.md). None for Lanius / Crystal.
 #pragma once
 #include <set>
 #include <string>
@@ -33,6 +33,7 @@ struct ScoreEntry {
     std::string shipName;  // ship name shown on the list
     int score = 0, sector = 1, difficulty = 1;  // Run::kEasy..kHard
     bool victory = false;
+    bool advanced = true;  // Advanced Edition content on (the list's "Advanced" tag)
 };
 
 // Session / crew record holder.
@@ -64,7 +65,7 @@ public:
     // Progress events (each may queue notes and set dirty).
     void award(const std::string& achId);
     void questUnlock(int id);
-    void reachedSector(const std::string& bp, int sector);
+    void reachedSector(const std::string& bp, int sector, bool advanced = true);
     void victory(const std::string& bp);
     void addScrap(int n);
     void shipDefeated();

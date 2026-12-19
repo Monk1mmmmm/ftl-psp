@@ -11,7 +11,7 @@ the rules below come from the data files plus the FTL wiki ("Rebel Flagship", "T
 |---|---|
 | Sector | `sector_data.xml` `FINAL` (minSector 7, unique, track `laststand`): 1 store, 3 `BOSS_REPAIR_STATION`, 6 `BOSS_HOSTILE`, 7–10 `BOSS_NEUTRAL` |
 | Events | `events_boss.xml`: `LAST_STAND_START` (+10 fuel, +10 hull), `FEDERATION_BASE`, `BOSS_TEXT_1..3`, `BOSS_ESCAPED` (HIGH reward), `BOSS_AUTOMATED`, `BOSS_DESTROYED` |
-| Ship | `bosses.xml` `BOSS_1/2/3_NORMAL_DLC` (AE, normal difficulty; layouts `boss_N_easy`), fallback `BOSS_N_NORMAL` |
+| Ship | `bosses.xml` `BOSS_1/2/3_NORMAL_DLC` (AE, normal difficulty; layouts `boss_N_easy`), fallback `BOSS_N_NORMAL` (also with AE content off, docs/mechanics/advanced-edition.md) |
 | Guns | `<artillery power room weapon>` systems: `ARTILLERY_BOSS_1` laser, `_2` missiles, `_3` beam, `_4` ion |
 
 ## Map
