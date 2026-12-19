@@ -130,6 +130,53 @@ int HybridInput::snap(const TargetSet& t, int dx, int dy) const {
     return best;
 }
 
+bool HybridInput::beamStickAim(float ax, float ay) {
+    if (!beamAim_ || !targeting_ || ownFocus_) return false;
+    const float r = sqrtf(ax * ax + ay * ay);
+    if (r < kBeamNeutral) beamNeutral_ = true;
+    if (beamNeutral_ && r >= kBeamPush) {
+        const float ux = ax / r, uy = ay / r;
+        if (!beamStick_) {
+            beamDx_ = ux;
+            beamDy_ = uy;
+        } else {  // light smoothing against nub jitter (settles in ~5 frames)
+            beamDx_ += (ux - beamDx_) * 0.45f;
+            beamDy_ += (uy - beamDy_) * 0.45f;
+            const float l = sqrtf(beamDx_ * beamDx_ + beamDy_ * beamDy_);
+            if (l > 0.001f) {
+                beamDx_ /= l;
+                beamDy_ /= l;
+            } else {
+                beamDx_ = ux;
+                beamDy_ = uy;
+            }
+        }
+        beamStick_ = true;
+        lockKind_ = TargetKind::None;
+        lockId_ = -1;
+    }
+    if (beamStick_) {  // every frame: the start can move with the enemy view
+        float dx = beamDx_, dy = beamDy_;
+        const float step = 0.78539816f, a = atan2f(dy, dx), n = roundf(a / step) * step;
+        if (fabsf(a - n) < kBeamSnapDeg * 0.017453293f) {  // rooms line up on the grid: snap to it
+            dx = cosf(n);
+            dy = sinf(n);
+            if (fabsf(dx) < 1e-4f) dx = 0;
+            if (fabsf(dy) < 1e-4f) dy = 0;
+        }
+        // Stay on screen: shorten the radius to where the line leaves it.
+        float t = kBeamRadius;
+        if (dx > 0) t = fminf(t, (plat::kScreenW - 1 - beamPx_) / dx);
+        if (dx < 0) t = fminf(t, -beamPx_ / dx);
+        if (dy > 0) t = fminf(t, (plat::kScreenH - 1 - beamPy_) / dy);
+        if (dy < 0) t = fminf(t, -beamPy_ / dy);
+        if (t < 4) t = 4;  // the clamp below may bend it, but the start is well inside the screen
+        cx_ = beamPx_ + dx * t;
+        cy_ = beamPy_ + dy * t;
+    }
+    return true;  // the nub aims here; it never moves the cursor freely
+}
+
 void HybridInput::update(const plat::InputState& in, const TargetSet& targets, CommandQueue& out) {
     using namespace plat;
     const bool L = in.held & BTN_L, R = in.held & BTN_R;
@@ -193,14 +240,16 @@ void HybridInput::update(const plat::InputState& in, const TargetSet& targets, C
         rDown_ = false;
     }
 
-    // Free cursor: quadratic response.
-    float ax = in.ax / 127.0f, ay = in.ay / 127.0f;
-    if (ax != 0 || ay != 0) {
-        lockKind_ = TargetKind::None;
-        lockId_ = -1;
+    // Free cursor: quadratic response. Beam direction pick: the nub points the beam instead.
+    const float ax = in.ax / 127.0f, ay = in.ay / 127.0f;
+    if (!beamStickAim(ax, ay)) {
+        if (ax != 0 || ay != 0) {
+            lockKind_ = TargetKind::None;
+            lockId_ = -1;
+        }
+        cx_ += ax * fabsf(ax) * speed_;
+        cy_ += ay * fabsf(ay) * speed_;
     }
-    cx_ += ax * fabsf(ax) * speed_;
-    cy_ += ay * fabsf(ay) * speed_;
 
     // D-pad snap (with auto-repeat).
     int dx = (in.held & BTN_RIGHT ? 1 : 0) - (in.held & BTN_LEFT ? 1 : 0);
@@ -211,6 +260,7 @@ void HybridInput::update(const plat::InputState& in, const TargetSet& targets, C
     if ((dirPressed || (repeatFrames_ > 18 && repeatFrames_ % 6 == 0)) && !L && !R && !(in.held & BTN_SELECT)) {
         int s = (dx && dy) ? -1 : snap(targets, dx, dy);
         if (s >= 0) {
+            beamStick_ = false;  // D-pad on a room: the beam points at it until the nub is pushed again
             cx_ = targets.items[s].cx();
             cy_ = targets.items[s].cy();
             lockKind_ = targets.items[s].kind;

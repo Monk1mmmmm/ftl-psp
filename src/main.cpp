@@ -1667,7 +1667,7 @@ struct ShipViewer {
                             if (!cursorOnEnemy(beamX0, beamY0) || enemy.roomAtPoint(beamX0, beamY0) != c.a)
                                 enemy.roomCenterPx(c.a, beamX0, beamY0);  // cursor not exactly in the room: its centre
                             aim = Aim::Beam2;
-                            say("Beam: aim the direction, X to confirm");
+                            say("Beam: point the nub (or D-pad to a room), X to confirm");
                             return;
                         }
                         sim.setWeaponTarget(targeting, c.a);
@@ -2089,7 +2089,8 @@ struct ShipViewer {
         const bool ownAim = aim == Aim::Weapon && targeting >= 0 && targeting < int(sim.weapons().size()) &&
                             sim.weapons()[size_t(targeting)].bp->support();
         input.setTargeting(aim != Aim::None && aim != Aim::Recall && !ownAim);
-        input.setBeamAim(aim == Aim::Beam2);
+        input.setBeamAim(aim == Aim::Beam2, eview.sx(enemyView.gridToWorldX(beamX0)),
+                         eview.sy(enemyView.gridToWorldY(beamY0)));
         input.setRecallArmed(aim == Aim::Recall);
         input.setBoarderRoom(boarderRoom());
         // Boarder selection: only our own crew aboard (recalled / dead ones drop out).
@@ -2761,7 +2762,7 @@ struct ShipViewer {
                     return;
                 }
                 snprintf(out, n, "{X} Fire at room  {DPAD} Enemy rooms  {O} Cancel  {R}+same key twice: power off"); return;
-            case Aim::Beam2: snprintf(out, n, "{X} Fire beam along this line  {NUB} Aim direction  {O} Back"); return;
+            case Aim::Beam2: snprintf(out, n, "{X} Fire beam along this line  {NUB} Point the beam  {DPAD} At a room  {O} Back"); return;
             case Aim::Hack: snprintf(out, n, "{X} Launch hacking drone at system  {O} Cancel"); return;
             case Aim::Teleport:
                 snprintf(out, n, "{X} Teleport crew to room  %s{O} Cancel",

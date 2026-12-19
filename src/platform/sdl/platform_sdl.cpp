@@ -5,6 +5,7 @@
 //   FTLPSP_SCALE=N         window scale (default 2)
 //   FTLPSP_DATA=dir/       where FTLPSP.PAK lives (default ./out/)
 //   FTLPSP_PRESS=f:mask,.. synthesize button presses: hold `mask` (plat::Button bits) during frame f
+//   FTLPSP_NUB=f:x:y,..    synthesize the nub: from frame f on, hold it at (x, y) (-127..127) until the next entry
 //   FTLPSP_SAVEDIR=dir/    savedata folder (default <data>/SAVEDATA/)
 //   FTLPSP_PICKSLOT=slot   what the save / load list "dialog" picks (or `cancel`)
 //   SDL_VIDEODRIVER=dummy  headless (software renderer, straight-alpha fallback)
@@ -253,6 +254,19 @@ void pollInput(InputState& in) {
         if (*end != ':') break;
         unsigned long m = strtoul(end + 1, &end, 0);
         if (f == g_frames) b |= uint32_t(m);
+        p = (*end == ',') ? end + 1 : end;
+        if (*end != ',') break;
+    }
+    static const char* nub = getenv("FTLPSP_NUB");
+    for (const char* p = nub; p && *p;) {
+        char* end;
+        const long f = strtol(p, &end, 10);
+        if (*end != ':' || f > long(g_frames)) break;
+        const long x = strtol(end + 1, &end, 10);
+        if (*end != ':') break;
+        const long y = strtol(end + 1, &end, 10);
+        ax = int(x * 258);  // -127..127 -> SDL axis range
+        ay = int(y * 258);
         p = (*end == ',') ? end + 1 : end;
         if (*end != ',') break;
     }

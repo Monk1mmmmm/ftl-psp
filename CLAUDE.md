@@ -57,7 +57,8 @@ docs/              outline, mechanics notes, format notes (formats/ftl-dat.md, f
   600 frames. Details + measurements: `docs/performance.md`.
 - Desktop run: `build/desktop/ftlpsp_desktop` (reads `out/FTLPSP.PAK`; env `FTLPSP_DATA=dir/` overrides)
   keys: arrows, Z=X, X=O, A=□, S=△, Q=L, W=R, Enter=Start, Backspace=Select, IJKL=nub
-  automation env: `FTLPSP_FRAMES=N FTLPSP_SCREENSHOT=x.bmp FTLPSP_PRESS="frame:mask,..."` (mask = plat::Button bits)
+  automation env: `FTLPSP_FRAMES=N FTLPSP_SCREENSHOT=x.bmp FTLPSP_PRESS="frame:mask,..."` (mask = plat::Button bits),
+  `FTLPSP_NUB="frame:x:y,..."` (nub held at x, y in -127..127 from that frame on)
   headless: `SDL_VIDEODRIVER=dummy` (software renderer; backend falls back to straight alpha, screenshots match)
   combat test hooks: `FTLPSP_AUTOPLAY=1` (AI plays the player ship, logs ship state every 5 s),
   `FTLPSP_SHIP=PLAYER_SHIP_HARD FTLPSP_ENEMY=REBEL_FAT FTLPSP_SECTOR=1..8`,
