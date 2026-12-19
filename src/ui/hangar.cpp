@@ -493,8 +493,9 @@ int Hangar::lines(const gfx::Font& f, int x, int y, int w, const std::string& s,
 void Hangar::drawFrame(int x, int y, int w, int h, const char* title) const {
     skin.window(x, y, w, h);
     if (title && *title) {
-        const std::string t = fit(*skin.head, title, w - 8);
-        skin.head->draw(float(x + 4), skin.head->inkCenterY(t.c_str(), float(y) + 7.0f), t.c_str(), kHeadText);
+        const gfx::Font& f = skin.head->measure(title) > w - 8 && skin.small ? *skin.small : *skin.head;
+        const std::string t = fit(f, title, w - 8);
+        f.draw(float(x + 4), f.inkCenterY(t.c_str(), float(y) + 7.0f), t.c_str(), kHeadText);
     }
     skin.panel(x + 3, y + 13, w - 6, h - 16);
 }
@@ -506,6 +507,7 @@ void Hangar::choice(const Rect& r, const char* label, bool chosen, bool enabled,
     const int state = !enabled ? 2 : chosen ? 1 : 0;
     skin.button(r.x, r.y, r.w, r.h, "", state);
     if (!f) f = skin.head;
+    if (f->measure(label) > r.w - 6 && skin.small) f = skin.small;  // long translations: more of the word shows
     const std::string l = fit(*f, label, r.w - 6);
     const uint32_t c = state == 2 ? rgba(150, 155, 155) : state == 1 ? rgba(70, 50, 10) : kHeadText;
     f->draw(float(r.x + (r.w - f->measure(l.c_str())) / 2), f->inkCenterY(l.c_str(), float(r.y) + float(r.h) / 2), l.c_str(), c);

@@ -112,6 +112,14 @@ void RunUi::drawGameOver(const game::Run& run, gfx::QuadBatch& qb) const {
         }
         const std::string l = run.uiText(kIds[i], kDef[i]);
         const gfx::Font& f = hf.measure(l.c_str()) <= x1 - x0 - 4 ? hf : *small;
+        if (const int lw = f.measure(l.c_str()); lw > x1 - x0 - 4) {
+            // Longer than the art's slot (es "ESTADÍSTICA" in the small raised STATS slot): a dark plate
+            // as wide as the label, edged like the frame, so it doesn't run onto the pale frame.
+            const int cx = (x0 + x1) / 2, px0 = cx - lw / 2 - 4, pw = lw + 8;
+            qb.rect(px0, y0, pw, y1 - y0, col::rgba(150, 215, 222));
+            qb.rect(px0 + 1, y0 + 1, pw - 2, y1 - y0 - 2, on ? col::rgba(70, 58, 20) : col::rgba(24, 30, 32));
+            qb.flush();
+        }
         f.draw(float(x0 + (x1 - x0 - f.measure(l.c_str())) / 2), f.inkCenterY(l.c_str(), float(y0 + y1) / 2), l.c_str(),
                on ? col::rgba(255, 230, 90) : col::rgba(235, 240, 235));
     }

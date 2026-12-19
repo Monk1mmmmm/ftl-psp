@@ -3104,7 +3104,8 @@ struct ShipViewer {
         const int diff = runMode && run.active() ? run.difficulty : settings->difficulty;
         auto labelBar = [&](int x, int y, int w, const char* label) {
             sk.box(x + 4, y + 4, w - 8, 15);
-            sk.body->draw(float(x + (w - sk.body->measure(label)) / 2), sk.body->inkCenterY(label, float(y) + 11.5f), label, kText);
+            const gfx::Font& f = sk.body->measure(label) <= w - 18 ? *sk.body : *small;  // long translations
+            f.draw(float(x + (w - f.measure(label)) / 2), f.inkCenterY(label, float(y) + 11.5f), label, kText);
         };
         auto infoBox = [&](int x, const char* label, const char* value) {
             sk.window(x, ry, 104, 42);
@@ -3113,12 +3114,12 @@ struct ShipViewer {
                           kHeadText);
         };
         static const char* const kDiffUp[3] = {"EASY", "NORMAL", "HARD"};
-        infoBox(rx, "Difficulty", kDiffUp[diff < 0 ? 0 : diff > 2 ? 2 : diff]);
+        infoBox(rx, tr("menu_status_difficulty", "Difficulty"), kDiffUp[diff < 0 ? 0 : diff > 2 ? 2 : diff]);
         const bool ae = runMode && run.active() ? run.advanced : settings->advanced;
-        infoBox(rx + 110, "AE Content", ae ? "ENABLED" : "DISABLED");
+        infoBox(rx + 110, tr("menu_status_ae_content", "AE Content"), ae ? "ENABLED" : "DISABLED");
         const int ay = ry + 48, aw = 214, ah = 66;
         sk.window(rx, ay, aw, ah);
-        labelBar(rx, ay, aw, "Current Ship Achievements");
+        labelBar(rx, ay, aw, tr("menu_status_achievements", "Current Ship Achievements"));
         sk.panel(rx + 4, ay + 20, 150, 42);
         sk.panel(rx + 158, ay + 20, 52, 42);
         const std::vector<const data::AchievementDef*> ach = pauseShipAch();
@@ -3201,6 +3202,19 @@ struct ShipViewer {
         };
         brownPanel(x + 6, py, pw, ph);
         brownPanel(x + 12 + pw, py, pw, ph);
+        // A translated label too long for its space drops to the small font, then loses its end.
+        auto fitText = [&](float tx, float ty, const char* s, int maxW, uint32_t c) {
+            if (sk.body->measure(s) <= maxW) {
+                sk.body->draw(tx, ty, s, c);
+                return;
+            }
+            std::string f = tl(s);
+            if (small->measure(f.c_str()) > maxW) {
+                while (f.size() > 1 && small->measure((f + ".").c_str()) > maxW) gfx::utf8PopBack(f);
+                f += ".";
+            }
+            small->draw(tx, ty + 2, f.c_str(), c);
+        };
         auto row = [&](int i, int rx, int ry) {
             if (i >= n) return;
             const bool on = i == sel;
@@ -3210,7 +3224,7 @@ struct ShipViewer {
             }
             std::string l = items[i].label;
             if (items[i].kind == Item::Sub) l += "  >";
-            sk.body->draw(float(rx), float(ry), l.c_str(), on ? kSel : kText);
+            fitText(float(rx), float(ry), l.c_str(), pw - 16, on ? kSel : kText);
         };
         for (int i = 0; i < 3; ++i) row(i, x + 16, py + 8 + i * 18);
         for (int i = 3; i < 6; ++i) row(i, x + 22 + pw, py + 8 + (i - 3) * 18);
@@ -3221,7 +3235,7 @@ struct ShipViewer {
         for (int i = 6; i < 8 && i < n; ++i) {
             const int ry = ay + 8 + (i - 6) * 20;
             const bool on = i == sel;
-            sk.body->draw(float(ax + 10), float(ry), items[i].label, on ? kSel : kText);
+            fitText(float(ax + 10), float(ry), items[i].label, 96, on ? kSel : kText);
             const int v = items[i].id == kMusicVolume ? settings->musicVolume : settings->soundVolume;
             sk.slider(ax + 110, ry + 3, 120, v, 10, on);
         }
@@ -3345,7 +3359,7 @@ struct ShipViewer {
         const float textW = small ? float(small->measure("HULL")) : 18.0f;
         if (const gfx::Texture* lt = cache.get(crit ? "img/statusUI/top_hull_red_label.png" : "img/statusUI/top_hull_label.png")) {
             const float cap = 5.0f, split = 11.0f, tw = float(lt->w), th = float(lt->h);
-            const float mid = textW > split - cap + 6.0f ? textW - 6.0f : split - cap;
+            const float mid = textW > split - cap + 3.0f ? textW - 3.0f : split - cap;  // slope clear of the last letter
             plat::Sprite sp[3] = {
                 {float(hx), float(hy), cap, th, 0, 0, cap, th, 0xFFFFFFFF},
                 {float(hx) + cap, float(hy), mid, th, cap, 0, split, th, 0xFFFFFFFF},
@@ -3632,7 +3646,9 @@ struct ShipViewer {
             if (combat) drawFtlTooltip(x, top, ftl, ready);
         }
         if (small && (ready || hover)) {
-            const char* lb = ready ? "JUMP" : "FTL";
+            // The game's own short label (ССД, SAUT, ワープ, ...); "FTL" if a translation is wider than the box.
+            const char* lb = ready && text.has("button_jump") ? text.get("button_jump") : ready ? "JUMP" : "FTL";
+            if (small->measure(lb) > 37) lb = "FTL";
             const uint32_t col = hover ? rgba(255, 230, 90) : noFuel ? rgba(255, 110, 90)
                                : ready ? rgba(140, 255, 140) : rgba(200, 210, 220);
             const float lx = floorf(float(x) + 24.5f - float(small->measure(lb)) / 2), ly = small->inkCenterY(lb, float(y) + 13.5f);
@@ -4526,15 +4542,22 @@ struct ShipViewer {
         // Buttons stacked under the logo (logo is part of the background art). States: _on =
         // normal, _select2 = focused (yellow), _off = disabled (grey).
         // 8 rows at 20 px (the art is 23 px tall with its glow; the original's 7 rows used 23).
-        const int x = 332;
+        // Long translated buttons (NOUVELLE PARTIE, RICONOSCIMENTI) start further left to stay on screen.
+        int x = 332;
+        for (int b = 0; b < kTCount; ++b) {
+            char path[64];
+            snprintf(path, sizeof path, "img/main_menus/%s_on.png", titleArt(b));
+            if (const gfx::Texture* t = cache.get(path)) x = std::min(x, plat::kScreenW - 2 - int(t->w));
+        }
         int y = 92;
         for (int b = 0; b < kTCount; ++b, y += 20) {
             char path[64];
             const char* st = !titleEnabled(b) ? "off" : (b == titleSel && !menuOpen) ? "select2" : "on";
             snprintf(path, sizeof path, "img/main_menus/%s_%s.png", titleArt(b), st);
-            // LOAD is our own button (art spelled from the English buttons' letters): in another language,
-            // or with a PAK from before that art, it is plain text in the button colours.
-            const bool loadText = b == kTLoad && strcmp(text.language(), "en") != 0;
+            // LOAD is our own button (art spelled from the game's button letters, img/loc-<lang>/ for
+            // translations, tools/menu_art.py): with a PAK from before that art, plain text in the button colours.
+            char ln[96];
+            const bool loadText = b == kTLoad && strcmp(text.language(), "en") != 0 && !cache.locName(path, ln, sizeof ln);
             if (const gfx::Texture* t = loadText ? nullptr : cache.get(path)) {
                 plat::Sprite sp{float(x), float(y), float(t->w), float(t->h), 0, 0, float(t->w), float(t->h), 0xFFFFFFFF};
                 plat::drawSprites(t->handle, &sp, 1, false);
@@ -4933,6 +4956,8 @@ int main(int, char**) {
     data::NameDb::setGlobal(&names);
     data::TextDb::setGlobal(&text);
     gfx::Font::setTranslator(tl);
+    if (const char* e = getenv("FTLPSP_TEXTCHECK"); e && atoi(e))
+        gfx::Font::setChecks(true, strcmp(text.language(), "en") != 0);
     static data::AchievementDb achievements;
     achievements.load(pak, text);
     core::mem::checkpoint("names + achievements");

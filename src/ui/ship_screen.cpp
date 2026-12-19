@@ -106,6 +106,29 @@ std::string fit(const gfx::Font& f, std::string s, int maxW) {
     return s + ".";
 }
 
+// "<prefix><n><suffix>" (a game text with its \1 filled in) shortened to maxW without losing the number:
+// the suffix is cut first (dropped once only its last letter would be left), then the prefix's words
+// before its separator ("PASKÓW ENERGII: 8" -> "PASKÓW EN.: 8"), each cut ending in a period.
+std::string fitAround(const gfx::Font& f, const std::string& prefix, const std::string& num, const std::string& suffix,
+                      int maxW) {
+    auto w = [&](const std::string& s) { return f.measure(s.c_str()); };
+    if (w(prefix + num + suffix) <= maxW) return prefix + num + suffix;
+    std::string suf = suffix;
+    while (!suf.empty() && w(prefix + num + suf) > maxW) {
+        gfx::utf8PopBack(suf);
+        while (!suf.empty() && (suf.back() == ' ' || suf.back() == '.')) suf.pop_back();
+        if (suf.size() <= 2) suf.clear();  // nothing but a space and one letter left
+        else if (w(prefix + num + suf + ".") <= maxW) return prefix + num + suf + ".";
+    }
+    if (w(prefix + num) <= maxW || prefix.empty()) return prefix + num;
+    size_t cut = prefix.size();  // keep the separator (": ") in front of the number
+    while (cut > 0 && (prefix[cut - 1] == ' ' || prefix[cut - 1] == ':')) --cut;
+    const std::string sep = prefix.substr(cut);
+    std::string head = prefix.substr(0, cut);
+    while (!head.empty() && w(head + "." + sep + num) > maxW) gfx::utf8PopBack(head);
+    return head.empty() ? num : head + "." + sep + num;
+}
+
 }  // namespace
 
 void RunUi::resetShipScreen() {
@@ -422,21 +445,43 @@ std::string levelText(const data::TextDb*, data::SystemId id, int L) {
 
 void RunUi::drawShipHints(const char* hint, const std::string& toast) const {
     const int maxW = kRW - 4;
+    const int lineW = plat::kScreenW - 1 - (kRX + 2);  // hint lines may use the margin right of the panel
     if (!toast.empty()) {
         wrap(*small, float(kRX + 2), float(kHintY + 1), maxW, toast, rgba(255, 220, 120), 2);
         return;
     }
-    // Two lines, split at a double space when one line is too long.
+    // Two lines, split at the double space that gives the narrower of the two widest lines when one
+    // line is too long. Translations that still don't fit leave out the tab hint (the tab bar shows
+    // L / R already), then lose their double spaces.
+    auto w = [&](const std::string& s) { return icons->measureRich(*small, s.c_str()); };
     std::string a = tl(hint), b;  // translated before the split (the halves are no keys)
-    if (icons->measureRich(*small, a.c_str()) > maxW) {
-        const size_t mid = a.size() / 2;
+    auto split = [&](std::string s) {  // a copy: it assigns a
+        a = s;
+        b.clear();
+        if (w(s) <= lineW) return w(s);
         size_t best = std::string::npos;
-        for (size_t k = a.find("  "); k != std::string::npos; k = a.find("  ", k + 1))
-            if (best == std::string::npos || (k > mid ? k - mid : mid - k) < (best > mid ? best - mid : mid - best)) best = k;
-        if (best != std::string::npos) {
-            b = a.substr(best + 2);
-            a = a.substr(0, best);
+        int bestW = w(s);
+        for (size_t k = s.find("  "); k != std::string::npos; k = s.find("  ", k + 1)) {
+            const int lw = std::max(w(s.substr(0, k)), w(s.substr(k + 2)));
+            if (lw < bestW) best = k, bestW = lw;
         }
+        if (best != std::string::npos) {
+            a = s.substr(0, best);
+            b = s.substr(best + 2);
+        }
+        return bestW;
+    };
+    if (split(a) > lineW) {
+        std::string s = tl(hint);
+        const size_t k = s.find("{L}{R} ");
+        const size_t e = k == std::string::npos ? k : s.find("  ", k);
+        if (e != std::string::npos) split(s.erase(k, e + 2 - k));
+        auto squeeze = [&](std::string& l) {
+            if (w(l) <= lineW) return;
+            for (size_t q; (q = l.find("  ")) != std::string::npos;) l.erase(q, 1);
+        };
+        squeeze(a);
+        squeeze(b);
     }
     icons->drawRich(*small, float(kRX + 2), float(kHintY), a.c_str(), rgba(200, 205, 215));
     // Line pitch: icon row height + a gap, so the icons of the two lines don't touch.
@@ -638,7 +683,13 @@ void RunUi::drawShipUpgrades(const game::Run& run, const game::Ship& ship, const
                 }
             }
             qb.flush();
-            const std::string bars = replaceArg(T("upgrade_reactor_power", "\\1 POWER BARS"), "\\1", fmtInt(base + pendReactor_));
+            // Game text with \\1 (de "\\1 ENERGIEBALKEN", pl "PASKÓW ENERGII: \\1"): cut to end before the
+            // scrap gear (art x 104).
+            const std::string fmt = T("upgrade_reactor_power", "\\1 POWER BARS");
+            const size_t at = fmt.find("\\1");
+            const std::string bars = at == std::string::npos
+                                         ? fit(*small, fmt, 96)
+                                         : fitAround(*small, fmt.substr(0, at), fmtInt(base + pendReactor_), fmt.substr(at + 2), 96);
             const uint32_t tc2 = on ? rgba(60, 40, 0) : kText;
             small->draw(float(c.x + 6), small->inkCenterY(bars.c_str(), float(c.y + 49)), bars.c_str(), tc2);
             char p[16];
@@ -746,8 +797,21 @@ void RunUi::drawShipCrew(const game::Run& run, const game::Ship& ship, const Shi
     const Skin& sk = skin;
     const data::TextDb* tx = info.text;
     auto T = [&](const char* k, const char* fb) -> std::string { return tx && tx->has(k) ? tx->get(k) : fb; };
-    icons->drawRich(*small, float(kCrewX + 6), float(kCrewY + 4), "Note: press {X} on a crew member to rename.",
-                    rgba(190, 200, 215));
+    {  // one line over the cards: translations too long for it lose their "Note:" word
+        std::string note = tl("Note: press {X} on a crew member to rename.");
+        const int room = 3 * 95 - 4;
+        if (icons->measureRich(*small, note.c_str()) > room) {
+            size_t k = note.find(": ");
+            size_t skip = 2;
+            if (k == std::string::npos) k = note.find("\xEF\xBC\x9A"), skip = 3;  // full-width colon
+            if (k != std::string::npos && k < 20) note = note.substr(k + skip);
+            if (icons->measureRich(*small, note.c_str()) > room) {
+                while (note.size() > 1 && icons->measureRich(*small, (note + ".").c_str()) > room) gfx::utf8PopBack(note);
+                note += ".";
+            }
+        }
+        icons->drawRich(*small, float(kCrewX + 6), float(kCrewY + 4), note.c_str(), rgba(190, 200, 215));
+    }
     const int sel = shipSel_[1] < n ? shipSel_[1] : 0;
     for (int i = 0; i < n; ++i) {
         const ShipCell& c = cells[i];
@@ -785,7 +849,11 @@ void RunUi::drawShipCrew(const game::Run& run, const game::Ship& ship, const Shi
     drawShipCard(card, kRX, kCardY, kRW, cardH);
     const int sy = kCardY + cardH + 2;
     hexPanel(qb, kRX, sy, kRW, skillsH);
-    body->draw(float(kRX + 6), float(sy + 4), T("crew_skills", "Crew Skills").c_str(), rgba(255, 210, 60));
+    {
+        const std::string h = T("crew_skills", "Crew Skills");  // es "Habilidades de tripulación": small font
+        const gfx::Font& hf = body->measure(h.c_str()) <= kRW - 12 ? *body : *small;
+        hf.draw(float(kRX + 6), hf.inkCenterY(h.c_str(), float(sy + 9)), h.c_str(), rgba(255, 210, 60));
+    }
     static const int kEv[3] = {5, 7, 10}, kSh[3] = {10, 20, 30}, kWp[3] = {10, 15, 20};
     for (int k = 0; k < game::SK_COUNT; ++k) {
         const int lv = cr.skillLevel(k), ry = sy + 17 + k * 16;

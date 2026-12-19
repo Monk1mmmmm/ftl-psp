@@ -34,9 +34,27 @@ how the original picks fonts per language is UNVERIFIED (we choose by size, see 
   need no code. Format strings and pieces joined before drawing go through `tl("...")` explicitly.
   `tests/test_ui_text.py` checks that every `tl("...")` literal has all 9 translations with the same printf
   specifiers and `{ICON}` tokens, and that Latin / Cyrillic translations use no character the game fonts lack.
-- The LOAD title button (no art in the game's `loc-<lang>` folders) is drawn as text in other languages, and so
-  are the map's "BEACON MAP" / "SECTOR" labels (English baked into `img/map/map_overlay.png`; the game's
-  `map_title` / `map_sector` text instead).
+- The LOAD title button has no art in the game's `loc-<lang>` folders. The converter builds it
+  (`tools/menu_art.py`, `img/loc-<lang>/main_menus/load_*.png`) from the letters of that language's own title
+  buttons (de LADEN, ru ЗАГРУЗИТЬ: the pixel letters are cut out of CONTINUE / NEW GAME / OPTIONS ...; the word is
+  our LOAD translation, upper case), falling back to the English and other Latin buttons' letters. Japanese /
+  Chinese buttons are drawn from the game's own CJK fonts in the measured style of that language's CONTINUE
+  button (ring, inner fill, glow). Only when the PAK has no such art (e.g. a modded menu) is LOAD drawn as text.
+  The title buttons move left as far as the widest one needs (fr NOUVELLE PARTIE, it RICONOSCIMENTI).
+- The map's "BEACON MAP" / "SECTOR" labels are English baked into `img/map/map_overlay.png`; other languages
+  draw the game's `map_title` / `map_sector` text instead.
+- The FTL button shows the game's `button_jump` (SALTO, SKOK, ССД, ワープ, 跃迁), "FTL" when that is wider
+  than the button.
+- Fixed-size boxes take long translations in this order: the small font, then a cut ending in "." (number
+  kept: pl "PASKÓW EN.: 8"), and where the game has a shorter text for the same place it is used
+  (`menu_status_difficulty`: pl "Poz. trud."). Hint lines split over two lines and leave out the
+  `{L}{R} Tab` part (the tab bar shows it) when still too long. Stats crew records drop the words all five
+  labels share ("Most", "Meiste", "Plus de"). Glyphs a font lacks fall back to a plain one (en dash -> "-",
+  curly quotes -> straight) before "?".
+- `FTLPSP_TEXTCHECK=1` (test hook) logs `textcheck:` lines once per string: text drawn past the screen edge,
+  characters no font has, and (other languages) Latin text that went through untranslated. Checked over 19
+  screens in all 10 languages (2026-12-19): none off screen or missing after the fixes (the remaining
+  "untranslated" lines are names: Kestrel, Artemis).
 - Still English: save slot descriptions (written in the language of the moment they were saved, so stored in
   English), debug overlays, weapon short names in the HUD (built from the game's names), the system keyboard's
   title.

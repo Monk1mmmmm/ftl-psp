@@ -29,6 +29,7 @@ public:
     void trim(uint32_t maxBytes);
     uint32_t pinnedBytes() const;
     uint32_t bytes() const { return bytes_; }
+    bool locName(const char* name, char* out, size_t n) const;  // translated name, if the PAK has it
 
 private:
     const core::Pak& pak_;
@@ -38,7 +39,6 @@ private:
         uint16_t pins = 0;
         bool loc = false;  // loaded from img/loc-<lang>/
     };
-    bool locName(const char* name, char* out, size_t n) const;  // translated name, if the PAK has it
     void dropLocalized();
     std::unordered_map<std::string, Entry> map_;
     uint32_t bytes_ = 0;

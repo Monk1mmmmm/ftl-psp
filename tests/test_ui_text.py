@@ -63,5 +63,24 @@ for lang in ui_text.LANGS:
     check(back == ui_text.table(lang), f"{lang}: file does not round-trip")
 check(ui_text.table("en") == {}, "English has no table")
 
+# The LOAD title button built for each language (tools/menu_art.py): its word is our LOAD translation, and
+# the Latin / Cyrillic letters it is cut from are the language's own button words (7 buttons each).
+import menu_art  # noqa: E402  (after the checks above: it needs Pillow / numpy)
+
+names = set(menu_art.synthetic_names())
+for lang in ui_text.LANGS:
+    if lang == "en":
+        continue
+    w = menu_art.word_for(lang)
+    check(w and w == w.upper(), f"{lang}: LOAD word {w!r}")
+    check(f"img/loc-{lang}/main_menus/load_on.png" in names, f"{lang}: no LOAD art name")
+    if lang not in menu_art.CJK:
+        words = menu_art.BUTTONS.get(lang, {})
+        check(len(words) == 7, f"{lang}: {len(words)} title button words")
+        pool = set("".join(words.values()))
+        for l in ("en",) + menu_art.LATIN:
+            pool |= set("".join(menu_art.BUTTONS[l].values()))
+        check(set(w) <= pool, f"{lang}: LOAD word {w!r} has letters no title button has")
+
 print(f"ui_text: {len(keys)} entries x {len(ui_text.LANGS)} languages, {fails} failures")
 sys.exit(1 if fails else 0)

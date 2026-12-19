@@ -1351,7 +1351,7 @@ void RunUi::drawSectorMap(const game::Run& run, gfx::QuadBatch& qb, bool choosin
     // node; the middle of three takes the freer side. Horizontally centred on the node, or
     // starting / ending at it; clamped to the panel. Least overlap with nodes and labels wins.
     const int nc = int(choice.size());
-    const float minX = float(kSmX + 4), maxX = float(kSmX + kSmW - 4);
+    const float minX = float(kSmX + 7), maxX = float(kSmX + kSmW - 7);  // inside the frame's edge
     const float minY = 36.0f, maxY = float(kSmY + kSmH - 24);  // below the column numbers, above the legend
     for (int k = 0; k < nc; ++k) {
         const int c = choice[size_t(k)];
