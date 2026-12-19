@@ -5,7 +5,8 @@ namespace ui {
 
 struct Settings {
     int cursorSpeed = 1;    // 0 slow, 1 normal, 2 fast
-    bool showHints = true;  // context hint bar with button icons
+    bool showHints = true;
+    bool nubBeamAim = true;  // beam direction pick: the nub points the beam (off: it moves the cursor)  // context hint bar with button icons
     bool debugOverlay = false;     // dev: ship name / memory / FPS lines over the HUD
     int musicVolume = 6, soundVolume = 8;  // 0..10
     int difficulty = 1;  // new runs: 0 Easy, 1 Normal, 2 Hard (hangar choice, remembered)

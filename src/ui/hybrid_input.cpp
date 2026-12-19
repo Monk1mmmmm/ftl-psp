@@ -131,7 +131,8 @@ int HybridInput::snap(const TargetSet& t, int dx, int dy) const {
 }
 
 bool HybridInput::beamStickAim(float ax, float ay) {
-    if (!beamAim_ || !targeting_ || ownFocus_) return false;
+    if (!beamStickOn_) beamStick_ = false;
+    if (!beamAim_ || !targeting_ || ownFocus_ || !beamStickOn_) return false;
     const float r = sqrtf(ax * ax + ay * ay);
     if (r < kBeamNeutral) beamNeutral_ = true;
     if (beamNeutral_ && r >= kBeamPush) {

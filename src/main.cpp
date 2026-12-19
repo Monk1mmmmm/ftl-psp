@@ -1667,7 +1667,8 @@ struct ShipViewer {
                             if (!cursorOnEnemy(beamX0, beamY0) || enemy.roomAtPoint(beamX0, beamY0) != c.a)
                                 enemy.roomCenterPx(c.a, beamX0, beamY0);  // cursor not exactly in the room: its centre
                             aim = Aim::Beam2;
-                            say("Beam: point the nub (or D-pad to a room), X to confirm");
+                            say(settings && !settings->nubBeamAim ? "Beam: aim the direction, X to confirm"
+                                                                                  : "Beam: point the nub (or D-pad to a room), X to confirm");
                             return;
                         }
                         sim.setWeaponTarget(targeting, c.a);
@@ -1927,6 +1928,7 @@ struct ShipViewer {
             return;
         }
         input.setCursorSpeed(settings ? settings->cursorPxPerFrame() : 2.5f);
+        input.setBeamStickEnabled(!settings || settings->nubBeamAim);
         if (runMode && events) {
             if (!runStarted || runUi.wantNewRun) startRun();
             {  // checkpoints: back on the map, ship-screen changes, jumps (Run::snapshot)
@@ -2186,7 +2188,7 @@ struct ShipViewer {
     };
     enum : int {
         kResume, kOpenSettings, kOpenHelp, kOpenDev, kOpenSettingsControls,
-        kCursorSpeed, kHintBar, kControlsHelp, kDevTextures, kDevFonts,
+        kCursorSpeed, kNubBeamAim, kHintBar, kControlsHelp, kDevTextures, kDevFonts,
         kDevFire, kDevBreach, kDevDamage, kDevReset, kDevNextEnemy, kDevPrevEnemy,
         kDevSector, kDevAutoplay, kDevRestart, kDevLastStand, kNewRun, kSandbox, kOpenHangar, kDevOverlay, kSaveStations, kDevKillEnemy,
         kOpenAchievements, kDevUnlockAll, kDevResetProfile, kMusicVolume, kSoundVolume, kMainMenu, kDifficulty, kSaveGame, kOpenStore, kCloseOptions,
@@ -2459,6 +2461,13 @@ struct ShipViewer {
             it.note[0] = 0;
             snprintf(it.label, sizeof it.label, fmt, v);
         };
+        auto addNubBeam = [&]() {
+            add(Item::Toggle, kNubBeamAim, "Nub aims beams: %s", settings->nubBeamAim ? "On" : "Off");
+            if (n > 0 && out[n - 1].id == kNubBeamAim)
+                snprintf(out[n - 1].note, sizeof out[n - 1].note, "%s",
+                         settings->nubBeamAim ? "Beams point where you push the nub (D-pad: at a room)"
+                                              : "The nub moves the cursor to set the beam direction");
+        };
         switch (p) {
             case Page::Main:
                 // Pause menu (the original's: CONTINUE, MAIN MENU, HANGAR, RESTART, OPTIONS, CONTROLS,
@@ -2477,6 +2486,7 @@ struct ShipViewer {
                 // Options window (drawOptions): CONTROLS panel, INTERFACE panel, AUDIO sliders, CLOSE.
                 add(Item::Choice, kCursorSpeed, "Cursor speed: %s", kSpeed[settings->cursorSpeed]);
                 add(Item::Sub, kControlsHelp, "Button layout");
+                addNubBeam();
                 add(Item::Toggle, kHintBar, "Hint bar: %s", settings->showHints ? "On" : "Off");
                 add(Item::Toggle, kDevOverlay, "Debug info: %s", settings->debugOverlay ? "On" : "Off");
                 add(Item::Choice, kSoundVolume, "Sound Volume");
@@ -2486,6 +2496,7 @@ struct ShipViewer {
             case Page::SettingsControls:
                 add(Item::Choice, kCursorSpeed, "Cursor speed: %s", kSpeed[settings->cursorSpeed]);
                 add(Item::Toggle, kHintBar, "Hint bar: %s", settings->showHints ? "On" : "Off");
+                addNubBeam();
                 add(Item::Sub, kControlsHelp, "Button layout");
                 break;
             case Page::Dev:
@@ -2630,6 +2641,10 @@ struct ShipViewer {
                 settings->showHints = !settings->showHints;
                 settings->save();
                 break;
+            case kNubBeamAim:
+                settings->nubBeamAim = !settings->nubBeamAim;
+                settings->save();
+                break;
             case kMusicVolume:
             case kSoundVolume: {
                 int& v = it.id == kMusicVolume ? settings->musicVolume : settings->soundVolume;
@@ -2762,7 +2777,11 @@ struct ShipViewer {
                     return;
                 }
                 snprintf(out, n, "{X} Fire at room  {DPAD} Enemy rooms  {O} Cancel  {R}+same key twice: power off"); return;
-            case Aim::Beam2: snprintf(out, n, "{X} Fire beam along this line  {NUB} Point the beam  {DPAD} At a room  {O} Back"); return;
+            case Aim::Beam2:
+                snprintf(out, n, "%s", settings && !settings->nubBeamAim
+                                           ? "{X} Fire beam along this line  {NUB} Aim direction  {O} Back"
+                                           : "{X} Fire beam along this line  {NUB} Point the beam  {DPAD} At a room  {O} Back");
+                return;
             case Aim::Hack: snprintf(out, n, "{X} Launch hacking drone at system  {O} Cancel"); return;
             case Aim::Teleport:
                 snprintf(out, n, "{X} Teleport crew to room  %s{O} Cancel",
@@ -3058,7 +3077,7 @@ struct ShipViewer {
         }
         batch.flush();
         sk.heading(x + 28, y + 6, "OPTIONS");
-        // Panels: left CONTROLS (items 0..1), right INTERFACE (2..3), bottom AUDIO (4..5). No CLOSE button: O.
+        // Panels: left CONTROLS (items 0..2), right INTERFACE (3..4), bottom AUDIO (5..6). No CLOSE button: O.
         const int pw = (w - 18) / 2, ph = 92, py = y + 44;
         sk.heading(x + 8, y + 28, "CONTROLS");
         sk.heading(x + 12 + pw, y + 28, "INTERFACE");
@@ -3080,14 +3099,14 @@ struct ShipViewer {
             if (items[i].kind == Item::Sub) l += "  >";
             sk.body->draw(float(rx), float(ry), l.c_str(), on ? kSel : kText);
         };
-        for (int i = 0; i < 2; ++i) row(i, x + 16, py + 8 + i * 18);
-        for (int i = 2; i < 4; ++i) row(i, x + 22 + pw, py + 8 + (i - 2) * 18);
+        for (int i = 0; i < 3; ++i) row(i, x + 16, py + 8 + i * 18);
+        for (int i = 3; i < 5; ++i) row(i, x + 22 + pw, py + 8 + (i - 3) * 18);
         // Audio.
         const int ax = x + 110, ay = py + ph + 22, aw = 250, ah = 50;
         sk.heading(ax, ay - 16, "AUDIO");
         brownPanel(ax, ay, aw, ah);
-        for (int i = 4; i < 6 && i < n; ++i) {
-            const int ry = ay + 8 + (i - 4) * 20;
+        for (int i = 5; i < 7 && i < n; ++i) {
+            const int ry = ay + 8 + (i - 5) * 20;
             const bool on = i == sel;
             sk.body->draw(float(ax + 10), float(ry), items[i].label, on ? kSel : kText);
             const int v = items[i].id == kMusicVolume ? settings->musicVolume : settings->soundVolume;
