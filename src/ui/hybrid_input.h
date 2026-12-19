@@ -99,7 +99,7 @@ private:
     bool beamAim_ = false;
     bool recallArmed_ = false;
     bool ownFocus_ = false;
-    float speed_ = 2.5f;
+    float speed_ = 1.5f;
     bool triArmed_ = false;  // L+R+Triangle pressed: tap = return to stations, hold = save stations
     int triHold_ = 0;
     static constexpr int kSaveHoldFrames = 45;

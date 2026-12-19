@@ -119,7 +119,8 @@ button hints (or the last message) bottom-right. The game is paused.
 - Menu → CONTROLS lists every mapping with icons.
 - Menu → OPTIONS: CONTROLS panel (cursor speed, select power bars, button layout), INTERFACE (hint bar, debug
   info), AUDIO sliders (←→ change), CLOSE. ↑↓ choose, ←→ change, ✕ select / step, ○ back.
-- Menu → Cursor speed: slow / normal / fast (1.5 / 2.5 / 4 px per frame at full tilt). Saved to `settings.ini`.
+- Menu → Cursor speed: slow / normal / fast (0.9 / 1.5 / 2.4 px per frame at full tilt; normal is the
+  default and was 2.5 before 0.2, the old slow; slow and fast keep the old 0.6x / 1.6x ratios to it). Saved to `settings.ini`.
 - Button icons are original pixel art generated in code (`src/gfx/button_icons.cpp`).
 
 ## FTL button / jump

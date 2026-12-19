@@ -1926,7 +1926,7 @@ struct ShipViewer {
             if (toastT > 0) toastT -= 1.0f / 60.0f;
             return;
         }
-        input.setCursorSpeed(settings ? settings->cursorPxPerFrame() : 2.5f);
+        input.setCursorSpeed(settings ? settings->cursorPxPerFrame() : 1.5f);
         if (runMode && events) {
             if (!runStarted || runUi.wantNewRun) startRun();
             {  // checkpoints: back on the map, ship-screen changes, jumps (Run::snapshot)
