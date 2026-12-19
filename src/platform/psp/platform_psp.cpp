@@ -749,6 +749,22 @@ uint32_t freeMemBytes() {
 
 const char* dataDir() { return ""; }  // cwd = EBOOT directory
 
+const char* systemLanguage() {
+    int lang = PSP_SYSTEMPARAM_LANGUAGE_ENGLISH;
+    if (sceUtilityGetSystemParamInt(PSP_SYSTEMPARAM_ID_INT_LANGUAGE, &lang) < 0) return "en";
+    switch (lang) {  // the PSP has no Polish; Dutch, Korean and Traditional Chinese have no game translation
+        case PSP_SYSTEMPARAM_LANGUAGE_JAPANESE: return "ja";
+        case PSP_SYSTEMPARAM_LANGUAGE_FRENCH: return "fr";
+        case PSP_SYSTEMPARAM_LANGUAGE_SPANISH: return "es";
+        case PSP_SYSTEMPARAM_LANGUAGE_GERMAN: return "de";
+        case PSP_SYSTEMPARAM_LANGUAGE_ITALIAN: return "it";
+        case PSP_SYSTEMPARAM_LANGUAGE_PORTUGUESE: return "pt";
+        case PSP_SYSTEMPARAM_LANGUAGE_RUSSIAN: return "ru";
+        case PSP_SYSTEMPARAM_LANGUAGE_CHINESE_SIMPLIFIED: return "zh-Hans";
+        default: return "en";
+    }
+}
+
 }  // namespace plat
 
 // ---- On-screen keyboard (system utility) ----

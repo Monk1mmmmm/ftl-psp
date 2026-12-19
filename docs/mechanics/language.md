@@ -16,8 +16,12 @@ how the original picks fonts per language is UNVERIFIED (we choose by size, see 
 - Each translation has `language_name` (its own name) and `change_language` ("Change Language").
 
 ## What we do
-- Options > Language (`settings.ini` `language=`, env `FTLPSP_LANG` for tests): LEFT / RIGHT shows a language,
-  X switches. The switch reloads the text table (English, then the translation over it), crew name lists,
+- Until a language is picked in Options, each start follows the system language (PSP: System Settings >
+  Language via `sceUtilityGetSystemParamInt`; desktop: `LANGUAGE` / `LC_ALL` / `LC_MESSAGES` / `LANG`). The PSP
+  has no Polish; Dutch, Korean and Traditional Chinese have no game translation and give English.
+  Settings files from before this (0.2.1 and older) always wrote `language=` and are treated as "not chosen".
+- Options > Language (`settings.ini` `language=` + `language_chosen=1`, env `FTLPSP_LANG` for tests): LEFT /
+  RIGHT shows a language, X switches and from then on the choice wins over the system language. The switch reloads the text table (English, then the translation over it), crew name lists,
   achievement names, evicts translated art from the texture caches (`gfx::TextureCache::setLanguage`, which
   then prefers `img/loc-<lang>/x` over `img/x`) and sets the CJK fallback fonts.
 - Text already shown in a running event stays in the old language; the next one uses the new one.

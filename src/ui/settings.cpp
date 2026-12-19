@@ -29,7 +29,8 @@ bool Settings::load() {
             snprintf(language, sizeof language, "%s", *val ? val : "en");
             continue;
         }
-        if (!strcmp(line, "cursor_speed")) cursorSpeed = v < 0 ? 0 : v > 2 ? 2 : v;
+        if (!strcmp(line, "language_chosen")) languageChosen = v != 0;
+        else if (!strcmp(line, "cursor_speed")) cursorSpeed = v < 0 ? 0 : v > 2 ? 2 : v;
         else if (!strcmp(line, "show_hints")) showHints = v != 0;
         else if (!strcmp(line, "nub_beam_aim")) nubBeamAim = v != 0;
         else if (!strcmp(line, "debug_overlay")) debugOverlay = v != 0;
@@ -51,9 +52,9 @@ bool Settings::save() const {
         return false;
     }
     fprintf(f, "cursor_speed=%d\nshow_hints=%d\ndebug_overlay=%d\nmusic_volume=%d\nsound_volume=%d\n"
-               "difficulty=%d\nadvanced=%d\nlanguage=%s\nnub_beam_aim=%d\n",
+               "difficulty=%d\nadvanced=%d\nlanguage=%s\nlanguage_chosen=%d\nnub_beam_aim=%d\n",
             cursorSpeed, showHints ? 1 : 0, debugOverlay ? 1 : 0, musicVolume, soundVolume,
-            difficulty, advanced ? 1 : 0, language, nubBeamAim ? 1 : 0);
+            difficulty, advanced ? 1 : 0, language, languageChosen ? 1 : 0, nubBeamAim ? 1 : 0);
     fclose(f);
     return true;
 }

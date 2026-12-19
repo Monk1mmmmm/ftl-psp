@@ -133,4 +133,9 @@ uint32_t heapUsedBytes();
 // Directory holding EBOOT/PAK/saves, with trailing slash.
 const char* dataDir();
 
+// The system's language as a game language code (en, de, es, fr, it, pl, pt, ru, ja, zh-Hans); "en" for
+// languages the game has no translation for. PSP: System Settings > Language; desktop: LANGUAGE / LC_ALL /
+// LC_MESSAGES / LANG.
+const char* systemLanguage();
+
 }  // namespace plat

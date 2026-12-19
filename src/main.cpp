@@ -2760,6 +2760,7 @@ struct ShipViewer {
                     langPick = (shown + dir + kLanguageCount) % kLanguageCount;
                 } else if (shown != cur) {
                     snprintf(settings->language, sizeof settings->language, "%s", kLanguages[shown].code);
+                    settings->languageChosen = true;
                     settings->save();
                     applyLanguage(settings->language);
                     langPick = -1;
@@ -4939,6 +4940,9 @@ int main(int, char**) {
     static data::EventDb events;
     static ui::Settings settings;
     settings.load();
+    // Until a language is picked in Options (older settings.ini files never mark one), follow the system's.
+    if (!settings.languageChosen) snprintf(settings.language, sizeof settings.language, "%s", plat::systemLanguage());
+    plat::log("language: system %s, %s", plat::systemLanguage(), settings.languageChosen ? "chosen in Options" : "following it");
     if (const char* e = getenv("FTLPSP_LANG")) snprintf(settings.language, sizeof settings.language, "%s", e);  // tests
     snprintf(settings.language, sizeof settings.language, "%s", kLanguages[languageIndex(settings.language)].code);
     gfx::TextureCache::setLanguage(settings.language);
