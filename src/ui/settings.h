@@ -12,6 +12,7 @@ struct Settings {
     int difficulty = 1;  // new runs: 0 Easy, 1 Normal, 2 Hard (hangar choice, remembered)
     bool advanced = true;  // new runs: Advanced Edition content (hangar choice, remembered)
     char language[12] = "en";  // game text language: en, de, es, fr, it, pl, pt, ru, ja, zh-Hans
+    bool languageChosen = false;  // picked in Options; else the system language is used at each start
 
     // Normal = the old Slow (1.5); Slow / Fast keep the old ratios to Normal (0.6x / 1.6x).
     float cursorPxPerFrame() const { return cursorSpeed == 0 ? 0.9f : cursorSpeed == 2 ? 2.4f : 1.5f; }

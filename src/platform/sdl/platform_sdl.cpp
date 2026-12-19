@@ -597,6 +597,21 @@ uint32_t heapUsedBytes() {
 #endif
 }
 
+const char* systemLanguage() {
+    // POSIX locale variables ("ru_RU.UTF-8", "pt_BR", "zh_CN"); LANGUAGE may list several ("de:en").
+    for (const char* var : {"LANGUAGE", "LC_ALL", "LC_MESSAGES", "LANG"}) {
+        const char* v = getenv(var);
+        if (!v || !*v || !strcmp(v, "C") || !strcmp(v, "POSIX")) continue;
+        static const char* const kCodes[] = {"de", "es", "fr", "it", "pl", "pt", "ru", "ja", "en"};
+        for (const char* c : kCodes)
+            if (!strncmp(v, c, 2)) return c;
+        if (!strncmp(v, "zh", 2))  // Simplified only: zh_CN, zh_SG, zh_Hans
+            return strstr(v, "TW") || strstr(v, "HK") || strstr(v, "Hant") ? "en" : "zh-Hans";
+        return "en";
+    }
+    return "en";
+}
+
 const char* dataDir() {
     // FTLPSP_DATA=<dir/> overrides (default: ./out/ where the converter writes).
     const char* d = getenv("FTLPSP_DATA");
