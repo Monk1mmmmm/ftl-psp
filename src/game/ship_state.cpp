@@ -772,12 +772,19 @@ bool Ship::powerDown(data::SystemId id) {
     return false;
 }
 
+// Reactor bars it takes to add `need` bars to a system: its Zoltan bars pay first, so a 3-power
+// weapon in a weapons room with one Zoltan and nothing powered takes 2 (FTL wiki "Zoltan").
+static int reactorCost(const SystemState& s, int need) {
+    auto fromReactor = [&](int p) { return p > s.zoltan ? p - s.zoltan : 0; };
+    return fromReactor(s.power + need) - fromReactor(s.power);
+}
+
 bool Ship::setSlotPowered(data::SystemId sysId, int need, bool& flag, bool on) {
     if (flag == on) return true;
     SystemState* sys = systemMut(sysId);
     if (!sys) return false;
     if (on) {
-        if (sys->power + need > sys->usable() || reactorFree() < need) return false;
+        if (sys->power + need > sys->usable() || reactorFree() < reactorCost(*sys, need)) return false;
         sys->power += need;
     } else {
         sys->power -= need;
@@ -1039,7 +1046,7 @@ void Ship::tickCombatSystems(float dt) {
         for (size_t i = 0; i < weapons_.size(); ++i) {
             WeaponState& w = weapons_[i];
             if (!w.autoOff || w.powered) continue;
-            if (ws->power + w.bp->power > ws->usable() || reactorFree() < w.bp->power) break;
+            if (ws->power + w.bp->power > ws->usable() || reactorFree() < reactorCost(*ws, w.bp->power)) break;
             ws->power += w.bp->power;
             w.powered = true;
             w.autoOff = false;

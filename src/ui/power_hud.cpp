@@ -267,7 +267,9 @@ void PowerHud::draw(const game::Ship& ship, gfx::TextureCache& tc, gfx::QuadBatc
             const int lost = s->capacity - s->damage - s->ion - s->usable();  // event limit
             const bool disabled = b >= s->capacity - s->damage - s->ion - lost && b < s->capacity - s->damage;
             const bool hackedOn = s->hacked > 0 && b < s->power && !disabled;
-            const bool zol = !s->subsystem && b < s->power && b >= s->power - s->zoltan;
+            // Weapons / drones: a Zoltan bar no weapon uses yet still shows, lit, above the used bars.
+            const int lit = s->power > s->zoltan ? s->power : s->zoltan;
+            const bool zol = !s->subsystem && b < lit && b >= lit - s->zoltan;
             uint32_t col = b >= s->capacity - s->damage ? dmg
                          : disabled ? rgba(60, 200, 215)
                          : hackedOn ? rgba(207, 70, 253)
