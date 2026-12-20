@@ -264,8 +264,9 @@ void PowerHud::draw(const game::Ship& ship, gfx::TextureCache& tc, gfx::QuadBatc
             // Top bars: damaged (red), then ionized and event-limited (cyan, crossed out). A hacked
             // system's powered bars turn the hacking purple during a pulse (UNVERIFIED shade,
             // docs/mechanics/hacking.md). Zoltan bars (yellow) sit on top of the reactor bars.
-            const int lost = s->capacity - s->damage - s->ion - s->usable();  // event limit
-            const bool disabled = b >= s->capacity - s->damage - s->ion - lost && b < s->capacity - s->damage;
+            const int ion = s->ionLost();  // Zoltan bars hold against ion
+            const int lost = s->capacity - s->damage - ion - s->usable();  // event limit
+            const bool disabled = b >= s->capacity - s->damage - ion - lost && b < s->capacity - s->damage;
             const bool hackedOn = s->hacked > 0 && b < s->power && !disabled;
             // Weapons / drones: a Zoltan bar no weapon uses yet still shows, lit, above the used bars.
             const int lit = s->power > s->zoltan ? s->power : s->zoltan;

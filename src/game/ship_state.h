@@ -132,8 +132,16 @@ struct SystemState {
     float charge = 0;
     float active = 0;
     int zoltan = 0;  // free bars from Zoltan crew in the room (part of `power`, not reactor)
+    // Ion bars that cut power: Zoltan bars in the room hold against ion (user report).
+    int ionLost() const { return ion > zoltan ? ion - zoltan : 0; }
+    // Bars that can take power, ion aside (damage, event limit): the cap for Zoltan bars.
+    int working() const {
+        int u = capacity - damage;
+        if (limit >= 0 && u > limit) u = limit;
+        return u > 0 ? u : 0;
+    }
     int usable() const {
-        int u = capacity - damage - ion;
+        int u = capacity - damage - ionLost();
         if (limit >= 0 && u > limit) u = limit;
         return u > 0 ? u : 0;
     }

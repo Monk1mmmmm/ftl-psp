@@ -873,8 +873,8 @@ bool Ship::activateBattery() {
     return true;
 }
 
-// Zoltan crew standing in a system room give it one free bar each, up to its usable level
-// (FTL wiki "Zoltan"; own crew only). Leaving takes the bar back from that system if the
+// Zoltan crew standing in a system room give it one free bar each, up to its working (undamaged)
+// level; ion doesn't remove them (SystemState::ionLost) (FTL wiki "Zoltan"; own crew only). Leaving takes the bar back from that system if the
 // reactor can't cover it.
 void Ship::updateZoltanPower() {
     for (SystemState& s : systems_) {
@@ -887,7 +887,7 @@ void Ship::updateZoltanPower() {
         int n = 0;
         for (const Crew& c : crew_)
             if (c.alive && c.traits.powers && !hostile(c) && (!c.moving || locked) && c.room == s.room) ++n;
-        if (n > s.usable()) n = s.usable();
+        if (n > s.working()) n = s.working();  // ion does not take Zoltan bars
         const int was = s.zoltan;
         s.zoltan = n;
         if (n > 0 && s.id != data::SYS_WEAPONS && s.id != data::SYS_DRONES) {

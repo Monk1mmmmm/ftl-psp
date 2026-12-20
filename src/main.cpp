@@ -1219,7 +1219,7 @@ struct ShipViewer {
             batch.rect(x - 1, y - 1, w + 2, 5, rgba(0, 0, 0, 220));
             for (int i = 0; i < s.capacity; ++i) {
                 const uint32_t col = i >= s.capacity - s.damage ? rgba(240, 60, 50)
-                                     : i >= s.capacity - s.damage - s.ion ? rgba(90, 150, 255)
+                                     : i >= s.capacity - s.damage - s.ionLost() ? rgba(90, 150, 255)
                                      : i < on ? onCol : rgba(110, 110, 120);
                 batch.rect(x + i * pitch, y, pitch - 1, 3, col);
                 // Repair progress: the first damaged pip fills bottom-up.

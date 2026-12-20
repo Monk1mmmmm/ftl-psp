@@ -904,6 +904,27 @@ void testCombat() {
             CCHECK(h.a.weapons()[0].powered && h.a.reactorFree() == 0);
             CCHECK(h.a.setWeaponPowered(0, false) && h.a.reactorFree() == 2);
         }
+        {  // ion (user report): two Zoltans in a 4-bar shield room keep one layer up when it is fully ionized
+            Fight q;
+            q.init(0);
+            CCHECK(q.a.upgradeSystem(data::SYS_SHIELDS) && q.a.upgradeSystem(data::SYS_SHIELDS));
+            q.a.powerUp(data::SYS_SHIELDS);
+            q.a.powerUp(data::SYS_SHIELDS);
+            const game::SystemState* sh = q.a.system(data::SYS_SHIELDS);
+            CCHECK(sh->capacity == 4 && sh->power == 4);
+            for (int k = 0; k < 2; ++k) {
+                const int ci = q.a.addCrewMember("energy");
+                CCHECK(ci >= 0);
+                q.a.moveCrew(ci, sh->room);
+            }
+            q.run(8);
+            CCHECK(sh->zoltan == 2 && sh->power == 4);
+            const int free = q.a.reactorFree();
+            q.a.ionize(sh->room, 4);
+            q.run(0.5f);
+            CCHECK(sh->ion > 0 && sh->zoltan == 2 && sh->power == 2 && q.a.shieldMax() == 1);
+            CCHECK(q.a.reactorFree() == free + 2);  // the reactor's 2 bars are back in the reactor
+        }
         // crystal: half suffocation damage
         CCHECK(game::raceTraits("crystal").suffocateMul == 0.5f);
     }
