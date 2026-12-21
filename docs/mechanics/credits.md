@@ -22,7 +22,9 @@ data: credit strings in `data/text_misc.xml` (`thank_ship`, `thank_crew`, `credi
 
 - The ship line shows the ship class name (the original shows the name the player gave the ship; we have no
   ship rename).
-- Music: the title track (the original's credits track is unknown, UNVERIFIED).
+- Music: the `victory` jingle from `sounds.xml` (16 s, Sound volume) starts with the flagship's last dialog and plays
+  on into the credits with the music off; then the title track, also under the victory panel. The jingle is the
+  game's own, when it starts and what follows it is UNVERIFIED. Leaving to the menu or a new run cuts it.
 - Crew list: living non-drone player crew.
 - No credits for dev-skipped wins.
 - Dev hook: `FTLPSP_CREDITS=1|2` (menu / victory, fake crew) `FTLPSP_CREDITS_AT=<px>` to skip ahead.

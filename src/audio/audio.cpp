@@ -167,9 +167,9 @@ struct Stream {
 
 namespace {
 struct Cmd {
-    enum Kind : uint8_t { Play, Music, Stop } kind = Play;  // Stop: end the looping voices of `pcm`
+    enum Kind : uint8_t { Play, Music, Stop } kind = Play;  // Stop: end the voices of `pcm`
     const Pcm* pcm = nullptr;
-    bool loop = false;
+    bool loop = false;       // Stop: only looping voices (else every voice of `pcm`)
     int volL = 0, volR = 0;  // 0..256
     Stream* st[2] = {nullptr, nullptr};
 };
@@ -203,7 +203,7 @@ struct Mixer {
         while (cmds.pop(c)) {
             if (c.kind == Cmd::Stop) {
                 for (Voice& v : voices)
-                    if (v.loop && v.pcm == c.pcm) v.pcm = nullptr;
+                    if (v.pcm == c.pcm && (v.loop || !c.loop)) v.pcm = nullptr;
             } else if (c.kind == Cmd::Play) {
                 int slot = -1;
                 for (int i = 0; i < kVoices && slot < 0; ++i)
@@ -568,11 +568,44 @@ void Audio::sustain(const std::string& name, bool on, float pan) {
             Cmd s;
             s.kind = Cmd::Stop;
             s.pcm = c->second.pcm;
-            mixer_->cmds.push(s);
+            s.loop = true;
             c->second.lastUse = clock_.now;
+            if (!mixer_->cmds.push(s)) return;  // queue full: still looping, the next call tries again
         }
         active = false;
     }
+}
+
+bool Audio::jingle(const std::string& name, bool on) {
+    if (!mixer_) return false;
+    auto it = sounds_.find(name);
+    if (it == sounds_.end()) return false;
+    auto c = cache_.find(it->second.file);
+    if (!on || sfxVol_ <= 0) {
+        if (jingle_ == Jingle::Playing && c != cache_.end()) {
+            Cmd s;
+            s.kind = Cmd::Stop;
+            s.pcm = c->second.pcm;
+            if (!mixer_->cmds.push(s)) return false;  // queue full: the next call tries again
+        }
+        jingle_ = on ? Jingle::Done : Jingle::Idle;
+        return false;
+    }
+    if (jingle_ == Jingle::Idle) {
+        request(it->second.file);
+        jingle_ = Jingle::Loading;
+        jingleEnd_ = clock_.now + kJingleLoadNs;
+    }
+    if (jingle_ == Jingle::Loading && c != cache_.end()) {
+        const Pcm* p = c->second.pcm;
+        c->second.lastUse = clock_.now;
+        start(p, it->second.volume, 0);
+        jingle_ = Jingle::Playing;
+        jingleEnd_ = clock_.now + framesToNs(uint32_t(p->frames), uint32_t(p->rate));
+        plat::log("audio: jingle %s", name.c_str());
+    }
+    if (jingle_ != Jingle::Done && clock_.now >= jingleEnd_) jingle_ = Jingle::Done;
+    return jingle_ != Jingle::Done;
 }
 
 void Audio::start(const Pcm* p, float volume, float pan, bool loop) {

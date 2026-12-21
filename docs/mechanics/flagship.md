@@ -51,7 +51,8 @@ the rules below come from the data files plus the FTL wiki ("Rebel Flagship", "T
   automated ship.
 - Stages 1 and 2 destroyed: `BOSS_ESCAPED` (HIGH scrap reward, sensors cleared), the flagship jumps one
   beacon toward the base (or, if it was at the base, to a neighbour, coming back after two turns).
-- Stage 3 destroyed: `BOSS_DESTROYED`, then the **VICTORY** screen. The profile records the win for
+- Stage 3 destroyed: `BOSS_DESTROYED`, then the **VICTORY** screen. The event's follow-up text ("this is still in
+  beta ...") is a leftover in the game data and is skipped (user report: the original does not show it). The profile records the win for
   the ship (unlock chain, Crystal), and awards `ACH_WIN_NORMAL` and `ACH_WIN_EASY` (UNVERIFIED that a
   normal win also gives the easy one).
 

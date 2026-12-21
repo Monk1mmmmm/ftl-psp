@@ -2288,15 +2288,23 @@ struct ShipViewer {
         if (!audio) return;
         audio->tick(dt);
         if (settings) audio->setVolumes(settings->musicVolume, settings->soundVolume);
+        // Frames that never got to updateSfx (dialogs, menus, credits, title) are silent.
+        if (!sfxUpdated) stopLoops();
+        sfxUpdated = false;
+        // Flagship destroyed: the victory jingle instead of the music, then the title track.
+        const bool won = !title && runMode && run.won();
+        const bool jingle = audio->jingle("victory", won);
         // Music: a random track of the sector's <trackList> (sandbox: the first civilian one).
         char key[96];
-        if (title || credits.running()) snprintf(key, sizeof key, "title");  // credits music: UNVERIFIED
+        const bool titleTrack = title || won || credits.running();  // credits music: UNVERIFIED
+        if (jingle) snprintf(key, sizeof key, "jingle");
+        else if (titleTrack) snprintf(key, sizeof key, "title");
         else if (runMode && run.active()) snprintf(key, sizeof key, "%s#%d", run.sectorName().c_str(), run.sector);
         else snprintf(key, sizeof key, "sandbox");
         if (musicKey != key) {
             musicKey = key;
-            std::string tr = title || credits.running() ? "title" : "civilian";
-            if (!title && !credits.running() && runMode && run.active() && events)
+            std::string tr = jingle ? "" : titleTrack ? "title" : "civilian";
+            if (!jingle && !titleTrack && runMode && run.active() && events)
                 if (const data::SectorDesc* d = events->sector(run.sectorName().c_str()))
                     if (!d->tracks.empty()) tr = d->tracks[size_t(fxRand(int(d->tracks.size())))];
             audio->playTrack(tr);
@@ -2333,10 +2341,15 @@ struct ShipViewer {
     }
 
     std::vector<char> sfxHidden;
+    bool sfxUpdated = false;  // updateSfx ran since the last tickAudio
+    void stopLoops() {
+        for (const char* n : {"fire", "extinguish", "repair", "airLeak", "brawling"}) audio->sustain(n, false);
+    }
     void updateSfx(bool live) {
         if (!audio) return;
+        sfxUpdated = true;
         if (!live || !ok) {  // paused / menus: loops stop
-            for (const char* n : {"fire", "extinguish", "repair", "airLeak", "brawling"}) audio->sustain(n, false);
+            stopLoops();
             return;
         }
         bool extinguish = false, repair = false, brawl = false;

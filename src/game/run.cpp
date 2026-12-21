@@ -1730,6 +1730,12 @@ void Run::choose(int i) {
     }
     int ci = choices_[size_t(i)].choice;
     if (choices_[size_t(i)].blue) ++stats.blueChoices;
+    // The run is won: BOSS_DESTROYED still has a follow-up from the game's beta ("this is still in
+    // beta ..."), which the released game does not show (docs/mechanics/flagship.md).
+    if (won_ && !fighting()) {
+        endDialog();
+        return;
+    }
     if (ci < 0 || evIdx_ < 0) {
         endDialog();
         return;

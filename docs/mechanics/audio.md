@@ -53,7 +53,9 @@ Loops (`Audio::sustain`, mixer voices with `loop`, stopped by a `Stop` command):
 `lowCrewHealth`, `droneLaunch`, `teleport` + `warning` + toast on boarders arriving, `solarFlare`, `pulsar`
 (Battle events `SolarFlare` / `Pulsar`), asteroid and anti-ship-battery shots (event `Hazard`; the pseudo weapons
 borrow `hitHull*` / `hitShield*` / `miss` / `heavyLaser*`), `warning` when a jump is refused without a pilot.
-Still unused: `victory`, `levelup`, `lightning1-4`, `nebula`, `healing`, `distress`, `engines*`, `jumpArrive`,
+The loops stop in every frame that doesn't run the ship view (event dialogs, menus, credits, title).
+`victory` replaces the music after the flagship is destroyed (`Audio::jingle`, docs/mechanics/credits.md).
+Still unused: `levelup`, `lightning1-4`, `nebula`, `healing`, `distress`, `engines*`, `jumpArrive`,
 `decloak`, `batteryStop`, hacking / mind-control end, clone bay sounds, race melee sounds. Not tested on HW.
 
 ## Enemy interior sounds (UNVERIFIED)

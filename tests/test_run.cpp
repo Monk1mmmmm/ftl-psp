@@ -51,7 +51,8 @@ const char* kXml =
     "<event name=\"BOSS_TEXT_3\"><text>Stage three.</text></event>"
     "<event name=\"BOSS_ESCAPED\"><text>It escaped.</text></event>"
     "<event name=\"BOSS_AUTOMATED\"><text>AI took over.</text></event>"
-    "<event name=\"BOSS_DESTROYED\"><text>You did it.</text></event>"
+    "<event name=\"BOSS_DESTROYED\"><text>You did it.</text><choice><text>Continue</text>"
+    "<event><text>Still in beta.</text></event></choice></event>"
     "<event name=\"BOSS_NEUTRAL\"><text>Quiet.</text></event>"
     "<imageList name=\"BG_DARK\"><img w=\"1280\" h=\"720\">stars/a.png</img><img w=\"1280\">stars/b.png</img></imageList>"
     "<imageList name=\"BG_DARK\" ui=\"ipad\"><img w=\"1024\" h=\"768\">ipad/stars/a.png</img></imageList>"
@@ -331,7 +332,7 @@ void testRun() {
                 RCHECK(run.bossFight());
             } else {
                 RCHECK(run.won() && run.eventText() == "You did it.");
-                run.choose(0);
+                run.choose(0);  // straight to the end: the beta notice behind it is never shown
                 RCHECK(run.phase() == game::Run::Phase::GameOver && run.won());
             }
         }
