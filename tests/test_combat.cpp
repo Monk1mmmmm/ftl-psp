@@ -883,6 +883,48 @@ void testCombat() {
         w.a.moveCrew(wi, sh->room);
         w.run(8);
         CCHECK(sh->zoltan == 1 && sh->power == 2 && w.a.reactorFree() == sfree + 1 && w.a.shieldMax() == 1);
+        {  // weapons (user report): a Zoltan in an empty weapons room and 2 spare reactor bars still
+           // power a 3-power weapon (2 reactor + 1 Zoltan); the Zoltan bar shows unused until then
+            static data::WeaponBlueprint halberd = weapon(data::WeaponType::Beam, 1, 17);
+            halberd.power = 3;
+            Fight h;
+            h.init(0);
+            h.addWeapon(h.a, &halberd);
+            CCHECK(h.a.setWeaponPowered(0, false));
+            h.a.upgradeReactor(2 - h.a.reactorFree());
+            const game::SystemState* ws = h.a.system(data::SYS_WEAPONS);
+            CCHECK(h.a.reactorFree() == 2 && !h.a.setWeaponPowered(0, true));  // no Zoltan: 3 > 2
+            const int hi = h.a.addCrewMember("energy");
+            h.a.moveCrew(hi, ws->room);
+            h.run(8);
+            CCHECK(ws->zoltan == 1 && ws->power == 0 && h.a.reactorFree() == 2);
+            CCHECK(h.a.setWeaponPowered(0, true));
+            CCHECK(ws->power == 3 && h.a.reactorFree() == 0);
+            h.run(1);
+            CCHECK(h.a.weapons()[0].powered && h.a.reactorFree() == 0);
+            CCHECK(h.a.setWeaponPowered(0, false) && h.a.reactorFree() == 2);
+        }
+        {  // ion (user report): two Zoltans in a 4-bar shield room keep one layer up when it is fully ionized
+            Fight q;
+            q.init(0);
+            CCHECK(q.a.upgradeSystem(data::SYS_SHIELDS) && q.a.upgradeSystem(data::SYS_SHIELDS));
+            q.a.powerUp(data::SYS_SHIELDS);
+            q.a.powerUp(data::SYS_SHIELDS);
+            const game::SystemState* sh = q.a.system(data::SYS_SHIELDS);
+            CCHECK(sh->capacity == 4 && sh->power == 4);
+            for (int k = 0; k < 2; ++k) {
+                const int ci = q.a.addCrewMember("energy");
+                CCHECK(ci >= 0);
+                q.a.moveCrew(ci, sh->room);
+            }
+            q.run(8);
+            CCHECK(sh->zoltan == 2 && sh->power == 4);
+            const int free = q.a.reactorFree();
+            q.a.ionize(sh->room, 4);
+            q.run(0.5f);
+            CCHECK(sh->ion > 0 && sh->zoltan == 2 && sh->power == 2 && q.a.shieldMax() == 1);
+            CCHECK(q.a.reactorFree() == free + 2);  // the reactor's 2 bars are back in the reactor
+        }
         // crystal: half suffocation damage
         CCHECK(game::raceTraits("crystal").suffocateMul == 0.5f);
     }

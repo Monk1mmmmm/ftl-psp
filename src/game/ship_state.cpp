@@ -772,12 +772,19 @@ bool Ship::powerDown(data::SystemId id) {
     return false;
 }
 
+// Reactor bars it takes to add `need` bars to a system: its Zoltan bars pay first, so a 3-power
+// weapon in a weapons room with one Zoltan and nothing powered takes 2 (FTL wiki "Zoltan").
+static int reactorCost(const SystemState& s, int need) {
+    auto fromReactor = [&](int p) { return p > s.zoltan ? p - s.zoltan : 0; };
+    return fromReactor(s.power + need) - fromReactor(s.power);
+}
+
 bool Ship::setSlotPowered(data::SystemId sysId, int need, bool& flag, bool on) {
     if (flag == on) return true;
     SystemState* sys = systemMut(sysId);
     if (!sys) return false;
     if (on) {
-        if (sys->power + need > sys->usable() || reactorFree() < need) return false;
+        if (sys->power + need > sys->usable() || reactorFree() < reactorCost(*sys, need)) return false;
         sys->power += need;
     } else {
         sys->power -= need;
@@ -866,8 +873,8 @@ bool Ship::activateBattery() {
     return true;
 }
 
-// Zoltan crew standing in a system room give it one free bar each, up to its usable level
-// (FTL wiki "Zoltan"; own crew only). Leaving takes the bar back from that system if the
+// Zoltan crew standing in a system room give it one free bar each, up to its working (undamaged)
+// level; ion doesn't remove them (SystemState::ionLost) (FTL wiki "Zoltan"; own crew only). Leaving takes the bar back from that system if the
 // reactor can't cover it.
 void Ship::updateZoltanPower() {
     for (SystemState& s : systems_) {
@@ -880,7 +887,7 @@ void Ship::updateZoltanPower() {
         int n = 0;
         for (const Crew& c : crew_)
             if (c.alive && c.traits.powers && !hostile(c) && (!c.moving || locked) && c.room == s.room) ++n;
-        if (n > s.usable()) n = s.usable();
+        if (n > s.working()) n = s.working();  // ion does not take Zoltan bars
         const int was = s.zoltan;
         s.zoltan = n;
         if (n > 0 && s.id != data::SYS_WEAPONS && s.id != data::SYS_DRONES) {
@@ -1039,7 +1046,7 @@ void Ship::tickCombatSystems(float dt) {
         for (size_t i = 0; i < weapons_.size(); ++i) {
             WeaponState& w = weapons_[i];
             if (!w.autoOff || w.powered) continue;
-            if (ws->power + w.bp->power > ws->usable() || reactorFree() < w.bp->power) break;
+            if (ws->power + w.bp->power > ws->usable() || reactorFree() < reactorCost(*ws, w.bp->power)) break;
             ws->power += w.bp->power;
             w.powered = true;
             w.autoOff = false;
