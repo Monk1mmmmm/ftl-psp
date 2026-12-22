@@ -15,6 +15,7 @@ uint32_t rgba(int r, int g, int b, int a = 255) {
     return uint32_t(r * a / 255) | (uint32_t(g * a / 255) << 8) | (uint32_t(b * a / 255) << 16) | (uint32_t(a) << 24);
 }
 constexpr int kWrapW = 440;  // paragraph width
+constexpr int kShipScale = 2;  // the ship's name on the victory page: the crew names' font, enlarged
 constexpr int kCols = 3;
 constexpr float kColX[kCols] = {80, 240, 400};
 constexpr float kFadeH = 22;  // lines fade in / out over this many px at the top and bottom
@@ -26,7 +27,7 @@ float Credits::pitch(Kind k) {
 }
 
 const gfx::Font* Credits::fontOf(Kind k) const {
-    const gfx::Font* f = k == Label || k == Small ? label : k == Big ? big : name;
+    const gfx::Font* f = k == Label || k == Small ? label : k == Big || k == Ship ? big : name;
     if (!f || !f->valid()) f = name ? name : label;
     return f;
 }
@@ -39,7 +40,7 @@ void Credits::add(Kind k, const std::string& text, float x, float& y) {
 }
 
 // Greedy word wrap, every line centred.
-void Credits::addWrapped(Kind k, const std::string& text, int maxW, float& y) {
+void Credits::addWrapped(Kind k, const std::string& text, int maxW, float& y, float linePitch) {
     const gfx::Font* f = fontOf(k);
     if (!f) return;
     std::string cur;
@@ -50,7 +51,9 @@ void Credits::addWrapped(Kind k, const std::string& text, int maxW, float& y) {
         std::string w = text.substr(i, j - i);
         std::string next = cur.empty() ? w : cur + " " + w;
         if (!cur.empty() && f->measure(next.c_str()) > maxW) {
+            const float y0 = y;
             add(k, cur, 240, y);
+            if (linePitch > 0) y = y0 + linePitch;
             cur = w;
         } else {
             cur = next;
@@ -60,7 +63,7 @@ void Credits::addWrapped(Kind k, const std::string& text, int maxW, float& y) {
     if (!cur.empty()) add(k, cur, 240, y);
 }
 
-void Credits::start(const core::Pak& pak, const data::TextDb& text, bool victory, const std::string& ship,
+void Credits::start(const core::Pak& pak, const data::TextDb& text, bool victory, const std::string& shipName,
                     const std::vector<std::string>& crew) {
     lines_.clear();
     float y = 0;
@@ -74,22 +77,26 @@ void Credits::start(const core::Pak& pak, const data::TextDb& text, bool victory
         y += gap;
     };
 
-    if (victory) {
+    page_.clear();
+    pageT_ = 0;
+    if (victory) {  // positions as in the original's page (docs/mechanics/credits.md)
+        y = 14;
         add(Label, T("thank_ship"), 240, y);
-        y += 3;
-        add(Big, ship, 240, y);
-        y += 8;
+        y = 48;  // the middle of the name
+        add(Ship, shipName, 240, y);
+        y = 80;
         add(Label, T("thank_crew"), 240, y);
-        y += 3;
+        y = 98;
         std::string names;
         for (size_t i = 0; i < crew.size(); ++i) {
-            if (i) names += i + 1 == crew.size() ? " and " : ", ";  // the XML values are trimmed of their spaces
+            if (i) names += i + 1 == crew.size() ? " " + T("crewlist_and") + " " : T("crewlist_comma") + " ";  // trimmed in the XML
             names += crew[i];
         }
-        addWrapped(Name, names, kWrapW, y);
-        y += gap * 2;
-        addWrapped(Label, T("credit_victory"), 300, y);
-        y += gap * 3;
+        addWrapped(Big, names, 400, y, 19);
+        y = 218;
+        addWrapped(Label, T("credit_victory"), kWrapW, y, 16);
+        page_.swap(lines_);
+        y = 0;
     }
 
     pair(T("game_from"), T("subset_games"));
@@ -177,9 +184,21 @@ void Credits::start(const core::Pak& pak, const data::TextDb& text, bool victory
     plat::log("credits: %d lines, %.0f px, font heights %d/%d/%d", int(lines_.size()), total_, label ? label->lineHeight() : 0, name ? name->lineHeight() : 0, big ? big->lineHeight() : 0);
 }
 
+uint32_t Credits::colorOf(Kind k, float alpha) {
+    const int al = int(alpha * 255);
+    return k == Label ? rgba(190, 190, 200, al) : k == Small ? rgba(235, 235, 240, al) : rgba(255, 255, 255, al);
+}
+
 bool Credits::update(float dt, bool fast) {
     if (!running_) return false;
-    pos_ += dt * kSpeed * (fast ? kFast : 1.0f);
+    dt *= fast ? kFast : 1.0f;
+    if (!page_.empty()) {
+        pageT_ += dt;
+        if (pageT_ < kPageTime) return true;
+        dt = pageT_ - kPageTime;
+        page_.clear();
+    }
+    pos_ += dt * kSpeed;
     if (pos_ > total_) running_ = false;  // last line scrolled off the top
     return running_;
 }
@@ -196,6 +215,22 @@ void Credits::draw(gfx::QuadBatch& qb, gfx::TextureCache& tc) const {
         plat::Sprite sp{0, 0, float(plat::kScreenW), float(plat::kScreenH), u0, v0, u0 + vw, v0 + vh, 0xFFFFFFFF};
         plat::drawSprites(bg->handle, &sp, 1, false);
     }
+    if (!page_.empty()) {
+        const float a = fmaxf(0, fminf(1, fminf(pageT_, kPageTime - pageT_) / kPageFade));
+        qb.clear();  // the page's backdrop is darker than the roll's
+        qb.rect(0, 0, plat::kScreenW, plat::kScreenH, rgba(0, 0, 0, int(a * 130)));
+        qb.flush();
+        for (const Line& l : page_)
+            if (const gfx::Font* f = fontOf(l.kind)) {
+                const int w = f->measure(l.text.c_str());
+                int sc = l.kind == Ship ? kShipScale : 1;
+                while (sc > 1 && w * sc > kWrapW) --sc;  // long names from the hangar
+                // Centred on the line's middle for any scale (Ship: y is that middle).
+                const float ly = l.kind == Ship ? floorf(l.y + f->inkCenterY(l.text.c_str(), 0) * float(sc)) : l.y;
+                f->draw(floorf(l.x - float(w * sc) / 2), ly, l.text.c_str(), colorOf(l.kind, a), sc);
+            }
+        return;
+    }
     for (const Line& l : lines_) {
         const float sy = l.y - pos_;
         const gfx::Font* f = fontOf(l.kind);
@@ -207,9 +242,7 @@ void Credits::draw(gfx::QuadBatch& qb, gfx::TextureCache& tc) const {
         const float bot = float(plat::kScreenH) - pitch(l.kind) - 6 - sy;
         if (bot < kFadeH) a = fminf(a, fmaxf(0, bot / kFadeH));
         if (a <= 0) continue;
-        const int al = int(a * 255);
-        const uint32_t col = l.kind == Label ? rgba(190, 190, 200, al) : l.kind == Small ? rgba(235, 235, 240, al)
-                                                                                            : rgba(255, 255, 255, al);
+        const uint32_t col = colorOf(l.kind, a);
         // multi-line values ("8-4, Ltd.\nnames") are centred line by line
         std::string s = l.text;
         float yy = floorf(sy);

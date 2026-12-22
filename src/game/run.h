@@ -156,6 +156,8 @@ public:
     int bossPhase() const { return bossPhase_; }  // 1..3, 4 = destroyed
     bool bossFight() const { return bossFight_; }
     bool won() const { return won_; }
+    // The flagship's last stage has hull 0: true from that moment on, through its explosion and the end screens.
+    bool flagshipFalling() const { return won_ || falling_; }
     bool canWait() const { return finalSector() && phase_ == Phase::Map && fuel > 0; }
     void waitTurn();  // Last Stand: stay at this beacon for a turn
     void devStore();      // dev hook (FTLPSP_STORE): a fresh store at the current beacon, opened now
@@ -296,6 +298,8 @@ public:
     bool restore(const std::string& blob, const data::Blueprints& bps, const data::EventDb& ev,
                  const data::TextDb& text, Ship* player);
     std::string shipName;  // player ship blueprint (set by main.cpp, saved)
+    // Our living crew when the flagship's last stage began (credits); not saved, that stage starts anew on load.
+    std::vector<std::string> finalCrew;
     std::string shipDisplayName;  // the name given in the hangar ("" = the blueprint's, e.g. "The Kestrel"; saved)
 
     // Set when the player ship's weapons/drones/crew changed (view must reload).
@@ -350,6 +354,8 @@ private:
     int flagship_ = -1, flagNext_ = -1, flagTimer_ = 2, baseTurns_ = 0;
     int bossPhase_ = 1, bossCrew_ = 0, bossCrewNow_ = 0;
     bool bossFight_ = false, bossAuto_ = false, won_ = false;
+    bool falling_ = false;  // last stage destroyed, its explosion still playing
+    void winRun();          // -> the credits / victory screen
 
     const data::Blueprints* bps_ = nullptr;
     const data::EventDb* ev_ = nullptr;

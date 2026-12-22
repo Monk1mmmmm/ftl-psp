@@ -25,6 +25,8 @@ constexpr float kFleetStep = 1.0f / 7.5f;  // map width per jump
 constexpr float kFleetStart = 0.01f - 3.0f * kFleetStep;
 constexpr int kStartFuel = 16;  // all difficulties; starting scrap depends on difficulty
 constexpr float kOutcomeDelay = 2.8f;  // s between a fight's end and its dialog (explosion)
+// The flagship's stages: until its wreck has faded out completely, plus a moment of empty space.
+constexpr float kFlagshipOutcomeDelay = kWreckTime + 0.5f;
 constexpr int kRepairArmHull = 2;      // FTL wiki "Augmentations": hull per scrap pickup
 constexpr int kDuplicateAugScrap = 25;  // FTL wiki "Augmentations": looted non-stackable duplicate
 // Last Stand (FTL wiki "Rebel Flagship" / "The Last Stand"; docs/mechanics/flagship.md).
@@ -110,7 +112,7 @@ void Run::start(const data::Blueprints& bps, const data::EventDb& ev, const data
     hostile_ = false;
     inCombatDialog_ = false;
     flagship_ = flagNext_ = -1;
-    bossFight_ = bossAuto_ = won_ = false;
+    bossFight_ = bossAuto_ = won_ = falling_ = false;
     bossPhase_ = 1;
     devSkipped = false;
     tree_.generate(ev, seed);
@@ -224,7 +226,7 @@ bool Run::restore(const std::string& blob, const data::Blueprints& bps, const da
     baseTurns_ = 0;
     bossPhase_ = 1;
     bossCrew_ = kBossCrew;
-    bossFight_ = bossAuto_ = won_ = false;
+    bossFight_ = bossAuto_ = won_ = falling_ = false;
     devSkipped = false;
     difficulty = kNormal;  // saves from before difficulty select
     advanced = true;       // saves from before the AE choice
@@ -578,7 +580,7 @@ void Run::genSector(const std::string& name) {
         baseTurns_ = 0;
         bossPhase_ = 1;
         bossCrew_ = kBossCrew + (difficulty == kHard ? 2 : 0);  // Hard: 2 more in the main body (wiki)
-        bossFight_ = bossAuto_ = won_ = false;
+        bossFight_ = bossAuto_ = won_ = falling_ = false;
         flagNext_ = stepToward(flagship_, base);
         warnBeacons();
     }
@@ -659,6 +661,7 @@ bool Run::jump(int b) {
 bool Run::fleeTo(int b) {
     if (phase_ != Phase::Combat || !player_->ftlReady() || fuel <= 0) return false;
     if (!reachable(b) || !player_->pilotReady()) return false;
+    if (bossFight_ && outcomeDelay_ > 0) return false;  // it is exploding: jumping now would undo the win
     if (bossFight_) {  // the flagship repairs; its crew is replaced only in phase 1 (FTL wiki)
         bossFight_ = false;
         bossCrew_ = bossPhase_ == 1 ? kBossCrew : bossCrewNow_;
@@ -840,16 +843,9 @@ void Run::devEvent(const char* name) {
 void Run::devEndRun(bool victory) {
     if (!player_) return;
     if (victory) {
-        won_ = true;
-        bossPhase_ = 4;
-        flagship_ = flagNext_ = -1;
-        phase_ = Phase::Event;  // endDialog() turns a won run into the victory screen
-        inCombatDialog_ = false;
         encounter_ = nullptr;
         hostile_ = bossFight_ = false;
-        pendingAugs_.clear();
-        discarding_ = false;
-        endDialog();
+        winRun();
     } else {
         shipDestroyed();
     }
@@ -908,6 +904,13 @@ void Run::startBoss() {
     enemyBp_ = *bp;  // as is: the flagship is not scaled by sector
     enemyBp_.crewClasses.assign(size_t(bossCrew_ > 0 ? bossCrew_ : 0), "human");
     enemyBp_.crewCount = bossCrew_;
+    if (ph == 3 && player_) {
+        finalCrew.clear();
+        for (int i = 0; i < player_->crewCount(); ++i) {
+            const Crew& c = player_->crew(i);
+            if (c.alive && c.trueOwner() == 0 && !c.traits.drone && !c.name.empty()) finalCrew.push_back(c.name);
+        }
+    }
     encounter_ = nullptr;
     hostile_ = true;
     bossFight_ = true;
@@ -938,11 +941,8 @@ void Run::bossBeaten(const Ship& enemy) {
     if (bossCrew_ < 0) bossCrew_ = 0;
     player_->setFtlCharge(1.0f);
     if (bossPhase_ >= 3) {
-        bossPhase_ = 4;
-        won_ = true;
-        flagship_ = flagNext_ = -1;
         plat::log("run: flagship destroyed - victory");
-        enterEvent(ev_->resolve(ev_->find("BOSS_DESTROYED"), rng_));
+        winRun();  // no BOSS_DESTROYED dialog (docs/mechanics/flagship.md)
         return;
     }
     ++bossPhase_;
@@ -1806,13 +1806,6 @@ void Run::removeAugment(int i) {
 void Run::endDialog() {
     choices_.clear();
     if (offerDiscard()) return;
-    if (won_ && !fighting()) {  // after the flagship's last dialog: the victory screen
-        phase_ = Phase::GameOver;
-        ++dialogId;
-        evSummary_.clear();
-        evText_ = uiText("gameover_win", "You have defeated the Rebel Flagship!");
-        return;
-    }
     if (inCombatDialog_) {
         inCombatDialog_ = false;
         if (!hostile_ || (!encounter_ && !bossFight_)) {  // surrender accepted / peace
@@ -1871,6 +1864,21 @@ void Run::openStore() {
     phase_ = Phase::Store;
 }
 
+void Run::winRun() {
+    won_ = true;
+    falling_ = false;
+    bossPhase_ = 4;
+    flagship_ = flagNext_ = -1;
+    phase_ = Phase::GameOver;
+    ++dialogId;
+    evSummary_.clear();
+    choices_.clear();
+    inCombatDialog_ = false;
+    pendingAugs_.clear();
+    discarding_ = false;
+    evText_ = uiText("gameover_win", "You have defeated the Rebel Flagship!");
+}
+
 void Run::crewDied() {
     if (!player_ || phase_ == Phase::GameOver) return;
     phase_ = Phase::GameOver;
@@ -1892,7 +1900,7 @@ void Run::shipDestroyed() {
     inCombatDialog_ = false;
     pendingAugs_.clear();
     discarding_ = false;
-    won_ = false;
+    won_ = falling_ = false;
     evText_ = uiText("gameover_blowup", "Your ship was destroyed.");
 }
 
@@ -1901,7 +1909,10 @@ bool Run::tickCombat(float dt, Battle& battle, Ship& enemy) {
     combatTime_ += dt;
     using R = Battle::Result;
     R r = battle.result();
-    if (r != R::None && outcomeDelay_ < kOutcomeDelay) {  // let the explosion play
+    falling_ = bossFight_ && bossPhase_ >= 3 && r == R::EnemyDestroyed;
+    if (r == R::None) outcomeDelay_ = 0;  // left over from a fight fled during its explosion
+    const float delay = bossFight_ && r == R::EnemyDestroyed ? kFlagshipOutcomeDelay : kOutcomeDelay;
+    if (r != R::None && outcomeDelay_ < delay) {  // let the explosion play
         outcomeDelay_ += dt;
         return false;
     }

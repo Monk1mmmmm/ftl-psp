@@ -20,6 +20,8 @@ constexpr int kMaxPath = 64;
 // Crystal lockdown power (FTL wiki "Crystal": coating lasts 12 s, 50 s to recharge, recharged by a jump).
 constexpr float kCrystalLockTime = 12.0f;
 constexpr float kCrystalRecharge = 50.0f;
+// A destroyed ship: s from hull 0 until its drifting wreck has faded out completely (ShipView::drawGibs).
+constexpr float kWreckTime = 4.0f;
 // Crew and intruders sharing a tile are drawn this many grid px apart (own side left, hostile right).
 constexpr float kShareOffset = 8.0f;
 

@@ -12,6 +12,7 @@ using Nanos = uint64_t;
 
 constexpr Nanos kLateStartNs = 350000000;     // a sound decoded within 0.35 s of play() still starts
 constexpr Nanos kLateForgetNs = 2000000000;   // after 2 s the request is dropped (loader failed)
+constexpr Nanos kJingleLoadNs = 5000000000;   // a jingle not decoded after 5 s is skipped
 constexpr Nanos kEvictGraceNs = 1000000000;   // a cached sound stays 1 s past its length after last use
 
 // Seconds (frame dt) -> nanoseconds, rounded; negative / NaN dt counts as 0.
