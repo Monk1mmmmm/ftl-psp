@@ -40,7 +40,8 @@ public:
     void play(const std::string& name, float pan = 0);
     // One random name of a list (weapon launch / hit sounds).
     void playOne(const std::vector<std::string>& names, float pan = 0);
-    void preload(const std::string& name);  // decode now (e.g. weapon sounds at fight start)
+    // Decode now (e.g. weapon sounds at fight start); called every frame it also stays in the cache.
+    void preload(const std::string& name);
     // Looping sound (sounds.xml loop="true": fire, repair, extinguish, air leak ...): call every frame
     // with whether it should sound; it starts on the first `true` (once decoded) and stops on `false`.
     void sustain(const std::string& name, bool on, float pan = 0);

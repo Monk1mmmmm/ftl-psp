@@ -46,8 +46,8 @@ public:
     // has empty space above the glyphs, so centring by lineHeight() draws text too high.
     float inkCenterY(const char* s, float cy) const;
     // Draws UTF-8 text; (x,y) = top-left of the line box. Color premultiplied. Returns end x.
-    // '\n' moves down one line.
-    int draw(float x, float y, const char* s, uint32_t abgr) const;
+    // '\n' moves down one line. scale: whole-number enlargement (big pixels; measure() stays 1:1).
+    int draw(float x, float y, const char* s, uint32_t abgr, int scale = 1) const;
     // Word-wrapped draw within maxW; returns the total number of lines. Only lines
     // [skipLines, skipLines+maxLines) are drawn (scrolling); measureOnly draws nothing.
     int drawWrapped(float x, float y, int maxW, const char* s, uint32_t abgr, int skipLines = 0, int maxLines = 1 << 20,

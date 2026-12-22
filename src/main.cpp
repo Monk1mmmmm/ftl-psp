@@ -957,6 +957,12 @@ struct ShipViewer {
             runStarted = true;      // startRun() via loaded != cur, no continue attempt
         }
     }
+    // The ship's own name: as given in the hangar, else the blueprint's ("The Kestrel").
+    std::string runShipName() const {
+        if (!run.shipDisplayName.empty()) return run.shipDisplayName;
+        const data::ShipBlueprint* sb = bps.ship(run.shipName.c_str());
+        return sb && !sb->nameId.empty() ? text.get(sb->nameId.c_str()) : sb ? sb->nameText : run.shipName;
+    }
     // The run just ended: score lists, session and crew records (docs/mechanics/score.md).
     void recordRunEnd() {
         runUi.newHighScore = false;
@@ -964,9 +970,7 @@ struct ShipViewer {
         run.updateCrewBest();
         game::ScoreEntry e;
         e.bp = run.shipName;
-        const data::ShipBlueprint* sb = bps.ship(run.shipName.c_str());
-        e.shipName = sb && !sb->nameId.empty() ? text.get(sb->nameId.c_str()) : sb ? sb->nameText : run.shipName;
-        if (!run.shipDisplayName.empty()) e.shipName = run.shipDisplayName;  // named in the hangar
+        e.shipName = runShipName();
         e.score = run.score();
         e.sector = run.sector;
         e.difficulty = run.difficulty;
@@ -1010,12 +1014,13 @@ struct ShipViewer {
     }
     void openCredits(bool victory) {
         std::vector<std::string> crew;
-        if (victory)
+        if (victory) crew = run.finalCrew;
+        if (victory && crew.empty())  // FTLPSP_GAMEOVER=2: there was no last stage
             for (int i = 0; i < sim.crewCount(); ++i) {
                 const game::Crew& c = sim.crew(i);
                 if (c.alive && c.trueOwner() == 0 && !c.traits.drone && !c.name.empty()) crew.push_back(c.name);
             }
-        credits.start(pak, text, victory, victory ? shipClassName(run.shipName) : "", crew);
+        credits.start(pak, text, victory, victory ? runShipName() : "", crew);
     }
     int titleSel = 1;
     Page pageStack[6] = {};
@@ -2291,8 +2296,10 @@ struct ShipViewer {
         // Frames that never got to updateSfx (dialogs, menus, credits, title) are silent.
         if (!sfxUpdated) stopLoops();
         sfxUpdated = false;
-        // Flagship destroyed: the victory jingle instead of the music, then the title track.
-        const bool won = !title && runMode && run.won();
+        // The flagship's last stage at hull 0: the victory jingle instead of the music, then the title track.
+        const bool won = !title && runMode && run.flagshipFalling();
+        // Decoded ahead when the end is near, so it starts at once.
+        if (runMode && enemyOk && run.bossFight() && run.bossPhase() == 3 && enemy.hull() <= 8) audio->preload("victory");
         const bool jingle = audio->jingle("victory", won);
         // Music: a random track of the sector's <trackList> (sandbox: the first civilian one).
         char key[96];
@@ -4731,7 +4738,9 @@ struct ShipViewer {
             gfx::debugTextf(batch, 4, 24, white, 1, "AUDIO %d%% CPU  %d VOICES  SFX %uKB  %s", int(audio->mixLoad() * 100),
                             audio->voices(), unsigned(audio->cacheBytes() / 1024), audio->track().c_str());
         batch.flush();
-        const bool overlay = runMode && runUi.active(run);
+        // A run that just ended is handled by the next update(), which may roll the credits first.
+        const bool endPending = run.phase() == game::Run::Phase::GameOver && lastRunPhase != run.phase();
+        const bool overlay = runMode && !endPending && runUi.active(run);
         if (!menuOpen && !overlay) drawResultAndToast();
         if (!menuOpen && !overlay && small && icons) drawDpadCue();
         if (settings && settings->showHints && !menuOpen && !overlay && small && icons) {
@@ -4759,14 +4768,14 @@ struct ShipViewer {
                 font->draw(float(plat::kScreenW / 2 - w / 2), 30, p, rgba(255, 255, 255));
             }
         }
-        if (runMode && !menuOpen) {
+        if (runMode && !menuOpen && !endPending) {
             runUi.draw(run, batch, sim);
             batch.flush();
             if (runUi.dimsHud(run)) drawHullRow();
         }
         if (menuOpen) {
             drawMenu();
-        } else if (runMode && runUi.active(run)) {
+        } else if (overlay) {
             // overlay: no cursor
         } else if (const gfx::Texture* cur = cursorTex()) {
             plat::Sprite sp{floorf(input.cursorX()), floorf(input.cursorY()), float(cur->w), float(cur->h), 0, 0,
@@ -5105,7 +5114,7 @@ int main(int, char**) {
         if (const char* e = getenv("FTLPSP_STATS"))
             if (atoi(e) != 0) sv.openScores(false);
         if (const char* e = getenv("FTLPSP_CREDITS")) {
-            sv.credits.start(pak, text, atoi(e) == 2, "Kestrel Cruiser", {"Aisha", "Breckon", "Magne"});
+            sv.credits.start(pak, text, atoi(e) == 2, "The Kestrel", {"Aisha", "Breckon", "Magne", "Charlie", "Slocknog", "Virus", "Ariadne", "Fleischy"});
             if (const char* at = getenv("FTLPSP_CREDITS_AT")) sv.credits.update(float(atoi(at)) / ui::Credits::kSpeed, false);
         }
     }

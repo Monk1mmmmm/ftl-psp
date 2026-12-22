@@ -432,9 +432,10 @@ void ShipView::drawTileAnims(const View& v, const Ship& ship) const {
 
 void ShipView::drawGibs(const View& v) const {
     // Each piece drifts along its XML direction (degrees clockwise from up, UNVERIFIED) at
-    // velocity × 70 + 6 px/s (UNVERIFIED), fading out after ~2 s. No free rotation on our sprites.
+    // velocity × 70 + 6 px/s (UNVERIFIED), fading out from half of kWreckTime on. No free rotation on our sprites.
     const float t = destroyedT_;
-    int a = t < 2.0f ? 255 : t > 4.0f ? 0 : int(255 * (4.0f - t) / 2.0f);
+    const float half = kWreckTime * 0.5f;
+    int a = t < half ? 255 : t > kWreckTime ? 0 : int(255 * (kWreckTime - t) / half);
     if (a <= 0) return;
     for (int i = 0; i < layout_.gibCount; ++i) {
         const gfx::Texture* g = gibs_[i];

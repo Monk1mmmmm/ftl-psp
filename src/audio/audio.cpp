@@ -544,7 +544,10 @@ void Audio::evict() {
 
 void Audio::preload(const std::string& name) {
     auto it = sounds_.find(name);
-    if (it != sounds_.end()) request(it->second.file);
+    if (it == sounds_.end()) return;
+    auto c = cache_.find(it->second.file);
+    if (c != cache_.end()) c->second.lastUse = clock_.now;
+    else request(it->second.file);
 }
 
 void Audio::sustain(const std::string& name, bool on, float pan) {

@@ -51,8 +51,7 @@ const char* kXml =
     "<event name=\"BOSS_TEXT_3\"><text>Stage three.</text></event>"
     "<event name=\"BOSS_ESCAPED\"><text>It escaped.</text></event>"
     "<event name=\"BOSS_AUTOMATED\"><text>AI took over.</text></event>"
-    "<event name=\"BOSS_DESTROYED\"><text>You did it.</text><choice><text>Continue</text>"
-    "<event><text>Still in beta.</text></event></choice></event>"
+    "<event name=\"BOSS_DESTROYED\"><text>You did it.</text></event>"
     "<event name=\"BOSS_NEUTRAL\"><text>Quiet.</text></event>"
     "<imageList name=\"BG_DARK\"><img w=\"1280\" h=\"720\">stars/a.png</img><img w=\"1280\">stars/b.png</img></imageList>"
     "<imageList name=\"BG_DARK\" ui=\"ipad\"><img w=\"1024\" h=\"768\">ipad/stars/a.png</img></imageList>"
@@ -226,6 +225,8 @@ void testRun() {
         ship.init(bp, L, &bps);
         game::Run run;
         run.start(bps, db, text, &ship, 11);
+        if (ship.crewCount() == 0) ship.addCrewMember("human");
+        for (int i = 0; i < ship.crewCount(); ++i) ship.crewMut(i).name = "C" + std::to_string(i);
         run.choose(0);
         run.devGotoFinal();
         run.choose(0);
@@ -313,9 +314,18 @@ void testRun() {
             }
             enemy.damageHull(100);
             battle.tick(0.1f);
+            if (ph == 3) ship.crewMut(0).alive = false;  // lost during the last stage: still in the credits
             bool ended = false;
-            for (int i = 0; i < 100 && !ended; ++i) ended = run.tickCombat(0.1f, battle, enemy);
-            RCHECK(ended);
+            int waited = 0;
+            for (int i = 0; i < 100 && !ended; ++i, ++waited) {
+                ended = run.tickCombat(0.1f, battle, enemy);
+                if (!ended) RCHECK(run.flagshipFalling() == (ph == 3));  // victory music from hull 0 on
+                if (i == 20) {  // no jumping away from the explosion (it would undo the win)
+                    ship.setFtlCharge(1.0f);
+                    for (int l : run.beacons()[size_t(run.current())].links) RCHECK(!run.fleeTo(l));
+                }
+            }
+            RCHECK(ended && float(waited) * 0.1f > game::kWreckTime);  // the wreck is gone before the dialog
             if (ph < 3) {
                 RCHECK(run.eventText() == "It escaped." && run.bossPhase() == ph + 1);
                 RCHECK(run.flagship() != run.current());
@@ -331,9 +341,9 @@ void testRun() {
                 }
                 RCHECK(run.bossFight());
             } else {
-                RCHECK(run.won() && run.eventText() == "You did it.");
-                run.choose(0);  // straight to the end: the beta notice behind it is never shown
-                RCHECK(run.phase() == game::Run::Phase::GameOver && run.won());
+                // No BOSS_DESTROYED dialog: straight to the end.
+                RCHECK(run.phase() == game::Run::Phase::GameOver && run.won() && run.eventText() != "You did it.");
+                RCHECK(!run.finalCrew.empty() && run.finalCrew[0] == "C0");
             }
         }
     }

@@ -179,7 +179,8 @@ float Font::inkCenterY(const char* s, float cy) const {
     return floorf(cy - float(top + bot) / 2 + 0.5f);
 }
 
-int Font::draw(float x, float y, const char* s, uint32_t abgr) const {
+int Font::draw(float x, float y, const char* s, uint32_t abgr, int scale) const {
+    const float k = float(scale);
     if (!valid()) return int(x);
     const char* orig = s;
     s = translated(s);
@@ -187,7 +188,7 @@ int Font::draw(float x, float y, const char* s, uint32_t abgr) const {
         int w = 0;  // widest line
         for (const char* p = s; *p;) {
             const int lw = measure(p);
-            if (lw > w) w = lw;
+            if (lw * scale > w) w = lw * scale;
             p = strchr(p, '\n');
             if (!p) break;
             ++p;
@@ -215,7 +216,7 @@ int Font::draw(float x, float y, const char* s, uint32_t abgr) const {
         if (*s == '\n') {
             ++s;
             x = x0;
-            y += lineH_;
+            y += float(lineH_) * k;
             continue;
         }
         const Font* f;
@@ -227,11 +228,11 @@ int Font::draw(float x, float y, const char* s, uint32_t abgr) const {
                 page = g->page;
                 pf = f;
             }
-            float gx = x + g->bearingX, gy = y + baseline_ - g->bearingY;
-            buf[n++] = plat::Sprite{gx, gy, float(g->w), float(g->h), float(g->x), float(g->y),
+            float gx = x + float(g->bearingX) * k, gy = y + float(baseline_ - g->bearingY) * k;
+            buf[n++] = plat::Sprite{gx, gy, float(g->w) * k, float(g->h) * k, float(g->x), float(g->y),
                                     float(g->x + g->w), float(g->y + g->h), abgr};
         }
-        x += g->advance;
+        x += float(g->advance) * k;
     }
     flush();
     return int(x);

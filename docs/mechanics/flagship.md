@@ -51,8 +51,12 @@ the rules below come from the data files plus the FTL wiki ("Rebel Flagship", "T
   automated ship.
 - Stages 1 and 2 destroyed: `BOSS_ESCAPED` (HIGH scrap reward, sensors cleared), the flagship jumps one
   beacon toward the base (or, if it was at the base, to a neighbour, coming back after two turns).
-- Stage 3 destroyed: `BOSS_DESTROYED`, then the **VICTORY** screen. The event's follow-up text ("this is still in
-  beta ...") is a leftover in the game data and is skipped (user report: the original does not show it). The profile records the win for
+- What follows a destroyed stage (the `BOSS_ESCAPED` dialog, the credits) waits until the wreck has
+  drifted apart and faded out: 4.5 s after the hull reaches 0 (`kWreckTime` + 0.5 s; other ships 2.8 s).
+  Timing chosen by the user, not measured in the original.
+- Stage 3: the victory track starts the moment its hull reaches 0. After the wreck is gone the credits roll, then the
+  **VICTORY** screen. The `BOSS_DESTROYED` event of the game data (whose follow-up still calls the game a beta) is not
+  shown (user decision). No jumping away while a stage explodes. The profile records the win for
   the ship (unlock chain, Crystal), and awards `ACH_WIN_NORMAL` and `ACH_WIN_EASY` (UNVERIFIED that a
   normal win also gives the easy one).
 
